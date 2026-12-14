@@ -1,0 +1,10 @@
+<resources>
+    <color name="obsidian">#121116</color>
+    <style name="Theme.Limbus" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/obsidian</item>
+        <item name="android:statusBarColor">@color/obsidian</item>
+        <item name="android:navigationBarColor">@color/obsidian</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#B57D88</item>
+    </style>
+</resources>

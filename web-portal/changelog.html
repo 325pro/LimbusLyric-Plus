@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>版本更新说明 · 巴士提词器 LimbusLyric</title>
+<style>
+  :root {
+    --bg: #0f1015; --card: rgba(27, 26, 35, 0.92); --card-soft: rgba(38, 36, 48, 0.86);
+    --border: rgba(238, 229, 226, 0.13); --ivory: #f2ece9; --mist: #b6adb2; --rose: #e3a7b3; --mint: #8fe0b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 56px;
+    background: radial-gradient(circle at 20% 0%, #38222e 0%, var(--bg) 48%);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.65; min-height: 100vh;
+  }
+  .wrap { max-width: 700px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+  .back-btn {
+    text-decoration: none; padding: 9px 14px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--ivory); font-size: 13.5px; font-weight: 600;
+  }
+  .back-btn:hover { border-color: rgba(227, 167, 179, 0.5); }
+  h1 { margin: 0 0 6px; font-size: 23px; }
+  .sub { margin: 0 0 16px; color: var(--mist); font-size: 13.5px; }
+  .tabs {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px;
+    background: rgba(18, 17, 24, 0.92); border: 1px solid var(--border);
+    border-radius: 16px; margin-bottom: 16px;
+  }
+  .tab-btn {
+    border: none; border-radius: 12px; padding: 11px 10px; background: transparent;
+    color: var(--mist); font-size: 14.5px; font-weight: 700; cursor: pointer;
+  }
+  .tab-btn.active { background: linear-gradient(135deg, #b57d88, #8c5463); color: #fff9f8; }
+  .panel { display: none; }
+  .panel.active { display: flex; flex-direction: column; gap: 12px; }
+  .cl-item {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 18px; padding: 16px 18px;
+  }
+  .cl-item.latest { border-color: rgba(227, 167, 179, 0.48); background: linear-gradient(145deg, rgba(68, 40, 52, 0.48), rgba(24, 23, 32, 0.95)); }
+  .cl-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .cl-ver { font-weight: 700; font-size: 16px; color: var(--ivory); }
+  .badge-latest {
+    display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px;
+    background: linear-gradient(135deg, #b57d88, #8e5665); color: #fff8f7; font-size: 11px;
+  }
+  .cl-date { font-size: 12px; color: #9a9097; }
+  .cl-title { font-size: 14px; color: var(--rose); font-weight: 600; margin-bottom: 8px; }
+  .cl-notes { margin: 0; padding-left: 20px; font-size: 13.5px; color: #dfd8d5; }
+  .cl-notes li { margin: 5px 0; }
+  .footer { text-align: center; color: #7e767b; font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <a class="back-btn" href="/app/">← 返回下载首页</a>
+    <a class="back-btn" href="/app/feedback.html">🐛 提交反馈</a>
+  </div>
+  <h1>📋 版本更新说明</h1>
+  <p class="sub">记录 Android 手机版与 Windows 电脑版的全部历史版本改动，方便随时查阅。</p>
+
+  <div class="tabs">
+    <button id="tAndroid" class="tab-btn active" type="button" onclick="show('android')">📱 Android 更新记录</button>
+    <button id="tPc" class="tab-btn" type="button" onclick="show('pc')">💻 Windows PC 更新记录</button>
+  </div>
+
+  <div id="pAndroid" class="panel active"></div>
+
+  <div id="pPc" class="panel">
+    <div class="cl-item latest">
+      <div class="cl-top"><div class="cl-ver">v1.8.0 <span class="badge-latest">最新</span></div><div class="cl-date">2026-12-15</div></div>
+      <div class="cl-title">清理基底遗留项与全平台官网直通</div>
+      <ul class="cl-notes">
+        <li>彻底移除原基底遗留的「反馈问题 / 支持开发 / 软件教学」按钮、旧邮箱与旧收款码素材；</li>
+        <li>底部换装极简官网发布页入口，一键查阅更新目录与多端安装包。</li>
+      </ul>
+    </div>
+    <div class="cl-item">
+      <div class="cl-top"><div class="cl-ver">v1.7.0</div><div class="cl-date">2026-12-14</div></div>
+      <div class="cl-title">普通模式 / ✦ 超级模式分层 UI 与稳定性彻底加固</div>
+      <ul class="cl-notes">
+        <li>黑曜石磨砂 + 玫瑰金分层卡片：SPlayer 直连进入超级模式自动隐藏歌词源，独立安装默认进入普通模式，内置「模式区别」7 维对比弹窗与一键双向切换；</li>
+        <li>彻底修复置顶抢层闪烁与任务栏卡顿，禁用 SPlayer 直连下的多余 UIA 探测；</li>
+        <li>修复 IPv6 Fake-IP (`2001:2::/48`) 代理中继拦截与 AI 翻译回传复播命中旧缓存的问题；</li>
+        <li>彻底移除历史遗留的 Spotify 播放器选项。</li>
+      </ul>
+    </div>
+    <div class="cl-item">
+      <div class="cl-top"><div class="cl-ver">v1.6.0</div><div class="cl-date">2026-12-13</div></div>
+      <div class="cl-title">艺术字体丝滑退场、最小停留与三层字号层级</div>
+      <ul class="cl-notes">
+        <li>重构字形缓存，消除手写体/毛笔体等重型艺术字体进入退场时的瞬时卡顿；</li>
+        <li>新增每句最小出场停留、屏幕边缘防裁切与字间距上限 100；</li>
+        <li>重做深色玻璃三层字号层级弹窗，彻底移除废弃任务栏歌词。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer">LimbusLyric 巴士提词器 · 完整版本档案</div>
+</div>
+<script>
+function show(w) {
+  var pc = w === "pc";
+  document.getElementById("tAndroid").classList.toggle("active", !pc);
+  document.getElementById("tPc").classList.toggle("active", pc);
+  document.getElementById("pAndroid").classList.toggle("active", !pc);
+  document.getElementById("pPc").classList.toggle("active", pc);
+}
+function esc(s) {
+  return String(s || "").replace(/[&<>"']/g, function(c) {
+    return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c];
+  });
+}
+function renderAndroid(list) {
+  document.getElementById("pAndroid").innerHTML = list.map(function(item, idx) {
+    var v = "v" + String(item.version || "").replace(/^v/i, "");
+    var notes = (item.notes || []).map(function(n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    return '<div class="cl-item' + (idx === 0 ? ' latest' : '') + '">'
+      + '<div class="cl-top"><div class="cl-ver">' + esc(v) + (idx === 0 ? ' <span class="badge-latest">最新</span>' : '')
+      + '</div><div class="cl-date">' + esc(item.date || '') + '</div></div>'
+      + (item.title ? '<div class="cl-title">' + esc(item.title) + '</div>' : '')
+      + '<ul class="cl-notes">' + notes + '</ul></div>';
+  }).join("");
+}
+if (!/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "") && location.hash === "#pc") show("pc");
+fetch("/app/version.json?t=" + Date.now(), { cache: "no-store" })
+  .then(function(r) { return r.ok ? r.json() : null; })
+  .then(function(d) { if (d && Array.isArray(d.changelog) && d.changelog.length) renderAndroid(d.changelog); })
+  .catch(function() {});
+</script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>巴士提词器 LimbusLyric · 官方下载中心</title>
+<style>
+  :root {
+    --bg: #0f1015;
+    --card: rgba(27, 26, 35, 0.92);
+    --card-soft: rgba(38, 36, 48, 0.86);
+    --border: rgba(238, 229, 226, 0.13);
+    --ivory: #f2ece9;
+    --mist: #b6adb2;
+    --rose: #e3a7b3;
+    --mint: #8fe0b8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 0 16px 52px;
+    background: radial-gradient(circle at 20% 0%, #38222e 0%, var(--bg) 46%);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    line-height: 1.65; min-height: 100vh;
+  }
+  .wx-banner {
+    display: none; position: sticky; top: 0; z-index: 100;
+    margin: 0 -16px 14px; padding: 13px 16px;
+    background: linear-gradient(135deg, #9d5568, #6d3448);
+    border-bottom: 1px solid rgba(255, 220, 225, 0.35);
+    color: #fff8f7; font-size: 14px; font-weight: 600;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  }
+  .wx-banner.show { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .wx-arrow { font-size: 22px; line-height: 1; animation: bounce 1.2s ease-in-out infinite; flex-shrink: 0; }
+  @keyframes bounce { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(3px, -5px); } }
+
+  .wrap { max-width: 660px; margin: 0 auto; padding-top: 20px; }
+  .hero {
+    text-align: center; padding: 24px 18px 18px;
+    background: linear-gradient(145deg, rgba(84, 48, 62, 0.54), rgba(22, 22, 30, 0.92));
+    border: 1px solid rgba(227, 167, 179, 0.34); border-radius: 22px; margin-bottom: 14px;
+  }
+  .logo {
+    width: 60px; height: 60px; margin: 0 auto 10px; border-radius: 17px;
+    background: linear-gradient(135deg, #b57d88, #754655);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px; color: #fff; box-shadow: 0 8px 24px rgba(181, 125, 136, 0.35);
+  }
+  .ver-pill {
+    display: inline-block; padding: 3px 12px; border-radius: 999px;
+    background: rgba(227, 167, 179, 0.16); border: 1px solid rgba(227, 167, 179, 0.35);
+    color: var(--rose); font-size: 12px; font-weight: 600; margin-bottom: 8px;
+  }
+  h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: 0.3px; }
+  .hero p { margin: 0; color: var(--mist); font-size: 13.5px; }
+
+  .quick-nav {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;
+  }
+  .qnav-btn {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    text-decoration: none; padding: 11px 12px; border-radius: 14px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--ivory); font-size: 13.5px; font-weight: 600;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .qnav-btn:hover { border-color: rgba(227, 167, 179, 0.5); background: rgba(54, 36, 46, 0.72); }
+
+  .tabs {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px;
+    background: rgba(18, 17, 24, 0.92); border: 1px solid var(--border);
+    border-radius: 16px; margin-bottom: 14px;
+  }
+  .tab-btn {
+    border: none; border-radius: 12px; padding: 12px 10px; background: transparent;
+    color: var(--mist); font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+  .tab-btn.active {
+    background: linear-gradient(135deg, #b57d88, #8c5463); color: #fff9f8;
+    box-shadow: 0 4px 14px rgba(157, 104, 115, 0.35);
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 20px; padding: 18px; margin-bottom: 14px;
+  }
+  .card.featured {
+    background: linear-gradient(145deg, rgba(72, 42, 54, 0.55), rgba(23, 22, 31, 0.96));
+    border-color: rgba(227, 167, 179, 0.42);
+  }
+  .card.cola-card {
+    background: linear-gradient(145deg, rgba(78, 39, 44, 0.50), rgba(24, 22, 30, 0.96));
+    border-color: rgba(255, 159, 135, 0.42); text-align: center;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .card-title { font-size: 17px; font-weight: 700; color: var(--ivory); margin: 0; }
+  .tag { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+  .tag.new { background: linear-gradient(135deg, #b57d88, #8e5665); color: #fff8f7; }
+  .tag.upd { background: rgba(143, 224, 184, 0.14); border: 1px solid rgba(143, 224, 184, 0.35); color: var(--mint); }
+  .tag.cola { background: rgba(255, 159, 135, 0.18); border: 1px solid rgba(255, 159, 135, 0.42); color: #ffd4c7; }
+  .desc { margin: 0 0 14px; font-size: 13.5px; color: var(--mist); }
+  .btn {
+    display: block; width: 100%; text-align: center; text-decoration: none;
+    padding: 14px 16px; border-radius: 14px; font-size: 15.5px; font-weight: 700;
+    border: none; cursor: pointer;
+  }
+  .btn:active { transform: scale(0.985); opacity: 0.92; }
+  .btn.primary {
+    background: linear-gradient(135deg, #c28793, #965d6c); color: #fff9f8;
+    box-shadow: 0 6px 18px rgba(168, 102, 118, 0.35);
+  }
+  .btn.secondary {
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(227, 167, 179, 0.42); color: var(--ivory);
+  }
+  .meta { margin-top: 9px; font-size: 12px; color: #938a91; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+
+  .qr-single {
+    max-width: 240px; margin: 12px auto 0; padding: 12px;
+    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px;
+  }
+  .qr-single img {
+    width: 100%; height: auto; border-radius: 12px; background: #fff; display: block; margin: 0 auto 8px;
+  }
+  .qr-label { font-size: 13.5px; font-weight: 700; color: var(--ivory); }
+  .qr-sub { font-size: 12px; color: var(--mist); margin-top: 2px; }
+
+  .steps { margin: 0; padding-left: 20px; font-size: 13.5px; color: #ddd6d3; text-align: left; }
+  .steps li { margin: 6px 0; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.09); border: 1px solid var(--border); font-size: 12.5px; color: var(--ivory); }
+  details { background: var(--card-soft); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; font-size: 13.5px; color: #d7cfd3; }
+  summary { font-weight: 600; color: var(--ivory); cursor: pointer; }
+  .copy-row { margin-top: 12px; display: flex; gap: 8px; }
+  .copy-row button, .copy-row a {
+    flex: 1; padding: 10px; border-radius: 10px; text-align: center; text-decoration: none;
+    border: 1px solid rgba(227, 167, 179, 0.35); background: rgba(227, 167, 179, 0.12);
+    color: var(--rose); font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .footer { text-align: center; color: #7e767b; font-size: 12px; margin-top: 18px; }
+
+  .modal-bg {
+    display: none; position: fixed; inset: 0; z-index: 999;
+    background: rgba(8, 8, 12, 0.84); backdrop-filter: blur(6px);
+    padding: 20px; align-items: flex-start; justify-content: center;
+  }
+  .modal-bg.show { display: flex; }
+  .modal { width: 100%; max-width: 420px; margin-top: 24px; background: #1b1a23; border: 1px solid rgba(227, 167, 179, 0.45); border-radius: 20px; padding: 20px; }
+  .modal h3 { margin: 0 0 10px; font-size: 18px; color: var(--rose); }
+  .modal p { margin: 0 0 12px; font-size: 14px; color: #e2dad7; }
+</style>
+</head>
+<body>
+<div id="wxBanner" class="wx-banner">
+  <div>微信/QQ 内会拦截安装包：请点右上角 <strong>···</strong> → 选择<strong>「在默认浏览器中打开」</strong>后再下载</div>
+  <div class="wx-arrow">↗</div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="logo">♪</div>
+    <div id="heroVer" class="ver-pill">Android v1.3.0 · Windows PC v1.8.0 · 纯净免费</div>
+    <h1>巴士提词器 LimbusLyric</h1>
+    <p>全屏 3D 倾角悬浮艺术字歌词 · 全平台官方下载中心</p>
+  </div>
+
+  <!-- Dedicated Changelog & Bug Feedback navigation -->
+  <div class="quick-nav">
+    <a class="qnav-btn" href="/app/changelog.html">📋 查看版本更新说明</a>
+    <a class="qnav-btn" href="/app/feedback.html">🐛 提交 Bug / 功能反馈</a>
+  </div>
+
+  <div class="tabs">
+    <button id="tabAndroid" class="tab-btn active" type="button" onclick="switchTab('android')">📱 Android 手机版</button>
+    <button id="tabPc" class="tab-btn" type="button" onclick="switchTab('pc')">💻 Windows 电脑版</button>
+  </div>
+
+  <!-- ================= ANDROID PANEL ================= -->
+  <div id="panelAndroid" class="tab-panel active">
+    <div class="card featured">
+      <div class="card-head">
+        <h3 class="card-title">新用户首次安装（Android）</h3>
+        <span class="tag new">推荐下载</span>
+      </div>
+      <p class="desc">首次安装或分享朋友请点这里：支持 <strong>App 内自动检测更新与原地升级</strong>，纯净无广告、免重开权限。</p>
+      <a id="releaseBtn" class="btn primary dl-link" href="/app/LimbusLyric_v1.3.0_install.apk" download="LimbusLyric_v1.3.0_install.apk">
+        立即下载 · Android v1.3.0 正式安装包（10.7 MB）
+      </a>
+      <div class="meta">
+        <span>Android 8.0 及以上 · 25年正式签名</span>
+        <span>v1 + v2 全机型兼容</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3 class="card-title">老用户无缝覆盖更新（Android）</h3>
+        <span class="tag upd">免重开权限</span>
+      </div>
+      <p class="desc">已安装 <strong>v1.0 / v1.1 / v1.2(旧版更新包)</strong> 的用户请点这里升至 <strong>v1.3.0</strong>：保留全部权限与字体，升完后以后都能在 App 内自动更新！</p>
+      <a id="legacyBtn" class="btn secondary dl-link" href="/app/LimbusLyric_v1.3.0_update.apk" download="LimbusLyric_v1.3.0_update.apk">
+        下载 · Android v1.3.0 老用户无缝更新包（10.7 MB）
+      </a>
+      <div class="meta">
+        <span>悬浮窗 / 通知权限 / 字体零丢失</span>
+        <span>v1.3.0 起享应用内一键更新</span>
+      </div>
+    </div>
+
+    <details>
+      <summary>手机端 3 步快速上手（点此展开）</summary>
+      <ol class="steps" style="margin-top:10px;">
+        <li>点上方下载按钮，浏览器下完直接点 <span class="pill">安装</span>（提示未知来源选继续安装即可）。</li>
+        <li>打开 App 按首页「权限体检卡」点亮 <span class="pill">悬浮窗权限</span>、<span class="pill">通知使用权</span>、<span class="pill">忽略电池优化</span>。</li>
+        <li>点 <span class="pill">启动悬浮提词</span>，去网易云 / QQ音乐 / 酷狗放歌即可自动斜飞上屏！</li>
+      </ol>
+    </details>
+  </div>
+
+  <!-- ================= WINDOWS PC PANEL ================= -->
+  <div id="panelPc" class="tab-panel">
+    <div class="card featured">
+      <div class="card-head">
+        <h3 class="card-title">Windows 整合包（播放器 + 提词器 + AI）</h3>
+        <span class="tag new">✦ 超级模式全家桶</span>
+      </div>
+      <p class="desc">内置 <strong>SPlayer-Next 播放器 + 巴士提词器 v1.8.0 + AI 乐评与双语回传插件</strong>。解压后双击「1-一键初始化并启动」即享毫秒级直连与逐字双语。</p>
+      <a class="btn primary" href="/app/LimbusLyric_PC_SPlayer_AI_v1.8.0.zip" download="LimbusLyric_PC_SPlayer_AI_v1.8.0.zip">
+        下载 · Windows AI 整合包 v1.8.0（203.8 MB）
+      </a>
+      <div class="meta">
+        <span>Windows 10 / 11 (64位)</span>
+        <span>附图文傻瓜式指南 · 纯净无个人数据</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3 class="card-title">Windows 单提词器独立安装包</h3>
+        <span class="tag upd">默认普通模式</span>
+      </div>
+      <p class="desc">仅安装 <strong>巴士提词器 v1.8.0</strong>：全新安装默认以 <strong>「普通模式」</strong> 启动（兼容网易云 / QQ音乐 / 酷狗 / SMTC）；搭配 SPlayer-Next 可一键切入 <strong>✦ 超级模式</strong>。</p>
+      <a class="btn secondary" href="/app/LimbusLyric_PC_v1.8.0_Setup.exe" download="LimbusLyric_PC_v1.8.0_Setup.exe">
+        下载 · Windows 单提词器安装包 v1.8.0（38.8 MB）
+      </a>
+      <div class="meta">
+        <span>一路下一步安装 · 升级不丢配置</span>
+        <span>内置「模式区别」7 维对比弹窗</span>
+      </div>
+    </div>
+
+    <details>
+      <summary>Windows「普通模式」与「✦ 超级模式」区别（点此展开）</summary>
+      <p style="margin:8px 0 0;">
+        <strong>普通模式</strong>：兼容网易云 / QQ音乐 / 酷狗 / SMTC，独立安装包默认启用，完整显示「歌词源 / 混合词源」。<br>
+        <strong>✦ 超级模式</strong>：专用于 SPlayer-Next，毫秒时钟直连零漂移、自动隐藏歌词源保持极简，支持逐字双语、实时 AI 乐评与 AI 翻译无损回传播放器。
+      </p>
+    </details>
+  </div>
+
+  <!-- ================= COLA SPONSOR CARD ================= -->
+  <div id="sponsor" class="card cola-card">
+    <div class="card-head" style="justify-content:center;">
+      <h3 class="card-title">🥤 作者喜欢可乐，能请我喝一瓶吗？</h3>
+    </div>
+    <span class="tag cola">微信赞赏 · ¥3.00 · 纯属自愿</span>
+    <p class="desc" style="margin:10px 0 0;">软件全平台永久免费、无广告、不锁功能；如果它让你听歌更开心，欢迎请作者喝一瓶 3 元冰可乐～</p>
+    <div id="sponsorContainer">
+      <div class="qr-single">
+        <img src="/app/sponsor_wechat.jpg" alt="微信赞赏码 · 来杯可乐就行">
+        <div class="qr-label">微信扫一扫 · “来杯可乐就行”</div>
+        <div class="qr-sub">鱼氏的微信赞赏码（¥3.00）</div>
+      </div>
+    </div>
+    <div class="copy-row">
+      <button type="button" onclick="copyLink(this)">复制官网链接分享</button>
+      <a href="/app/feedback.html">遇到问题？去反馈</a>
+    </div>
+  </div>
+
+  <!-- ================= UPSTREAM CREDIT CARD ================= -->
+  <div class="card">
+    <div class="card-head">
+      <h3 class="card-title">🙏 致谢与开源声明</h3>
+      <span class="tag upd">GPL-3.0</span>
+    </div>
+    <p class="desc" style="margin-bottom:10px;">
+      本项目 Windows 电脑端基于开源项目 <strong>newnew114514/LimbusLyric</strong> 进行二次扩展与体验改进，Android 手机端亦受其桌面艺术字视觉风格启发而以原生 Kotlin/Compose 重写。衷心感谢原作者的创意与开源贡献！
+    </p>
+    <div class="copy-row" style="margin-top:0;">
+      <a href="https://github.com/newnew114514/LimbusLyric/releases/latest" target="_blank" rel="noopener noreferrer">访问原项目 GitHub（newnew114514/LimbusLyric）</a>
+    </div>
+  </div>
+
+  <div class="footer">LimbusLyric 巴士提词器 · 全平台官方发布中心 · https://aiwuxian.cc/app/</div>
+</div>
+
+<div id="wxModal" class="modal-bg" onclick="if(event.target===this)this.classList.remove('show')">
+  <div class="modal">
+    <h3>请用手机浏览器打开下载 ↗</h3>
+    <p>微信 / QQ 内置浏览器会拦截安装包（或强行把文件改成 <code>.apk.1</code> 导致打不开）。</p>
+    <ol class="steps" style="margin-bottom:14px;">
+      <li>点击屏幕右上角 <strong>···</strong> 按钮；</li>
+      <li>选择 <strong>「在默认浏览器中打开」</strong>；</li>
+      <li>在浏览器里再点下载，就能直接安装！</li>
+    </ol>
+    <div class="copy-row">
+      <button type="button" onclick="copyLink(this)">复制发布页链接</button>
+      <button type="button" onclick="document.getElementById('wxModal').classList.remove('show')">知道了</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function switchTab(which) {
+  var isPc = which === "pc";
+  document.getElementById("tabAndroid").classList.toggle("active", !isPc);
+  document.getElementById("tabPc").classList.toggle("active", isPc);
+  document.getElementById("panelAndroid").classList.toggle("active", !isPc);
+  document.getElementById("panelPc").classList.toggle("active", isPc);
+}
+(function() {
+  var ua = navigator.userAgent || "";
+  var isMobile = /Android|iPhone|iPad|Mobile/i.test(ua);
+  if (!isMobile && window.location.hash !== "#android") switchTab("pc");
+  if (/MicroMessenger|QQ\//i.test(ua)) {
+    document.getElementById("wxBanner").classList.add("show");
+    document.querySelectorAll(".dl-link").forEach(function(a) {
+      a.addEventListener("click", function(e) {
+        e.preventDefault();
+        document.getElementById("wxModal").classList.add("show");
+      });
+    });
+  }
+  function mb(bytes) { return bytes ? (bytes / 1048576).toFixed(1) + " MB" : ""; }
+  fetch("/app/version.json?t=" + Date.now(), { cache: "no-store" })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(data) {
+      if (!data || !data.latestVersion) return;
+      var ver = "v" + String(data.latestVersion).replace(/^v/i, "");
+      var pkgs = data.packages || {};
+      if (pkgs.release && pkgs.release.url) {
+        var rb = document.getElementById("releaseBtn");
+        rb.href = pkgs.release.url;
+        rb.setAttribute("download", pkgs.release.url.split("/").pop());
+        rb.textContent = "立即下载 · Android " + ver + " 正式安装包" + (pkgs.release.sizeBytes ? "（" + mb(pkgs.release.sizeBytes) + "）" : "");
+      }
+      if (pkgs.legacy && pkgs.legacy.url) {
+        var lb = document.getElementById("legacyBtn");
+        lb.href = pkgs.legacy.url;
+        lb.setAttribute("download", pkgs.legacy.url.split("/").pop());
+        lb.textContent = "下载 · Android " + ver + " 老用户无缝更新包" + (pkgs.legacy.sizeBytes ? "（" + mb(pkgs.legacy.sizeBytes) + "）" : "");
+      }
+    }).catch(function() {});
+})();
+function copyLink(btn) {
+  var url = "https://aiwuxian.cc/app/";
+  var done = function() {
+    var old = btn.textContent;
+    btn.textContent = "已复制链接！";
+    setTimeout(function() { btn.textContent = old; }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done).catch(fallback);
+  } else { fallback(); }
+  function fallback() {
+    var ta = document.createElement("textarea");
+    ta.value = url; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta); done();
+  }
+}
+</script>
+</body>
+</html>

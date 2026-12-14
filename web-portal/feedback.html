@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>问题与建议反馈 · 巴士提词器 LimbusLyric</title>
+<style>
+  :root {
+    --bg: #0f1015; --card: rgba(27, 26, 35, 0.94); --input: rgba(14, 14, 20, 0.9);
+    --border: rgba(238, 229, 226, 0.15); --ivory: #f2ece9; --mist: #b6adb2; --rose: #e3a7b3; --mint: #8fe0b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 56px;
+    background: radial-gradient(circle at 20% 0%, #38222e 0%, var(--bg) 48%);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.6; min-height: 100vh;
+  }
+  .wrap { max-width: 620px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+  .back-btn {
+    text-decoration: none; padding: 9px 14px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--ivory); font-size: 13.5px; font-weight: 600;
+  }
+  .card {
+    background: var(--card); border: 1px solid rgba(227, 167, 179, 0.30);
+    border-radius: 20px; padding: 20px;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  .sub { margin: 0 0 18px; color: var(--mist); font-size: 13.5px; }
+  label { display: block; font-size: 13.5px; font-weight: 600; color: var(--rose); margin: 12px 0 6px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  select, input, textarea {
+    width: 100%; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--input); color: var(--ivory); font-family: inherit; font-size: 14px;
+    padding: 11px 12px; outline: none;
+  }
+  select:focus, input:focus, textarea:focus { border-color: var(--rose); }
+  textarea { min-height: 130px; resize: vertical; }
+  .submit-btn {
+    margin-top: 16px; width: 100%; padding: 14px; border: none; border-radius: 14px;
+    background: linear-gradient(135deg, #c28793, #965d6c); color: #fff9f8;
+    font-size: 15.5px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(168, 102, 118, 0.35);
+  }
+  .submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  .msg {
+    display: none; margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 13.5px;
+  }
+  .msg.ok { display: block; background: rgba(143, 224, 184, 0.14); border: 1px solid rgba(143, 224, 184, 0.4); color: #d6fae7; }
+  .msg.err { display: block; background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.4); color: #ffd4d4; }
+  .footer { text-align: center; color: #7e767b; font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <a class="back-btn" href="/app/">← 返回下载首页</a>
+    <a class="back-btn" href="/app/changelog.html">📋 更新说明</a>
+  </div>
+  <div class="card">
+    <h1>🐛 问题与建议反馈</h1>
+    <p class="sub">遇到闪退、歌词不同步、搜不到词或有好点子？无需登录，直接写下来提交，作者会尽快查看并修复！</p>
+    <form id="fbForm">
+      <div class="row2">
+        <div>
+          <label for="platform">使用平台</label>
+          <select id="platform">
+            <option value="Android 手机版">Android 手机版</option>
+            <option value="Windows 电脑版（独立安装包）">Windows 独立版</option>
+            <option value="Windows 电脑版（SPlayer 整合包）">Windows 整合包</option>
+          </select>
+        </div>
+        <div>
+          <label for="category">反馈类型</label>
+          <select id="category">
+            <option value="Bug 反馈">Bug 反馈</option>
+            <option value="功能建议">功能建议</option>
+            <option value="安装/权限问题">安装 / 权限问题</option>
+            <option value="歌词匹配问题">歌词匹配问题</option>
+          </select>
+        </div>
+      </div>
+      <div class="row2">
+        <div>
+          <label for="version">版本号</label>
+          <input id="version" type="text" placeholder="例如 v1.3.0 / v1.8.0" maxlength="32">
+        </div>
+        <div>
+          <label for="env">设备与播放器（选填）</label>
+          <input id="env" type="text" placeholder="如 小米14 + 网易云" maxlength="80">
+        </div>
+      </div>
+      <label for="content">问题描述或建议 *</label>
+      <textarea id="content" required maxlength="2000" placeholder="请尽量描述发生了什么、怎么操作触发的（例如：在 QQ 音乐播放某某歌时暂停后歌词还在闪）…"></textarea>
+
+      <label for="contact">联系方式（选填，方便回访）</label>
+      <input id="contact" type="text" placeholder="QQ / 微信 / 邮箱（可留空）" maxlength="80">
+
+      <button id="submitBtn" class="submit-btn" type="submit">提交反馈给作者</button>
+      <div id="resultBox" class="msg"></div>
+    </form>
+  </div>
+  <div class="footer">感谢你的每一条反馈，这会让巴士提词器越来越好用！</div>
+</div>
+<script>
+(function() {
+  var isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
+  if (!isMobile) {
+    document.getElementById("platform").value = "Windows 电脑版（SPlayer 整合包）";
+    document.getElementById("version").value = "v1.8.0";
+  } else {
+    document.getElementById("version").value = "v1.3.0";
+  }
+  document.getElementById("fbForm").addEventListener("submit", function(e) {
+    e.preventDefault();
+    var btn = document.getElementById("submitBtn");
+    var box = document.getElementById("resultBox");
+    var content = document.getElementById("content").value.trim();
+    if (content.length < 4) {
+      box.className = "msg err";
+      box.textContent = "请至少填写 4 个字的描述，方便作者定位问题哦～";
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "正在提交…";
+    box.className = "msg";
+    fetch("/app/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        platform: document.getElementById("platform").value,
+        category: document.getElementById("category").value,
+        version: document.getElementById("version").value.trim(),
+        env: document.getElementById("env").value.trim(),
+        content: content,
+        contact: document.getElementById("contact").value.trim()
+      })
+    }).then(function(r) { return r.json().then(function(j) { return { ok: r.ok, data: j }; }); })
+      .then(function(res) {
+        if (res.ok && res.data && res.data.ok) {
+          box.className = "msg ok";
+          box.textContent = "提交成功！反馈编号 #" + res.data.id + "，非常感谢你的反馈！";
+          document.getElementById("content").value = "";
+        } else {
+          box.className = "msg err";
+          box.textContent = (res.data && res.data.error) || "提交失败，请稍后重试。";
+        }
+      }).catch(function() {
+        box.className = "msg err";
+        box.textContent = "网络连接异常，请稍后再试。";
+      }).finally(function() {
+        btn.disabled = false;
+        btn.textContent = "提交反馈给作者";
+      });
+  });
+})();
+</script>
+</body>
+</html>

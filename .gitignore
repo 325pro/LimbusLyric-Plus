@@ -1,0 +1,28 @@
+# Build outputs & binaries
+build/
+**/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.exe
+*.zip
+*.jks
+*.keystore
+signing.properties
+release_signing.json
+
+# Python & IDE
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+*.log
+
+# Personal configs & secrets
+ext_settings.json
+lyric_config.json
+named_fonts.json
+ai_reviews.json
+admin_token.txt
+feedback.jsonl

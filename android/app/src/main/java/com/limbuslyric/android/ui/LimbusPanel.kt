@@ -1,0 +1,309 @@
+package com.limbuslyric.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.limbuslyric.android.*
+import com.limbuslyric.android.lyrics.LyricParser
+import com.limbuslyric.android.overlay.LyricSource
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+internal val Ivory = Color(0xFFEFE9E6)
+internal val Rose = Color(0xFFE3A7B3)
+internal val Mist = Color(0xFFBDB5BC)
+private val Mint = Color(0xFF9BE0BC)
+private val Ember = Color(0xFFFFC486)
+private val Ink = Color(0xFF121116)
+private val colors = darkColorScheme(primary = Rose, onPrimary = Ink, background = Ink,
+    onBackground = Ivory, surface = Color(0xFF222029), onSurface = Ivory,
+    surfaceVariant = Color(0xFF38343F), onSurfaceVariant = Mist,
+    secondaryContainer = Color(0xFF563A46), onSecondaryContainer = Ivory)
+
+@Composable
+fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: () -> Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val style by app.style.collectAsState()
+    val running by app.status.collectAsState()
+    val scope = rememberCoroutineScope()
+    val update by app.updater.state.collectAsState()
+    val labels = listOf("同步", "字号字体", "动效词源", "支持")
+    val icons = listOf(Icons.Rounded.GraphicEq, Icons.Rounded.TextFields, Icons.Rounded.Tune,
+        Icons.Rounded.SystemUpdateAlt)
+    val scrolls = listOf(rememberScrollState(), rememberScrollState(), rememberScrollState(), rememberScrollState())
+    MaterialTheme(colorScheme = colors) {
+        if (update.needsInstallPermission) {
+            AlertDialog(
+                onDismissRequest = app.updater::dismissPermission,
+                title = { Text("允许安装本次更新") },
+                text = { Text("新版已下载并通过校验。请在系统设置里打开“允许来自此来源的应用”，然后返回「支持」页点“立即安装已下载的新版”。") },
+                confirmButton = { Button(onClick = app.updater::openInstallSettings) { Text("前往设置") } },
+                dismissButton = { TextButton(onClick = app.updater::dismissPermission) { Text("稍后安装") } }
+            )
+        }
+        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+            Color(0xFF392731), Ink, Color(0xFF14161F)))).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).background(Brush.linearGradient(listOf(Color(0xFFB57D88),
+                    Color(0xFF754957))), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("LimbusLyric", fontSize = 23.sp, color = Ivory, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f))
+                BadgeText(if (running.running) "悬浮中" else "待机", if (running.running) Mint else Mist)
+            }
+            key(tab) {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrolls[tab])
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    when (tab) {
+                        0 -> {
+                            if (update.availableUpdate) {
+                                UpdateBanner(update) {
+                                    tab = 3
+                                    scope.launch { scrolls[3].scrollTo(0) }
+                                }
+                            }
+                            SyncPage(app, access, grant, toggle)
+                        }
+                        1 -> FontPage(app, style)
+                        2 -> MotionPage(app, style)
+                        3 -> SupportPage(app.updater, update)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+            NavigationBar(containerColor = Color(0xF51B1920), windowInsets = WindowInsets(0, 0, 0, 0)) {
+                labels.forEachIndexed { i, label ->
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                        icon = { Icon(icons[i], null) }, label = { Text(label) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Glass(title: String, highlight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(21.dp)
+    val tint = if (highlight) Color(0xB556303F) else Color(0xC62C2932)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(
+        listOf(tint, Color(0xDA1D1C25)))).border(1.dp, if (highlight) Color(0x668F616F)
+        else Color(0x19FFFFFF), shape).padding(17.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold, color = if (highlight) Rose else Ivory, fontSize = 17.sp)
+        content()
+    }
+}
+
+@Composable
+internal fun Caption(text: String) {
+    Text(text, color = Mist, fontSize = 13.sp, lineHeight = 20.sp)
+}
+
+@Composable
+internal fun BadgeText(text: String, tint: Color) {
+    Text(text, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        modifier = Modifier.background(tint.copy(alpha = 0.1f), CircleShape).padding(horizontal = 11.dp, vertical = 5.dp))
+}
+
+@Composable
+internal fun Toggle(text: String, value: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = Ivory, fontSize = 15.sp)
+        Switch(checked = value, onCheckedChange = change)
+    }
+}
+
+@Composable
+internal fun Adjust(label: String, value: Int, low: Int, high: Int, unit: String, step: Int = 1, change: (Int) -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = Ivory, fontSize = 14.sp)
+            BadgeText("$value $unit", Rose)
+        }
+        Slider(value = value.toFloat(), onValueChange = {
+            change(((it / step).roundToInt() * step).coerceIn(low, high))
+        }, valueRange = low.toFloat()..high.toFloat())
+    }
+}
+
+@Composable
+internal fun Choices(labels: List<String>, selected: Int, change: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Color(0x5509080D), RoundedCornerShape(14.dp)).padding(4.dp)) {
+        labels.forEachIndexed { i, label ->
+            val active = selected == i
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                .background(if (active) Color(0xFF875967) else Color.Transparent)
+                .clickable { change(i) }.heightIn(min = 40.dp).padding(3.dp), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 13.sp, color = if (active) Color.White else Mist)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: () -> Unit) {
+    val status by app.status.collectAsState()
+    val song by app.tracker.playback.collectAsState()
+    val demo by app.demo.collectAsState()
+    Glass("播放控制", true) {
+        Caption(when {
+            demo -> "屏幕演示 · 四句双语循环"
+            song.playerName.isBlank() -> "等待音乐 App 播放"
+            else -> song.playerName + if (song.isPlaying) "  ·  播放中" else "  ·  已暂停"
+        })
+        Text(if (demo) "月光练习曲" else song.title.ifBlank { "让歌词浮现在屏幕上" },
+            color = Ivory, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        if (!demo && song.artist.isNotBlank()) Caption(song.artist)
+        HorizontalDivider(color = Color(0x22FFFFFF))
+        Caption("歌词源  ·  " + status.source.ifBlank { "启动后自动匹配" })
+        Text(status.line.ifBlank { if (demo) "启动后即可预览，无需播放音乐" else "歌词将跟随播放进度显示" },
+            fontSize = 15.sp, color = Rose, lineHeight = 23.sp)
+        Toggle("屏幕演示", demo) { app.demo.value = it }
+        Button(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9D6873), contentColor = Color.White),
+            shape = RoundedCornerShape(15.dp)) {
+            Icon(if (status.running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+            Spacer(Modifier.width(7.dp))
+            Text(if (status.running) "停止悬浮提词" else "启动悬浮提词", fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { app.retry.value++ }, enabled = status.running && !demo && song.title.isNotBlank()) {
+                Text("重新搜词")
+            }
+            TextButton(onClick = app::reroll) { Text("换一组配色字体") }
+        }
+    }
+    LyricTuning(app, song.songKey, song.title, status.running && !demo && song.title.isNotBlank())
+    Glass("权限与后台体检") {
+        Caption("屏幕演示只需悬浮窗。同步音乐还需要通知使用权，仅用于获取媒体会话，不读取通知正文。")
+        PermissionRow("悬浮窗权限", access.overlay) { grant(Grant.OVERLAY) }
+        PermissionRow("通知使用权", access.sessions) { grant(Grant.SESSIONS) }
+        PermissionRow("忽略电池优化", access.battery) { grant(Grant.BATTERY) }
+        PermissionRow("允许显示通知", access.notifications) { grant(Grant.NOTIFICATIONS) }
+        Caption("后两项可选。持续播放时，可在系统设置中允许后台运行。开启通知后可从通知栏一键停止。")
+    }
+}
+
+@Composable
+private fun LyricTuning(app: LimbusApp, songKey: String, title: String, enabled: Boolean) {
+    val offsets by app.offsets.collectAsState()
+    val style by app.style.collectAsState()
+    val current by app.activeLyrics.collectAsState()
+    val revision by app.customChanged.collectAsState()
+    val lyric = current.second.takeIf { enabled && current.first == songKey }
+    val busy = lyric == null || lyric.loading
+    var editor by remember { mutableStateOf<EditSession?>(null) }
+    var choose by remember(songKey) { mutableStateOf(false) }
+    var custom by remember(songKey) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(songKey, enabled, revision) {
+        custom = if (enabled) app.repository.hasCustom(songKey) else null
+    }
+    val ms = if (enabled) offsets[songKey] ?: 0 else 0
+    val value = (if (ms > 0) "+" else "") + ms + " ms"
+    Glass("歌词微调") {
+        BadgeText(when {
+            !enabled -> "等待歌曲"
+            ms == 0 -> "标准同步"
+            else -> "时间偏移：$value"
+        }, if (ms == 0) Mint else Rose)
+        Caption(if (!enabled) "启动悬浮提词并播放歌曲后可微调。演示歌词不会被修改。"
+            else "歌词慢了点「+」，快了点「−」。每首歌单独记住，单位为毫秒。")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (delta in listOf(-500, -100, 0, 100, 500)) {
+                val caption = when {
+                    delta > 0 -> "+$delta"
+                    delta == 0 -> "归零"
+                    else -> delta.toString()
+                }
+                val available = when {
+                    delta < 0 -> ms > -10000
+                    delta > 0 -> ms < 10000
+                    else -> ms != 0
+                }
+                Button(
+                    onClick = {
+                        if (delta == 0) app.resetOffset(songKey) else app.adjustOffset(songKey, delta)
+                    },
+                    enabled = enabled && available, modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(11.dp), contentPadding = PaddingValues(horizontal = 1.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (delta == 0) Color(0xFF514450) else Color(0xFF65414F),
+                        contentColor = Ivory)
+                ) { Text(caption, fontSize = 13.sp, maxLines = 1) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                editor = EditSession(songKey, title, LyricParser.format(lyric?.lines.orEmpty()), custom == true)
+            }, enabled = !busy && custom != null, modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp)) { Text("编辑当前歌词") }
+            OutlinedButton(onClick = {
+                if (style.mixedSource) app.skipNextSource.value++ else choose = true
+            }, enabled = !busy, modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp)) { Text("换个词源") }
+        }
+        if (enabled && custom == true) {
+            Caption("换源只临时查看在线版。下次播放仍使用手动版，可在编辑窗口恢复在线搜词。")
+        }
+    }
+    if (choose && enabled) {
+        AlertDialog(
+            onDismissRequest = { choose = false },
+            title = { Text("换个词源") },
+            text = {
+                Column {
+                    Caption("当前为单源模式。选中后仅从该词源搜索，其他歌曲也会使用这个选择。")
+                    LyricSource.entries.forEach { source ->
+                        TextButton(
+                            enabled = source != style.primarySource,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                choose = false
+                                app.change(app.style.value.copy(primarySource = source))
+                                app.skipNextSource.value++
+                            }
+                        ) { Text(source.label + if (source == style.primarySource) " · 当前" else "") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choose = false }) { Text("取消") } }
+        )
+    }
+    editor?.let { session ->
+        LyricEditor(app, session) { editor = null }
+    }
+}
+
+@Composable
+private fun PermissionRow(label: String, ok: Boolean, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(if (ok) Mint else Ember, CircleShape))
+        Spacer(Modifier.width(11.dp))
+        Text(label, Modifier.weight(1f), fontSize = 15.sp, color = Ivory)
+        Text(if (ok) "已开启" else "去设置", color = if (ok) Mint else Ember, fontSize = 13.sp)
+        Icon(Icons.Rounded.ChevronRight, null, tint = Mist, modifier = Modifier.size(19.dp))
+    }
+}

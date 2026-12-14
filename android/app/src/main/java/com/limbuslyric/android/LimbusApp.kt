@@ -1,0 +1,215 @@
+package com.limbuslyric.android
+
+import android.app.Application
+import android.graphics.Typeface
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.AtomicFile
+import com.limbuslyric.android.lyrics.LyricRepository
+import com.limbuslyric.android.lyrics.LyricResult
+import com.limbuslyric.android.media.MediaSessionTracker
+import com.limbuslyric.android.update.AppUpdater
+import com.limbuslyric.android.overlay.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import kotlin.random.Random
+
+data class OverlayStatus(val running: Boolean = false, val source: String = "", val line: String = "")
+
+class LimbusApp : Application() {
+    val updater by lazy { AppUpdater(this) }
+    val tracker by lazy { MediaSessionTracker(this) }
+    val repository by lazy { LyricRepository(filesDir) }
+    val style = MutableStateFlow(LyricStyle())
+    val fonts = MutableStateFlow<Map<String, Typeface>>(emptyMap())
+    val demo = MutableStateFlow(false)
+    val status = MutableStateFlow(OverlayStatus())
+    val retry = MutableStateFlow(0)
+    val skipNextSource = MutableStateFlow(0)
+    val customChanged = MutableStateFlow(0)
+    val activeLyrics = MutableStateFlow<Pair<String, LyricResult>>("" to LyricResult(""))
+    val offsets = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val offsetFile by lazy { AtomicFile(File(filesDir, "lyric_offsets.json")) }
+    private val offsetWrites = Channel<Map<String, Int>>(Channel.CONFLATED)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saves = Channel<LyricStyle>(Channel.CONFLATED)
+    private val settings by lazy { AtomicFile(File(filesDir, "settings.json")) }
+    private val fontDir by lazy { File(filesDir, "fonts").apply { mkdirs() } }
+
+    override fun onCreate() {
+        super.onCreate()
+        offsets.value = runCatching {
+            val json = JSONObject(offsetFile.readFully().toString(Charsets.UTF_8))
+            buildMap<String, Int> {
+                for (key in json.keys()) {
+                    val ms = json.optLong(key, 0L).coerceIn(-10000L, 10000L).toInt()
+                    if (ms != 0) put(key, ms)
+                }
+            }
+        }.getOrDefault(emptyMap())
+        io.launch {
+            for (snapshot in offsetWrites) runCatching {
+                val bytes = JSONObject(snapshot).toString().toByteArray()
+                val stream = offsetFile.startWrite()
+                try {
+                    stream.write(bytes)
+                    offsetFile.finishWrite(stream)
+                } catch (e: IOException) {
+                    offsetFile.failWrite(stream)
+                }
+            }
+        }
+        style.value = runCatching { decode(JSONObject(settings.readFully().toString(Charsets.UTF_8))) }
+            .getOrDefault(LyricStyle())
+        io.launch {
+            for (s in saves) runCatching {
+                val out = settings.startWrite()
+                try {
+                    out.write(encode(s).toString().toByteArray())
+                    settings.finishWrite(out)
+                } catch (e: IOException) {
+                    settings.failWrite(out)
+                }
+            }
+        }
+        io.launch {
+            fontDir.listFiles()?.filter { it.extension.lowercase() in listOf("ttf", "otf") }?.forEach { file ->
+                runCatching { Typeface.createFromFile(file) }.getOrNull()?.let { face ->
+                    fonts.update { it + (file.name to face) }
+                }
+            }
+        }
+    }
+
+    fun change(s: LyricStyle) {
+        style.value = s
+        saves.trySend(s)
+    }
+
+    fun offsetFor(key: String): Int = offsets.value[key] ?: 0
+
+    @Synchronized
+    fun adjustOffset(key: String, deltaMs: Int) {
+        if (key.isBlank()) return
+        val current = offsetFor(key)
+        val ms = adjustedOffset(current, deltaMs)
+        if (ms == current) return
+        val next = if (ms == 0) offsets.value - key else offsets.value + (key to ms)
+        offsets.value = next
+        offsetWrites.trySend(next)
+    }
+
+    @Synchronized
+    fun resetOffset(key: String) = adjustOffset(key, -offsetFor(key))
+
+    fun reroll() = change(style.value.copy(seed = Random.nextInt()))
+
+    fun faceFor(song: String, s: LyricStyle, available: Map<String, Typeface>): Typeface {
+        val chosen = if (s.randomFont) available.keys.sorted().randomOrNull(Random(TypographyEngine.songSeed(song, s)))
+            else s.font
+        return chosen?.let { available[it] } ?: Typeface.DEFAULT_BOLD
+    }
+
+    suspend fun importFont(uri: Uri): String = withContext(Dispatchers.IO) {
+        val raw = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: throw IOException("无法读取文件名")
+        val ext = raw.substringAfterLast('.', "").lowercase()
+        require(ext == "ttf" || ext == "otf") { "请选择 TTF 或 OTF 字体" }
+        val base = raw.substringBeforeLast('.').replace(Regex("""[^\p{L}\p{N} _.-]"""), "_").take(48).ifBlank { "字体" }
+        val temp = File.createTempFile("import", ".tmp", fontDir)
+        try {
+            val input = contentResolver.openInputStream(uri) ?: throw IOException("无法打开字体")
+            input.use { src ->
+                temp.outputStream().use { dst ->
+                    val buf = ByteArray(32768)
+                    var total = 0L
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        total += n
+                        require(total <= 32L * 1024 * 1024) { "字体不能超过 32 MB" }
+                        dst.write(buf, 0, n)
+                    }
+                }
+            }
+            val face = Typeface.createFromFile(temp)
+            var file = File(fontDir, "$base.$ext")
+            var i = 1
+            while (file.exists()) file = File(fontDir, base + "-" + (i++).toString() + "." + ext)
+            if (!temp.renameTo(file)) throw IOException("字体保存失败")
+            fonts.update { it + (file.name to face) }
+            file.name
+        } finally { temp.delete() }
+    }
+
+    suspend fun deleteFont(name: String) {
+        if (name !in fonts.value) return
+        withContext(Dispatchers.IO) {
+            val file = File(fontDir, name)
+            if (file.exists() && !file.delete()) throw IOException("删除失败")
+        }
+        fonts.update { it - name }
+        if (style.value.font == name) change(style.value.copy(font = ""))
+    }
+
+    private fun encode(s: LyricStyle) = JSONObject().apply {
+        put("base", s.baseFontSizeSp)
+        put("lineRandom", s.lineRandomEnabled); put("lineMode", s.lineMode.name)
+        put("lineDelta", s.lineDelta); put("lineMin", s.lineMin); put("lineMax", s.lineMax)
+        put("charRandom", s.charRandomEnabled); put("charMode", s.charMode.name)
+        put("charDelta", s.charDelta); put("charMin", s.charMin); put("charMax", s.charMax)
+        put("pattern", s.pattern.name); put("palette", s.palette.name); put("color", s.fixedColor)
+        put("seed", s.seed); put("font", s.font); put("randomFont", s.randomFont)
+        put("spacing", s.spacing); put("minStay", s.minStayMs); put("fade", s.fadeMs)
+        put("randomPosition", s.randomPosition); put("guard", s.edgeGuard)
+        put("tiltEnabled", s.tiltEnabled); put("maxTiltDeg", s.maxTiltDeg)
+        put("perspectiveEnabled", s.perspectiveEnabled); put("perspectiveStrength", s.perspectiveStrength)
+        put("staggerMs", s.staggerMs)
+        put("mixedSource", s.mixedSource)
+        put("primarySource", s.primarySource.name)
+        put("sourcePriority", JSONArray(LyricSource.normalize(s.sourcePriority).map { it.name }))
+        put("stroke", s.stroke); put("glow", s.glow); put("display", s.display.name)
+    }
+
+    private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, fallback: T): T =
+        enumValues<T>().firstOrNull { it.name == optString(key) } ?: fallback
+
+    private fun decode(j: JSONObject) = with(j) {
+        val d = LyricStyle()
+        val priority = optJSONArray("sourcePriority") ?: JSONArray()
+        val sources = (0 until priority.length()).mapNotNull { index ->
+            LyricSource.entries.firstOrNull { it.name == priority.optString(index) }
+        }
+        LyricStyle(
+            mixedSource = optBoolean("mixedSource", d.mixedSource),
+            primarySource = choice("primarySource", d.primarySource),
+            sourcePriority = LyricSource.normalize(sources),
+            baseFontSizeSp = optInt("base", 30).coerceIn(16, 64),
+            lineRandomEnabled = optBoolean("lineRandom", false), lineMode = choice("lineMode", d.lineMode),
+            lineDelta = optInt("lineDelta", 20).coerceIn(5, 80),
+            lineMin = optInt("lineMin", 24).coerceIn(16, 64), lineMax = optInt("lineMax", 40).coerceIn(16, 64),
+            charRandomEnabled = optBoolean("charRandom", true), charMode = choice("charMode", d.charMode),
+            charDelta = optInt("charDelta", 25).coerceIn(5, 80),
+            charMin = optInt("charMin", 22).coerceIn(16, 64), charMax = optInt("charMax", 40).coerceIn(16, 64),
+            pattern = choice("pattern", d.pattern), palette = choice("palette", d.palette),
+            fixedColor = optInt("color", d.fixedColor), seed = optInt("seed"),
+            font = optString("font", ""), randomFont = optBoolean("randomFont"),
+            spacing = optInt("spacing", d.spacing).coerceIn(-4, 24),
+            minStayMs = optInt("minStay", 1200).coerceIn(0, 5000), fadeMs = optInt("fade", 520).coerceIn(0, 2500),
+            randomPosition = optBoolean("randomPosition", true), edgeGuard = optBoolean("guard", true),
+            tiltEnabled = optBoolean("tiltEnabled", d.tiltEnabled),
+            maxTiltDeg = optInt("maxTiltDeg", d.maxTiltDeg).coerceIn(0, 35),
+            perspectiveEnabled = optBoolean("perspectiveEnabled", d.perspectiveEnabled),
+            perspectiveStrength = optInt("perspectiveStrength", d.perspectiveStrength).coerceIn(0, 55),
+            staggerMs = optInt("staggerMs", d.staggerMs).coerceIn(0, 120),
+            stroke = optBoolean("stroke", d.stroke), glow = optBoolean("glow", true), display = choice("display", d.display)
+        )
+    }
+}
