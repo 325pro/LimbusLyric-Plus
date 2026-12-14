@@ -6,11 +6,25 @@
 
 ---
 
-## 🙏 致谢原项目（Upstream Credits）
+## 🤖 AI 辅助开发声明
 
-本项目 Windows 桌面端在开源项目 **[newnew114514/LimbusLyric](https://github.com/newnew114514/LimbusLyric/releases/latest)** 的基础上进行扩展与体验改进，Android 原生端亦受其桌面艺术字视觉风格启发而从零编写。
+本项目的大部分代码、架构重构、Android 原生端重写、AI 乐评与双语歌词插件以及官方发布/反馈网页，均在人工提出需求、体验测试与把关的指导下，**主要基于 AI 辅助开发（AI-Assisted Development）完成**。
 
-衷心感谢原作者 `newnew114514` 的创意与开源贡献！本项目严格遵循原项目采用的 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。
+我们选择完全公开说明开发方式，方便开发者评估代码风格、提交改进建议，或在此基础上继续二次创作。
+
+---
+
+## 🙏 致谢原项目与开源生态（Upstream Credits）
+
+本项目的诞生离不开以下优秀开源项目，在此致以衷心感谢：
+
+1. **[newnew114514/LimbusLyric](https://github.com/newnew114514/LimbusLyric/releases/latest)**（`GPL-3.0`）
+   - 本项目 Windows 桌面端在其基础上进行二次扩展与体验优化，Android 原生端亦受其桌面艺术字视觉风格启发而从零编写。感谢原作者 `newnew114514` 的创意与开源贡献！
+2. **[SPlayer-Dev/SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)**（by `imsyy` / `SPlayer-Dev`，`AGPL-3.0`，官网：https://splayer-next.imsyy.top/）
+   - Windows 端「✦ 超级模式」直连与全家桶整合包所搭配的开源音乐播放器。感谢 `SPlayer-Dev` 团队打造出如此精致且扩展性极佳的桌面播放器！
+   - *说明：本开源仓库仅包含与之联动的外挂扩展脚本与一键启动工具，不包含 `SPlayer-Next` 的源码或二进制文件；Windows 整合包中仅原样附带其官方发行版与 `AGPL-3.0` 许可证文件。*
+
+本项目严格遵循 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。
 
 ---
 
