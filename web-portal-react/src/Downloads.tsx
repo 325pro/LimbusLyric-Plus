@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import {
   ArrowDown, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp, Code2, CupSoda,
   Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor, 
@@ -13,31 +14,192 @@ const highlights: [LucideIcon, string, string][] = [
   [Code2, '开源透明', '免费使用，源码可查'],
 ]
 
-// A deterministic audio ribbon surrounds the supplied eight-pointed emblem.
 function Showcase() {
+  const cardRef = useRef<HTMLElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    const card = cardRef.current
+    const canvas = canvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!card || !canvas || !ctx) return
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const fine = window.matchMedia('(pointer: fine)')
+    const tau = Math.PI * 2
+    const stars = Array.from({ length: 55 }, (_, i) => ({
+      x: (i * 0.618034 + 0.08) % 1,
+      y: (i * 0.414214 + 0.13) % 1,
+      phase: i * 2.39996,
+      speed: 0.62 + (i % 11) * 0.055,
+      radius: 0.48 + (i % 7) * 0.12,
+    }))
+    let width = 0
+    let height = 0
+    let frame = 0
+    let last = 0
+    let time = 0
+    let amplitude = 1
+    let hovering = false
+    let visible = true
+
+    const draw = () => {
+      ctx.clearRect(0, 0, width, height)
+      const mid = height * 0.5
+      const lift = height * amplitude
+      // Two cubic segments share a tangent at the emblem. Only the control points move.
+      for (let i = 0; i < 24; i++) {
+        const band = i / 23 - 0.5
+        const phase = time * 0.56 + band * 2.1
+        const crest = Math.sin(phase)
+        const drift = Math.cos(time * 0.37 - band * 2.6)
+        const center = mid + lift * (0.027 * crest + band * 0.044)
+        const slope = lift * (0.33 * drift - 0.22 * band)
+        ctx.globalAlpha = 0.15 + 0.16 * (1 - Math.abs(band * 2))
+        ctx.beginPath()
+        ctx.moveTo(-2, mid + lift * (0.12 * crest + 0.2 * band))
+        ctx.bezierCurveTo(
+          width * 0.17, mid + lift * (-0.35 * drift + 0.48 * band),
+          width * 0.30, center + slope, width * 0.5, center,
+        )
+        ctx.bezierCurveTo(
+          width * 0.70, center - slope,
+          width * 0.83, mid + lift * (0.4 * Math.sin(phase + 1.1) - 0.46 * band),
+          width + 2, mid + lift * (0.12 * drift + 0.18 * band),
+        )
+        ctx.stroke()
+      }
+
+      for (const star of stars) {
+        const pulse = time * star.speed + star.phase
+        const x = star.x * width + Math.sin(pulse * 0.32) * 3
+        const y = star.y * height + Math.cos(pulse * 0.42) * 2.4
+        const light = 0.46 + 0.25 * Math.sin(pulse)
+        if (star.radius > 1) {
+          ctx.globalAlpha = light * 0.13
+          ctx.beginPath()
+          ctx.arc(x, y, star.radius * 2.7, 0, tau)
+          ctx.fill()
+        }
+        ctx.globalAlpha = light
+        ctx.beginPath()
+        ctx.arc(x, y, star.radius, 0, tau)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+    }
+
+    const tick = (now: number) => {
+      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0
+      last = now
+      time += dt
+      amplitude += ((hovering ? 1.25 : 1) - amplitude) * (1 - Math.exp(-dt * 5))
+      draw()
+      frame = requestAnimationFrame(tick)
+    }
+
+    const resetPointer = () => {
+      hovering = false
+      card.style.removeProperty('--mx')
+      card.style.removeProperty('--my')
+      card.removeAttribute('data-lit')
+    }
+    const movePointer = (event: PointerEvent) => {
+      if (reduced.matches || !fine.matches || event.pointerType === 'touch') return
+      const rect = card.getBoundingClientRect()
+      const x = 2 * (event.clientX - rect.left) / rect.width - 1
+      const y = 2 * (event.clientY - rect.top) / rect.height - 1
+      card.style.setProperty('--mx', x.toFixed(3))
+      card.style.setProperty('--my', y.toFixed(3))
+      if (!hovering) card.setAttribute('data-lit', '')
+      hovering = true
+    }
+
+    const sync = () => {
+      cancelAnimationFrame(frame)
+      last = 0
+      const paused = document.hidden || !visible || !width || !height
+      card.toggleAttribute('data-paused', paused)
+      if (paused || reduced.matches || !fine.matches) resetPointer()
+      if (paused) return
+      if (reduced.matches) {
+        time = 0
+        amplitude = 1
+        draw()
+      } else {
+        frame = requestAnimationFrame(tick)
+      }
+    }
+
+    const resize = () => {
+      // Cap the backing store on high-density phones; keep the drawing in CSS pixels.
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const w = canvas.clientWidth
+      const h = canvas.clientHeight
+      const pixelsX = Math.round(w * dpr)
+      const pixelsY = Math.round(h * dpr)
+      if (width === w && height === h && canvas.width === pixelsX && canvas.height === pixelsY) return
+      width = w
+      height = h
+      canvas.width = pixelsX
+      canvas.height = pixelsY
+      if (width && height) {
+        ctx.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0)
+        const gradient = ctx.createLinearGradient(0, 0, width, 0)
+        gradient.addColorStop(0, '#d9abff')
+        gradient.addColorStop(0.45, '#ffb0cf')
+        gradient.addColorStop(1, '#96f3e4')
+        ctx.strokeStyle = gradient
+        ctx.lineWidth = 0.8
+        ctx.fillStyle = '#fff5ee'
+      }
+      sync()
+    }
+
+    const sizes = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
+    const visibility = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([entry]) => {
+      if (visible === entry.isIntersecting) return
+      visible = entry.isIntersecting
+      sync()
+    }) : null
+    resize()
+    sizes?.observe(canvas)
+    visibility?.observe(card)
+    window.addEventListener('resize', resize)
+    document.addEventListener('visibilitychange', sync)
+    reduced.addEventListener('change', sync)
+    fine.addEventListener('change', sync)
+    card.addEventListener('pointermove', movePointer)
+    card.addEventListener('pointerleave', resetPointer)
+    card.addEventListener('pointercancel', resetPointer)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      sizes?.disconnect()
+      visibility?.disconnect()
+      window.removeEventListener('resize', resize)
+      document.removeEventListener('visibilitychange', sync)
+      reduced.removeEventListener('change', sync)
+      fine.removeEventListener('change', sync)
+      card.removeEventListener('pointermove', movePointer)
+      card.removeEventListener('pointerleave', resetPointer)
+      card.removeEventListener('pointercancel', resetPointer)
+    }
+  }, [])
+
   return (
-    <aside className="glass showcase" aria-label="功能亮点">
+    <aside ref={cardRef} className="glass showcase" aria-label="功能亮点">
       <div className="constellation" aria-hidden="true">
-        <svg className="ribbon" viewBox="0 0 560 220" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="strand">
-              <stop stopColor="#d9abff" /><stop offset=".45" stopColor="#ffb0cf" />
-              <stop offset="1" stopColor="#96f3e4" />
-            </linearGradient>
-          </defs>
-          <g fill="none" stroke="url(#strand)" strokeWidth=".75">
-            {Array.from({ length: 25 }, (_, i) =>
-              <path key={i} opacity={0.16 + i / 150}
-                d={`M-10 ${95 + i * 2} C100 ${18 + i * 6} 136 ${210 - i * 3} 282 108 S445 ${30 + i * 7} 570 ${112 - i * 1.1}`} />
-            )}
-          </g>
-          {Array.from({ length: 62 }, (_, i) =>
-            <circle key={i} cx={(i * 137 + 24) % 560} cy={(i * i * 13 + 8) % 213}
-              fill="#fff5ee" r={i % 5 === 0 ? 1.35 : 0.65} opacity={0.25 + (i % 6) / 10} />
-          )}
-        </svg>
-        <div className="orbit"><i /><i /></div>
-        <Logo />
+        <div className="aurora" />
+        <canvas ref={canvasRef} className="ribbon" />
+        <div className="orbit">
+          {[0, 1].map(index => (
+            <div key={index} className="track">
+              <div className="plane"><div className="rotor"><i /></div></div>
+            </div>
+          ))}
+        </div>
+        <div className="sigil"><Logo /></div>
       </div>
       <div className="highlights">
         {highlights.map(([Icon, heading, caption]) => (

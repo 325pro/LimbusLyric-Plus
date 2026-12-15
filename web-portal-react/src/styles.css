@@ -184,24 +184,121 @@ nav a[aria-current]::after {
   background-image: linear-gradient(#d4b6ff0a 1px,transparent 1px),linear-gradient(90deg,#d4b6ff0a 1px,transparent 1px);
   background-size: 32px 32px; mask-image: radial-gradient(ellipse,#000 25%,transparent 76%)
 }
-.constellation .emblem {
-  width: auto; height: 84%; aspect-ratio: 1; max-height: 208px; position: absolute;
-  color: #ffcdd4; mix-blend-mode: screen; filter: drop-shadow(0 0 16px #fb8db365);
-  mask-image: radial-gradient(circle, #000 64%,transparent 72%)
+/* Keep parallax on the wrappers so it never replaces the orbital transforms. */
+.showcase { --mx: 0; --my: 0 }
+.constellation { pointer-events: none }
+.constellation .aurora {
+  position: absolute; inset: -10%; opacity: .68;
+  background:
+    radial-gradient(ellipse 33% 48% at 35% 46%, #a362fd42, transparent),
+    radial-gradient(ellipse 30% 56% at 66% 55%, #e67aaf38, transparent),
+    radial-gradient(ellipse 29% 34% at 87% 53%, #64f7d625, transparent);
+  animation: ll-aurora 14s ease-in-out infinite alternate
 }
-.ribbon { position: absolute; width: 100%; height: 100%; opacity: .86 }
+.constellation .ribbon {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: .9
+}
+.constellation .sigil {
+  position: absolute; height: 84%; max-height: 208px; aspect-ratio: 1;
+  display: grid; place-items: center; mix-blend-mode: screen
+}
+.constellation .sigil::before, .constellation .sigil::after {
+  content: ''; position: absolute; inset: -13%; border-radius: 50%;
+  background: radial-gradient(closest-side, #f69bb885, #e687b42e 52%, transparent);
+  animation: ll-breathe 5.8s ease-in-out infinite alternate
+}
+.constellation .sigil::after {
+  inset: -20%; background: radial-gradient(closest-side, #bd90ff44, #ad6eff33 52%, transparent);
+  animation-direction: alternate-reverse
+}
+.constellation .emblem {
+  position: relative; width: 100%; height: 100%; color: #ffcdd4; z-index: 1;
+  -webkit-mask-image: radial-gradient(circle, #000 64%, transparent 72%);
+  mask-image: radial-gradient(circle, #000 64%, transparent 72%);
+  animation: ll-revolve 55s linear infinite
+}
 .orbit {
   position: absolute; height: 118%; aspect-ratio: 1; border-radius: 50%; border: 1px solid #ebc5ff26;
   box-shadow: 0 0 0 26px #cdbfff06, 0 0 0 55px #cdbfff04
 }
-.orbit::after, .orbit i {
-  content: ''; position: absolute; border: 1px dashed #e8cfe936; border-radius: 50%; inset: 9%
+.orbit::after {
+  content: ''; position: absolute; inset: 9%; border-radius: 50%; border: 1px dashed #e8cfe94d;
+  animation: ll-revolve 38s linear infinite reverse
 }
-.orbit i { inset: 26% -25%; border: 1px solid #ddb5ff33; transform: rotate(-18deg) }
-.orbit i + i { transform: rotate(18deg) }
-.orbit i::after {
-  content: ''; position: absolute; top: 14%; right: 14%; width: 5px; height: 5px; border-radius: 50%;
-  background: #ffd2dc; box-shadow: 0 0 12px 3px #efa0ca9e
+.orbit .track {
+  --lap: 16s; --phase: -6.7s;
+  position: absolute; inset: -25%; transform: rotate(-18deg); color: #ffd2dc
+}
+.orbit .track + .track {
+  --lap: 22s; --phase: -1.9s;
+  transform: rotate(18deg); color: #b1faeb
+}
+/* The visible ellipse and the flattened circular plane share a 0.32 axis ratio. */
+.orbit .track::before {
+  content: ''; position: absolute; inset: 34% 0; border: 1px solid #ddb5ff40; border-radius: 50%
+}
+.orbit .track + .track::before { border-color: #a6e9e333 }
+.orbit .plane, .orbit .rotor { position: absolute; inset: 0 }
+.orbit .plane { transform: scaleY(.32) }
+.orbit .rotor, .orbit .rotor i {
+  animation: ll-revolve var(--lap) linear var(--phase) infinite
+}
+.orbit .rotor i {
+  position: absolute; width: 5px; height: 5px; top: calc(50% - 2.5px); right: -2.5px;
+  animation-direction: reverse
+}
+.orbit .track + .track .rotor { animation-direction: reverse }
+.orbit .track + .track .rotor i { animation-direction: normal }
+.orbit .rotor i::after {
+  content: ''; position: absolute; inset: 0; transform: scaleY(3.125);
+  background: currentColor; border-radius: 50%; box-shadow: 0 0 5px currentColor, 0 0 13px 2px currentColor
+}
+@keyframes ll-revolve { from { transform: rotate(0turn) } to { transform: rotate(1turn) } }
+@keyframes ll-aurora {
+  from { transform: translate3d(-4%,-2%,0) scale(.96); opacity: .53 }
+  to { transform: translate3d(5%,3%,0) scale(1.07); opacity: .88 }
+}
+@keyframes ll-breathe {
+  from { transform: scale(.91); opacity: .34 }
+  to { transform: scale(1.05); opacity: .78 }
+}
+.showcase[data-paused] .constellation *,
+.showcase[data-paused] .constellation *::before,
+.showcase[data-paused] .constellation *::after { animation-play-state: paused }
+@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .showcase::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse 36% 45% at center, #f2caff1c, transparent);
+    transform: translate3d(calc(var(--mx) * 50%), calc(var(--my) * 50%), 0);
+    transition: transform .32s cubic-bezier(.18,.65,.28,1), opacity .45s
+  }
+  .showcase[data-lit]::before { opacity: 1 }
+  .constellation .sigil, .constellation .orbit { transition: transform .52s cubic-bezier(.16,.72,.25,1) }
+  .constellation .sigil {
+    transform: perspective(720px) translate3d(calc(var(--mx) * 6px),calc(var(--my) * 6px),0)
+      rotateX(calc(var(--my) * -4deg)) rotateY(calc(var(--mx) * 4deg))
+  }
+  .constellation .orbit {
+    transform: perspective(720px) translate3d(calc(var(--mx) * -3px),calc(var(--my) * -3px),0)
+      rotateX(calc(var(--my) * -3deg)) rotateY(calc(var(--mx) * 3deg))
+  }
+  .highlights > div {
+    transition: transform .28s ease, border-color .28s, background-color .28s, box-shadow .28s
+  }
+  .highlights .lucide { transition: transform .32s cubic-bezier(.2,.65,.3,1) }
+  .highlights > div:hover {
+    transform: translateY(-2px); background-color: #ffffff0e; border-color: #e5c3ff48;
+    box-shadow: inset 0 1px 12px #dfb9ff08, 0 5px 18px #13091c3d
+  }
+  .highlights > div:hover .lucide { transform: scale(1.1) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .showcase .constellation *, .showcase .constellation *::before,
+  .showcase .constellation *::after { animation: none }
+  .orbit .track:first-child .rotor { transform: rotate(155deg) }
+  .orbit .track:first-child .rotor i { transform: rotate(-155deg) }
+  .orbit .track + .track .rotor { transform: rotate(-30deg) }
+  .orbit .track + .track .rotor i { transform: rotate(30deg) }
 }
 .highlights { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px }
 .highlights > div {
