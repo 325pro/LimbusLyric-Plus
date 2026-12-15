@@ -225,8 +225,8 @@ function Hero({ android, platform, stats }: Props) {
         <p className="intro">边工作，边听歌。逐字浮现的艺术字跟随音乐，在桌面和手机上显示原文与译文。点击穿透，操作不受打扰。</p>
         {stats && <div className="stats">
           <span><Flame />累计已有 <strong>{stats.total.toLocaleString('zh-CN')}</strong> 人次下载体验</span>
-          <span>Android {stats.android.toLocaleString('zh-CN')}</span>
-          <span>Windows {stats.pc.toLocaleString('zh-CN')}</span>
+          <span>Android {stats.android.toLocaleString('zh-CN')} 次</span>
+          <span>Windows {stats.pc.toLocaleString('zh-CN')} 次</span>
         </div>}
         <div className="actions hero-actions">
           <a href={'#/#' + platform} className="btn solid"><Download />下载 {mobile ? 'Android' : 'Windows'} 版<ArrowDown /></a>
