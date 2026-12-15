@@ -7,7 +7,7 @@
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
   "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.1_Setup.exe",
   "installer_name": "LimbusLyric_PC_v1.9.1_Setup.exe",
-  "installer_sha256": "e71f30d7491b70024afdd400c08539f712a3f63e9c466eb84509714d6b97f73c",
-  "installer_size": 40765119,
+  "installer_sha256": "c3ef616fb4b3cca0b630577a0da7354bc70288d417a8142956f95d00869b9a22",
+  "installer_size": 40847262,
   "body": "正式版 v1.9.1：\n- 彻底根治 Windows 11 下 SPlayer-Next「任务栏歌词」一跳一跳的闪烁问题：强制拦截全屏尺寸覆写使歌词悬浮窗始终收敛在可用工作区内，并移除抢置顶巡检，系统任务栏与任务栏歌词双双稳居置顶层；\n- 完整保留 v1.9.0 全新八芒星暗夜封面与官方独立在线检查更新通道。"
 }
