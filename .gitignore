@@ -12,6 +12,11 @@ local.properties
 signing.properties
 release_signing.json
 
+# Node & Web builds
+node_modules/
+**/node_modules/
+web-portal-react/dist/
+
 # Python & IDE
 __pycache__/
 *.pyc

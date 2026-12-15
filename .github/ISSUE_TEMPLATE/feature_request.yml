@@ -1,0 +1,22 @@
+name: ✨ 功能建议
+description: 提出新功能点子、界面优化或体验改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 目标平台
+      options:
+        - Android 手机版
+        - Windows 电脑版
+        - 全平台 / 官网
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你的想法或建议
+      placeholder: 描述你希望新增的功能或想改进的使用场景～
+    validations:
+      required: true

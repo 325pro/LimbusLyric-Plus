@@ -1,0 +1,112 @@
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { ArrowUpRight, ExternalLink, Github, Heart } from 'lucide-react'
+import { BrowserGuide, External, Feedback, Logo } from './components'
+import { androidFallback, getAndroid, getStats, repo, type Platform, type Stats } from './data'
+import Downloads from './Downloads'
+import { Beta, Changelog, Notice } from './Pages'
+
+const navigation = [
+  ['#/', '下载中心'], ['#/beta', '抢先体验'], ['#/changelog', '更新日志'], ['#/notice', '公告与权限'],
+] as const
+const embedded = /MicroMessenger|QQ\//i.test(navigator.userAgent)
+const platform: Platform = /Android|Mobile|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'android' : 'pc'
+
+function App() {
+  const [hash, setHash] = useState(window.location.hash)
+  const [android, setAndroid] = useState(androidFallback)
+  const [stats, setStats] = useState<Stats | null>(null)
+  const [guide, setGuide] = useState(false)
+  const header = useRef<HTMLElement>(null)
+  const [, path, anchor] = hash.split('#')
+  const [route, label] = navigation.find(([href]) => href === '#' + path) ?? navigation[0]
+
+  useEffect(() => {
+    const change = () => {
+      setGuide(false)
+      setHash(window.location.hash)
+    }
+    window.addEventListener('hashchange', change)
+    return () => window.removeEventListener('hashchange', change)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void getAndroid(signal).then(data => { if (!signal.aborted) setAndroid(data) }).catch(() => {})
+    const refresh = () => {
+      if (document.hidden) return
+      void getStats(signal).then(data => { if (!signal.aborted && data) setStats(data) }).catch(() => {})
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  function scrollToRoute() {
+    const target = anchor && document.getElementById(anchor)
+    const top = target ? target.getBoundingClientRect().top + window.scrollY
+      - (header.current?.offsetHeight ?? 0) - 18 : 0
+    const smooth = target && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
+  }
+
+  useLayoutEffect(() => {
+    document.title = label + ' · 巴士提词器 LimbusLyric'
+    scrollToRoute()
+  }, [hash])
+
+  function handleClick(event: MouseEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) return
+    const link = event.target.closest<HTMLAnchorElement>('a[href]')
+    if (!link) return
+    if (embedded && /\.apk$/i.test(link.pathname)) {
+      event.preventDefault()
+      setGuide(true)
+    } else if (link.getAttribute('href') === hash) {
+      event.preventDefault()
+      scrollToRoute()
+    }
+  }
+
+  return (
+    <div onClickCapture={handleClick}>
+      <header className="mast" ref={header}>
+        {embedded && <button className="browser-hint" onClick={() => setGuide(true)}>
+          <ExternalLink /> 下载 APK 请在默认浏览器中打开 <ArrowUpRight />
+        </button>}
+        <div className="shell mast-inner">
+          <a className="brand" href="#/" aria-label="LimbusLyric 巴士提词器首页">
+            <Logo /><span>LimbusLyric</span><span className="brand-cn">巴士提词器</span>
+          </a>
+          <nav aria-label="主导航">
+            {navigation.map(([href, text]) => (
+              <a key={href} href={href} aria-current={route === href ? 'page' : undefined}>{text}</a>
+            ))}
+          </nav>
+          <div className="tools">
+            <Feedback className="tool feedback"><span>反馈问题<span className="github-hint">（GitHub）</span></span></Feedback>
+            <External href={repo} className="tool repo"><Github /><span>GitHub</span></External>
+          </div>
+        </div>
+      </header>
+      <main className="shell" key={route}>
+        {route === '#/' && <Downloads android={android} stats={stats} platform={platform} />}
+        {route === '#/beta' && <Beta />}
+        {route === '#/changelog' && <Changelog android={android} platform={platform} />}
+        {route === '#/notice' && <Notice />}
+      </main>
+      <footer className="shell footer">
+        <span><Heart /> LimbusLyric · 巴士提词器</span>
+        <External className="text-link" href={repo + '/blob/main/LICENSE'}>GPL-3.0 <ArrowUpRight /></External>
+      </footer>
+      {guide && <BrowserGuide close={() => setGuide(false)} />}
+    </div>
+  )
+}
+
+export default App

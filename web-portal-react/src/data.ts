@@ -1,0 +1,171 @@
+export const repo = 'https://github.com/325pro/LimbusLyric-Plus'
+export const issues = repo + '/issues/new/choose'
+export const official = 'https://aiwuxian.cc/app/'
+export const groupNumber = '1092800713'
+export const pcVersion = '1.9.1'
+export const betaVersion = '1.5.0-beta1'
+export type Platform = 'pc' | 'android'
+
+export interface Release {
+  version: string
+  title: string
+  date: string
+  notes: string[]
+}
+
+export interface PackageLink {
+  url: string
+  size: string
+}
+
+export interface AndroidInfo {
+  version: string
+  release: PackageLink
+  legacy: PackageLink
+  changelog: Release[]
+}
+
+export interface Stats {
+  total: number
+  android: number
+  pc: number
+}
+
+export const pcPackages = {
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.1.zip', size: '204.1 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.1_Setup.exe', size: '38.9 MB' },
+}
+
+export const pcLog: Release[] = [
+  {
+    version: pcVersion, date: '2026-12-15', title: '修复 Windows 11 任务栏歌词跳动',
+    notes: [
+      '切换显示器或调整窗口时，歌词悬浮窗会留在可用工作区，避免遮住任务栏。',
+      '取消对 SPlayer-Next 任务栏歌词的周期性强制置顶，解决反复闪烁问题。',
+    ],
+  },
+  {
+    version: '1.9.0', date: '2026-12-15', title: '八芒星暗夜封面与独立更新通道',
+    notes: [
+      '桌面、托盘和安装向导启用八芒星图标。面板支持自定义背景和纯色显示。',
+      '优化 Windows 11 任务栏兼容性。检查更新改用官网 HTTPS 清单和 SHA-256 校验。',
+    ],
+  },
+  {
+    version: '1.8.0', date: '2026-12-15', title: '从面板直达官网',
+    notes: ['清理旧版反馈、赞赏和教学入口。', '在面板底部即可打开发布页，查看版本目录和双端安装包。'],
+  },
+  {
+    version: '1.7.0', date: '2026-12-14', title: '普通模式与超级模式',
+    notes: [
+      '独立安装默认进入普通模式。接入 SPlayer-Next 后自动收起词源栏，可对比两种模式并随时切换。',
+      '减少置顶闪烁和多余的播放器界面探测，移除旧 Spotify 选项。',
+      '修复 IPv6 Fake-IP 代理兼容问题，以及回传译文后重播仍显示旧歌词的问题。',
+    ],
+  },
+  {
+    version: '1.6.0', date: '2026-12-13', title: '艺术字体退场与三层字号',
+    notes: ['重构字形缓存，改善复杂手写体和毛笔字的退场流畅度。',
+      '增加每句最小停留和边缘防裁切，字间距上限提升至 100 px。',
+      '统一基础、每行、每字字号设置，移除旧任务栏歌词功能。'],
+  },
+]
+
+const androidLog: Release[] = [
+  {
+    version: '1.4.0', date: '2026-12-15', title: '八芒星暗夜封面与更新包清理',
+    notes: ['启用八芒星图标、星纹底图与首页封面。',
+      '安装后自动清理应用内下载的更新包，启动时也会离线清理。',
+      '支持从旧版同签名覆盖升级，保留字体和原有权限。'],
+  },
+  {
+    version: '1.3.0', date: '2026-12-15', title: '应用内更新与支持中心',
+    notes: ['自动检查更新，根据应用签名选择安装包。', '显示下载进度，校验 SHA-256 和签名后打开系统安装器。',
+      '新增支持页，可手动检查、分享官网链接和查看更新记录。'],
+  },
+  {
+    version: '1.2.0', date: '2026-12-15', title: '四大混合词源与歌词微调',
+    notes: ['加入 QQ 音乐，与网易云、酷狗、LRCLIB 一起支持自由排序和单源切换。',
+      '支持每首歌独立调整 ±10 秒、手动编辑双语 LRC 与恢复在线歌词。',
+      '采用 v1 + v2 签名，关闭代码与资源裁剪以提升安装兼容性。'],
+  },
+  {
+    version: '1.1.0', date: '2026-12-14', title: '3D 倾角与逐字出场',
+    notes: ['加入空间透视、随机倾角、逐字出场与柔光投影。', '优化中英文换行，修复暂停或停止后歌词闪现。'],
+  },
+  {
+    version: '1.0.0', date: '2026-12-14', title: 'Android 原生首发',
+    notes: ['支持网易云、QQ 音乐、酷狗和通用媒体会话，悬浮歌词支持点击穿透。',
+      '支持导入 TTF / OTF 字体、三层字号、每句最小停留与边缘防裁切。'],
+  },
+]
+
+export const androidFallback: AndroidInfo = {
+  version: '1.4.0',
+  release: { url: '/app/LimbusLyric_v1.4.0_install.apk', size: '11.3 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.4.0_update.apk', size: '11.3 MB' },
+  changelog: androidLog,
+}
+
+export const betaPackages = {
+  release: { url: '/app/beta/LimbusLyric_v1.5.0-beta1_install.apk', size: '11.4 MB' },
+  legacy: { url: '/app/beta/LimbusLyric_v1.5.0-beta1_update.apk', size: '11.4 MB' },
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isRelease(item: unknown): item is Release {
+  return record(item) && typeof item.version === 'string' && typeof item.title === 'string'
+    && typeof item.date === 'string' && Array.isArray(item.notes)
+    && item.notes.every((note: unknown) => typeof note === 'string')
+}
+
+function readPackage(input: unknown, fallback: PackageLink): PackageLink | null {
+  if (!record(input) || typeof input.url !== 'string') return null
+  try {
+    const url = new URL(input.url, official)
+    if (url.origin !== new URL(official).origin || url.username || url.password
+      || !/^\/app\/[^/]+\.apk$/i.test(url.pathname)) return null
+    const bytes = Number(input.sizeBytes)
+    return {
+      url: url.pathname + url.search,
+      size: Number.isFinite(bytes) && bytes > 0 ? (bytes / 1048576).toFixed(1) + ' MB'
+        : url.pathname === fallback.url ? fallback.size : 'APK',
+    }
+  } catch {
+    return null
+  }
+}
+
+async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(path, { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  return response.json()
+}
+
+export async function getAndroid(signal: AbortSignal): Promise<AndroidInfo> {
+  const data = await readJson('/app/version.json', signal)
+  if (!record(data)) return androidFallback
+  const history = Array.isArray(data.changelog) ? data.changelog.filter(isRelease) : []
+  const changelog = history.length ? history : androidLog
+  const version = typeof data.latestVersion === 'string' ? data.latestVersion.trim().replace(/^v/i, '') : ''
+  const packages: Record<string, unknown> = record(data.packages) ? data.packages : {}
+  const release = readPackage(packages.release, androidFallback.release)
+  const legacy = readPackage(packages.legacy, androidFallback.legacy)
+  // Keep both signature channels and the displayed release number in sync.
+  if (!release || !legacy || !/^\d+\.\d+\.\d+(?:[-.][\w.-]+)?$/.test(version)) {
+    return { ...androidFallback, changelog }
+  }
+  return { version, release, legacy, changelog }
+}
+
+export async function getStats(signal: AbortSignal): Promise<Stats | null> {
+  const data = await readJson('/app/api/stats', signal)
+  if (!record(data) || data.ok === false) return null
+  const { total, android, pc } = data
+  if (typeof total !== 'number' || typeof android !== 'number' || typeof pc !== 'number'
+    || ![total, android, pc].every(n => Number.isSafeInteger(n) && n >= 0)) return null
+  return { total, android, pc }
+}

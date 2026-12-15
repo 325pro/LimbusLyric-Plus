@@ -1,0 +1,35 @@
+name: 🐛 Bug 反馈
+description: 反馈软件闪退、歌词不同步、显示异常或兼容问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用平台
+      options:
+        - Windows 电脑版（独立安装包）
+        - Windows 电脑版（SPlayer-Next AI 整合包）
+        - Android 手机版（正式版）
+        - Android 手机版（抢先体验版）
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本号
+      placeholder: 例如 Windows v1.9.1 / Android v1.4.0 / v1.5.0-beta1
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 系统与播放器环境
+      placeholder: 例如 Windows 11 + SPlayer-Next / 小米 14 HyperOS + 网易云音乐
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: 请描述遇到了什么现象、大概在什么操作后出现，欢迎直接粘贴截图！
+    validations:
+      required: true
