@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>巴士提词器 LimbusLyric · 官方下载中心</title>
+<link rel="icon" type="image/png" href="/app/app_logo_256.png">
 <style>
   :root {
     --bg: #0f1015;
@@ -42,11 +43,12 @@
     border: 1px solid rgba(227, 167, 179, 0.34); border-radius: 22px; margin-bottom: 14px;
   }
   .logo {
-    width: 60px; height: 60px; margin: 0 auto 10px; border-radius: 17px;
-    background: linear-gradient(135deg, #b57d88, #754655);
+    width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 17px; overflow: hidden;
+    background: #0c0018; border: 1.5px solid rgba(227, 167, 179, 0.48);
     display: flex; align-items: center; justify-content: center;
-    font-size: 28px; color: #fff; box-shadow: 0 8px 24px rgba(181, 125, 136, 0.35);
+    box-shadow: 0 8px 24px rgba(181, 125, 136, 0.35);
   }
+  .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .ver-pill {
     display: inline-block; padding: 3px 12px; border-radius: 999px;
     background: rgba(227, 167, 179, 0.16); border: 1px solid rgba(227, 167, 179, 0.35);
@@ -66,8 +68,12 @@
     transition: border-color 0.15s ease, background 0.15s ease;
   }
   .qnav-btn:hover { border-color: rgba(227, 167, 179, 0.5); background: rgba(54, 36, 46, 0.72); }
+  .qnav-btn.beta-btn {
+    background: linear-gradient(135deg, rgba(68, 44, 92, 0.80), rgba(30, 26, 44, 0.90));
+    border-color: rgba(197, 166, 255, 0.42); color: #e8d8ff;
+  }
+  .qnav-btn.beta-btn:hover { border-color: rgba(197, 166, 255, 0.75); }
   .qnav-btn.notice-btn {
-    grid-column: 1 / -1;
     background: linear-gradient(135deg, rgba(64, 42, 54, 0.78), rgba(28, 48, 42, 0.72));
     border-color: rgba(227, 167, 179, 0.36);
   }
@@ -165,17 +171,18 @@
 
 <div class="wrap">
   <div class="hero">
-    <div class="logo">♪</div>
-    <div id="heroVer" class="ver-pill">Android v1.3.0 · Windows PC v1.8.0 · 纯净免费</div>
+    <div class="logo"><img src="/app/app_logo_256.png" alt="LimbusLyric Logo"></div>
+    <div id="heroVer" class="ver-pill">Android v1.4.0 · Windows PC v1.9.0 · 纯净免费</div>
     <h1>巴士提词器 LimbusLyric</h1>
     <p>全屏 3D 倾角悬浮艺术字歌词 · 全平台官方下载中心</p>
   </div>
 
-  <!-- Dedicated Changelog, Bug Feedback & Notice navigation -->
+  <!-- Dedicated Changelog, Bug Feedback, Early Access & Notice navigation -->
   <div class="quick-nav">
-    <a class="qnav-btn" href="/app/changelog.html">📋 查看版本更新说明</a>
-    <a class="qnav-btn" href="/app/feedback.html">🐛 提交 Bug / 功能反馈</a>
-    <a class="qnav-btn notice-btn" href="/app/notice.html">📢 官方公告（权限说明 · iOS/纯血鸿蒙 · ⛏️ MC 公益服群 1092800713）</a>
+    <a class="qnav-btn" href="/app/changelog.html">📋 版本更新说明</a>
+    <a class="qnav-btn" href="/app/feedback.html">🐛 提交 Bug / 反馈</a>
+    <a class="qnav-btn beta-btn" href="/app/beta.html">🧪 抢先体验版（尝鲜新功能）</a>
+    <a class="qnav-btn notice-btn" href="/app/notice.html">📢 公告 · 权限 · MC公益服</a>
   </div>
 
   <div class="tabs">
@@ -191,8 +198,8 @@
         <span class="tag new">推荐下载</span>
       </div>
       <p class="desc">首次安装或分享朋友请点这里：支持 <strong>App 内自动检测更新与原地升级</strong>，纯净无广告、免重开权限。</p>
-      <a id="releaseBtn" class="btn primary dl-link" href="/app/LimbusLyric_v1.3.0_install.apk" download="LimbusLyric_v1.3.0_install.apk">
-        立即下载 · Android v1.3.0 正式安装包（10.7 MB）
+      <a id="releaseBtn" class="btn primary dl-link" href="/app/LimbusLyric_v1.4.0_install.apk" download="LimbusLyric_v1.4.0_install.apk">
+        立即下载 · Android v1.4.0 正式安装包（11.3 MB）
       </a>
       <div class="meta">
         <span>Android 8.0 及以上 · 25年正式签名</span>
@@ -205,9 +212,9 @@
         <h3 class="card-title">老用户无缝覆盖更新（Android）</h3>
         <span class="tag upd">免重开权限</span>
       </div>
-      <p class="desc">已安装 <strong>v1.0 / v1.1 / v1.2(旧版更新包)</strong> 的用户请点这里升至 <strong>v1.3.0</strong>：保留全部权限与字体，升完后以后都能在 App 内自动更新！</p>
-      <a id="legacyBtn" class="btn secondary dl-link" href="/app/LimbusLyric_v1.3.0_update.apk" download="LimbusLyric_v1.3.0_update.apk">
-        下载 · Android v1.3.0 老用户无缝更新包（10.7 MB）
+      <p class="desc">已安装 <strong>v1.0 / v1.1 / v1.2 / v1.3(旧版更新包)</strong> 的用户请点这里升至 <strong>v1.4.0</strong>：保留全部权限与字体，内置安装完自动清理更新包且支持 App 内一键更新！</p>
+      <a id="legacyBtn" class="btn secondary dl-link" href="/app/LimbusLyric_v1.4.0_update.apk" download="LimbusLyric_v1.4.0_update.apk">
+        下载 · Android v1.4.0 老用户无缝更新包（11.3 MB）
       </a>
       <div class="meta">
         <span>悬浮窗 / 通知权限 / 字体零丢失</span>
@@ -235,9 +242,9 @@
         <h3 class="card-title">Windows 整合包（播放器 + 提词器 + AI）</h3>
         <span class="tag new">✦ 超级模式全家桶</span>
       </div>
-      <p class="desc">内置 <strong>SPlayer-Next 播放器 + 巴士提词器 v1.8.0 + AI 乐评与双语回传插件</strong>。解压后双击「1-一键初始化并启动」即享毫秒级直连与逐字双语。</p>
-      <a class="btn primary" href="/app/LimbusLyric_PC_SPlayer_AI_v1.8.0.zip" download="LimbusLyric_PC_SPlayer_AI_v1.8.0.zip">
-        下载 · Windows AI 整合包 v1.8.0（203.8 MB）
+      <p class="desc">内置 <strong>SPlayer-Next 播放器 + 巴士提词器 v1.9.0 + AI 乐评与双语回传插件</strong>。解压后双击「1-一键初始化并启动」即享毫秒级直连、全新八芒星暗夜封面与 Win11 任务栏歌词完美共存。</p>
+      <a class="btn primary" href="/app/LimbusLyric_PC_SPlayer_AI_v1.9.0.zip" download="LimbusLyric_PC_SPlayer_AI_v1.9.0.zip">
+        下载 · Windows AI 整合包 v1.9.0（204.1 MB）
       </a>
       <div class="meta">
         <span>Windows 10 / 11 (64位)</span>
@@ -250,9 +257,9 @@
         <h3 class="card-title">Windows 单提词器独立安装包</h3>
         <span class="tag upd">默认普通模式</span>
       </div>
-      <p class="desc">仅安装 <strong>巴士提词器 v1.8.0</strong>：全新安装默认以 <strong>「普通模式」</strong> 启动（兼容网易云 / QQ音乐 / 酷狗 / SMTC）；搭配 SPlayer-Next 可一键切入 <strong>✦ 超级模式</strong>。</p>
-      <a class="btn secondary" href="/app/LimbusLyric_PC_v1.8.0_Setup.exe" download="LimbusLyric_PC_v1.8.0_Setup.exe">
-        下载 · Windows 单提词器安装包 v1.8.0（38.8 MB）
+      <p class="desc">仅安装 <strong>巴士提词器 v1.9.0</strong>：全新八芒星暗夜封面 + Win11 任务栏歌词兼容修复 + 独立官方在线检查更新；全新安装默认 <strong>「普通模式」</strong>，搭配 SPlayer-Next 可一键切入 <strong>✦ 超级模式</strong>。</p>
+      <a class="btn secondary" href="/app/LimbusLyric_PC_v1.9.0_Setup.exe" download="LimbusLyric_PC_v1.9.0_Setup.exe">
+        下载 · Windows 单提词器安装包 v1.9.0（38.9 MB）
       </a>
       <div class="meta">
         <span>一路下一步安装 · 升级不丢配置</span>

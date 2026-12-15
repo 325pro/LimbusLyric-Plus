@@ -13,6 +13,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,6 +76,32 @@ class AppUpdater(private val app: Application) {
     private val directory get() = File(app.cacheDir, "updates")
     private val destination get() = File(directory, "LimbusLyric_update.apk")
 
+    private val startupCleanup: Job
+
+    init {
+        startupCleanup = scope.launch(Dispatchers.IO) { cleanupObsoleteDownloads() }
+    }
+
+    private fun cleanupObsoleteDownloads() {
+        val currentCode = state.value.currentVersionCode
+        cleanupUpdateFiles(app) { file ->
+            when {
+                file.name.equals("downloading.apk", ignoreCase = true) ||
+                    file.extension.equals("part", ignoreCase = true) ||
+                    file.extension.equals("tmp", ignoreCase = true) -> true
+                file.extension.equals("apk", ignoreCase = true) -> {
+                    val archive = runCatching {
+                        app.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+                    }.getOrNull()
+                    archive == null || archive.packageName != app.packageName ||
+                        PackageInfoCompat.getLongVersionCode(archive) <= currentCode ||
+                        signingDigest(archive) != cert
+                }
+                else -> false
+            }
+        }
+    }
+
     fun onResume(activity: Activity) {
         foreground = WeakReference(activity)
         if (state.value.needsInstallPermission && canInstall()) dismissPermission()
@@ -98,10 +125,15 @@ class AppUpdater(private val app: Application) {
             try {
                 val manifest = withContext(Dispatchers.IO) { fetchManifest() }
                 val pkg = UpdateManifestParser.pickPackage(manifest, cert)
-                // Also recover a pending APK when Android recreated us during permission setup.
+                // Finish the offline scan before publishing a pending APK or allowing a download.
+                startupCleanup.join()
                 val ready = withContext(Dispatchers.IO) {
+                    if (!manifest.isNewerThan(before.currentVersionCode)) {
+                        cleanupUpdateFiles(app)
+                        return@withContext null
+                    }
                     val file = destination
-                    if (manifest.isNewerThan(before.currentVersionCode) && pkg?.signatureMatched == true &&
+                    if (pkg?.signatureMatched == true &&
                         file.isFile && runCatching { verify(file, manifest, pkg) }.isSuccess) {
                         file
                     } else {

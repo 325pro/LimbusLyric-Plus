@@ -1,5 +1,6 @@
 package com.limbuslyric.android.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,10 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.limbuslyric.android.*
+import com.limbuslyric.android.R
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.LyricSource
 import kotlin.math.roundToInt
@@ -59,46 +63,72 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                 dismissButton = { TextButton(onClick = app.updater::dismissPermission) { Text("稍后安装") } }
             )
         }
-        Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
-            Color(0xFF392731), Ink, Color(0xFF14161F)))).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).background(Brush.linearGradient(listOf(Color(0xFFB57D88),
-                    Color(0xFF754957))), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White)
+        Box(Modifier.fillMaxSize().background(Ink)) {
+            Image(painter = painterResource(R.drawable.app_cover_art), contentDescription = null,
+                contentScale = ContentScale.Crop, alpha = 0.20f, modifier = Modifier.fillMaxSize())
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                Color(0xDC392731), Color(0xE8121116), Color(0xF014161F)))).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Image(painter = painterResource(R.drawable.app_logo), contentDescription = "LimbusLyric",
+                        contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(13.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Text("LimbusLyric", fontSize = 23.sp, color = Ivory, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    BadgeText(if (running.running) "悬浮中" else "待机", if (running.running) Mint else Mist)
                 }
-                Spacer(Modifier.width(12.dp))
-                Text("LimbusLyric", fontSize = 23.sp, color = Ivory, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                BadgeText(if (running.running) "悬浮中" else "待机", if (running.running) Mint else Mist)
-            }
-            key(tab) {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrolls[tab])
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    when (tab) {
-                        0 -> {
-                            if (update.availableUpdate) {
-                                UpdateBanner(update) {
-                                    tab = 3
-                                    scope.launch { scrolls[3].scrollTo(0) }
+                key(tab) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrolls[tab])
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        when (tab) {
+                            0 -> {
+                                if (update.availableUpdate) {
+                                    UpdateBanner(update) {
+                                        tab = 3
+                                        scope.launch { scrolls[3].scrollTo(0) }
+                                    }
                                 }
+                                SyncCoverBanner(running)
+                                SyncPage(app, access, grant, toggle)
                             }
-                            SyncPage(app, access, grant, toggle)
+                            1 -> FontPage(app, style)
+                            2 -> MotionPage(app, style)
+                            3 -> SupportPage(app.updater, update)
                         }
-                        1 -> FontPage(app, style)
-                        2 -> MotionPage(app, style)
-                        3 -> SupportPage(app.updater, update)
+                        Spacer(Modifier.height(12.dp))
                     }
-                    Spacer(Modifier.height(12.dp))
                 }
-            }
-            NavigationBar(containerColor = Color(0xF51B1920), windowInsets = WindowInsets(0, 0, 0, 0)) {
-                labels.forEachIndexed { i, label ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                        icon = { Icon(icons[i], null) }, label = { Text(label) })
+                NavigationBar(containerColor = Color(0xF51B1920), windowInsets = WindowInsets(0, 0, 0, 0)) {
+                    labels.forEachIndexed { i, label ->
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                            icon = { Icon(icons[i], null) }, label = { Text(label) })
+                    }
                 }
-            }
+            }        }
+    }
+}
+
+@Composable
+private fun SyncCoverBanner(status: OverlayStatus) {
+    val shape = RoundedCornerShape(20.dp)
+    Box(Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape)
+        .border(1.dp, Rose.copy(alpha = 0.32f), shape)) {
+        Image(painter = painterResource(R.drawable.app_cover_banner), contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Color.Transparent, Color(0x40121116), Color(0xF7121016)))))
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 17.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("巴士提词器 · 全屏悬浮艺术字", color = Ivory, fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold)
+            Text(when {
+                !status.running -> "待机 · 启动悬浮提词，或开启屏幕演示"
+                status.source.isBlank() -> "悬浮已开启 · 等待歌词"
+                else -> "悬浮已开启 · " + status.source
+            }, color = Rose, fontSize = 13.sp, lineHeight = 18.sp)
         }
     }
 }

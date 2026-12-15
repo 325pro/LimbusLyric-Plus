@@ -1,0 +1,13 @@
+{
+  "tag_name": "v1.9.0",
+  "version": "1.9.0",
+  "name": "巴士提词器 LimbusLyric PC v1.9.0 正式版",
+  "html_url": "https://aiwuxian.cc/app/",
+  "beta_url": "https://aiwuxian.cc/app/beta.html",
+  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.0_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.0_Setup.exe",
+  "installer_sha256": "50395f5451fe02a56bceaa6bfb3760f451f5391967e4cdf6246ea4c527c38768",
+  "installer_size": 40764189,
+  "body": "正式版 v1.9.0：\n- 全新八芒星暗夜徽章图标（桌面 / 托盘 / 窗口 / 安装向导）与暗夜星纹默认控制面板封面（保留自定义背景与一键恢复纯色）；\n- 彻底修复 Windows 11 全屏悬浮窗触发任务栏降级导致 SPlayer-Next 任务栏歌词时有时无，并新增轻量不抢焦点护航；\n- 内置「检查更新」正式切换为本新项目官方 HTTPS + SHA-256 接口，免代理直连并同步更新全套使用手册。"
+}

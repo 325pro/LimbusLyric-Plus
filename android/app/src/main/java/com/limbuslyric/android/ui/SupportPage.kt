@@ -112,6 +112,7 @@ private fun VersionCard(updater: AppUpdater, state: UpdateState, openPage: () ->
         Text("v" + state.currentVersion + "  (Build " + state.currentVersionCode + ")",
             fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ivory)
         BadgeText(state.channelLabel, Rose)
+        Caption("安装完成后会自动删除更新包，释放手机存储空间。")
         HorizontalDivider(color = Color(0x28FFFFFF))
         if (state.availableUpdate && manifest != null) {
             Text("新版 v" + manifest.latestVersion, color = Rose, fontSize = 19.sp,

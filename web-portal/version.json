@@ -1,23 +1,33 @@
 {
-  "latestVersion": "1.3.0",
-  "latestVersionCode": 4,
+  "latestVersion": "1.4.0",
+  "latestVersionCode": 7,
   "releasedAt": "2026-12-15",
   "releasePage": "https://aiwuxian.cc/app/",
   "packages": {
     "release": {
       "certSha256": "D8FE3F072E63FBD1F0FEA7583FC25E75A5BDE793C392D4B52CE09C09503E885C",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.3.0_install.apk",
-      "sha256": "3F733AC9D7998BE273BA5810E398C97A5D0857330230E8AADB057E252BBE6A5D",
-      "sizeBytes": 11228089
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.4.0_install.apk",
+      "sha256": "5C53E6D54C69C368799BBED46EE32E67664BE7A07218BD5495757FE6FF4A262D",
+      "sizeBytes": 11880081
     },
     "legacy": {
       "certSha256": "02FAD9664C88DD8CEF9D2372D53DAFF95F6A1A170186613454975350154A3FF9",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.3.0_update.apk",
-      "sha256": "CB66EA85D6BB6CE23E79E6A5811163DC5F367C7A40C15AE8654784B257CCF4DC",
-      "sizeBytes": 11228089
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.4.0_update.apk",
+      "sha256": "DAEC207974F7327B4E5E98BCE789706ED6DFFA4EF4DA192F60A9FA8E94F536CC",
+      "sizeBytes": 11880081
     }
   },
   "changelog": [
+    {
+      "version": "1.4.0",
+      "date": "2026-12-15",
+      "title": "全新八芒星暗夜封面与更新包自动清理",
+      "notes": [
+        "全面换装全新八芒星暗夜徽章应用图标（深邃黑曜紫底无接缝适配全部桌面形态）、顶部栏头像、暗化星纹背景与首页圆角封面横幅；",
+        "新增「更新包安装后自动清理」双重机制：系统装完新版立即通过 MY_PACKAGE_REPLACED 广播自动删除缓存更新包（启动亦有离线兜底清理），绝不白占手机存储；",
+        "支持从 v1.3.0 及更早版本原地无缝升级，保留悬浮窗权限、通知使用权与本地字体。"
+      ]
+    },
     {
       "version": "1.3.0",
       "date": "2026-12-15",
