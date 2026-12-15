@@ -1,5 +1,7 @@
 export const repo = 'https://github.com/325pro/LimbusLyric-Plus'
-export const issues = repo + '/issues/new/choose'
+export const allIssues = repo + '/issues'
+export const issues = allIssues + '/new/choose'
+export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '1.9.1'
@@ -168,4 +170,35 @@ export async function getStats(signal: AbortSignal): Promise<Stats | null> {
   if (typeof total !== 'number' || typeof android !== 'number' || typeof pc !== 'number'
     || ![total, android, pc].every(n => Number.isSafeInteger(n) && n >= 0)) return null
   return { total, android, pc }
+}
+
+export interface FeedbackFields {
+  platform: string
+  category: string
+  version: string
+  env: string
+  content: string
+  contact: string
+}
+
+export async function submitFeedback(fields: FeedbackFields, signal: AbortSignal): Promise<number> {
+  const body = JSON.stringify(fields)
+  if (new TextEncoder().encode(body).length > 8192) {
+    throw new Error('提交内容超过 8 KB，请精简描述后再试。')
+  }
+  const response = await fetch('/app/api/feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+    signal,
+  })
+  const result: unknown = await response.json().catch(() => null)
+  if (response.ok && record(result) && result.ok === true &&
+      typeof result.id === 'number' && Number.isSafeInteger(result.id)) {
+    return result.id
+  }
+  if (record(result) && typeof result.error === 'string' && result.error.trim()) {
+    throw new Error(result.error)
+  }
+  throw new Error(response.status === 429 ? '提交过于频繁，请稍后再试。' : '暂时无法确认提交结果，请稍后再试。')
 }

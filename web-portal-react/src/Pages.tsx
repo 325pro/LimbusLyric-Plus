@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight, ArrowUpRight, BatteryCharging, Bell, Box, Check, CircleAlert, FileType2,
+  Github, LoaderCircle, Megaphone, MessageSquare, Send,
   FlaskConical, Globe2, ImagePlus, Layers3, LockKeyhole, Monitor, PackageCheck,
   Palette, Pickaxe, ShieldCheck, SlidersHorizontal, Smartphone, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
-import { betaPackages, betaVersion, groupNumber, pcLog, pcVersion, repo,
+import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release } from './data'
 
 export function Beta() {
@@ -136,6 +137,135 @@ export function Notice() {
         <div className="group-code"><small>QQ 群号</small><strong>{groupNumber}</strong></div>
         <CopyButton value={groupNumber}>复制群号</CopyButton>
       </section>
+    </>
+  )
+}
+
+const feedbackPlatforms = [
+  'Android 手机版', 'Windows 电脑版（独立安装包）', 'Windows 电脑版（SPlayer 整合包）', '官网 / 其他',
+]
+const feedbackTypes = ['Bug 反馈', '功能建议', '体验优化', '其他']
+
+type FeedbackResult = { kind: 'success' | 'error'; text: string }
+
+export function FeedbackPage({ platform }: { platform: Platform }) {
+  const [content, setContent] = useState('')
+  const [pending, setPending] = useState(false)
+  const [result, setResult] = useState<FeedbackResult | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const description = useRef<HTMLTextAreaElement>(null)
+  const count = Array.from(content).length
+
+  useEffect(() => () => {
+    request.current?.abort()
+    request.current = null
+  }, [])
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (request.current) return
+    const trimmed = content.trim()
+    if (Array.from(trimmed).length < 4 || count > 2000) {
+      setResult({ kind: 'error', text: '请填写 4 至 2000 字的详细描述，首尾空白不计入最少字数。' })
+      description.current?.focus()
+      return
+    }
+    const form = new FormData(event.currentTarget)
+    const field = (name: string) => String(form.get(name) ?? '').trim()
+    const controller = new AbortController()
+    request.current = controller
+    setPending(true)
+    setResult(null)
+    const timer = window.setTimeout(() => controller.abort(), 20000)
+    try {
+      const id = await submitFeedback({
+        platform: field('platform'), category: field('category'), version: field('version'),
+        env: field('env'), content: trimmed, contact: field('contact'),
+      }, controller.signal)
+      if (request.current === controller) {
+        setContent('')
+        setResult({ kind: 'success', text: '已收到你的反馈，编号 #' + id + '。感谢你的帮助！' })
+      }
+    } catch (error) {
+      if (request.current !== controller) return
+      const message = controller.signal.aborted ? '请求超时，暂时无法确认是否送达。请稍后再试。'
+        : error instanceof Error && !(error instanceof TypeError) ? error.message
+        : '连接失败，请检查网络后重试。你的描述已保留。'
+      setResult({ kind: 'error', text: message })
+    } finally {
+      window.clearTimeout(timer)
+      if (request.current === controller) {
+        request.current = null
+        setPending(false)
+      }
+    }
+  }
+
+  return (
+    <>
+      <PageTitle title="反馈建议" tag="Feedback">连不上 GitHub？直接在这里提交。想公开讨论或跟进修复进度，也可以使用 GitHub Issues。</PageTitle>
+      <div className="columns feedback-layout">
+        <section className="glass card feedback-direct">
+          <div className="feedback-heading">
+            <h2><MessageSquare />站内直连反馈</h2>
+            <span className="pill">免翻墙 · 无需登录</span>
+          </div>
+          <form onSubmit={send} aria-busy={pending}>
+            <fieldset disabled={pending}>
+              <label>使用平台
+                <select name="platform" defaultValue={feedbackPlatforms[platform === 'pc' ? 1 : 0]}>
+                  {feedbackPlatforms.map(item => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <label>反馈类型
+                <select name="category">
+                  {feedbackTypes.map(item => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <label>软件版本
+                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.1" />
+              </label>
+              <label><span>系统与播放器环境 <small>选填</small></span>
+                <input name="env" maxLength={80} placeholder={platform === 'pc' ? 'Win11 + SPlayer-Next' : '小米 14 + 网易云'} />
+              </label>
+              <label className="full-field">
+                <span className="description-head">
+                  <span>详细描述 <small>必填 · 至少 4 字</small></span>
+                  <small id="description-count">{count} / 2000</small>
+                </span>
+                <textarea name="content" ref={description} required rows={6} value={content}
+                  aria-describedby="description-count" placeholder="当时做了什么？实际发生了什么？你希望看到怎样的结果？"
+                  onChange={event => {
+                    setContent(Array.from(event.currentTarget.value).slice(0, 2000).join(''))
+                    setResult(null)
+                  }} />
+              </label>
+              <label className="full-field"><span>联系方式 <small>选填</small></span>
+                <input name="contact" maxLength={80} placeholder="QQ 或邮箱，便于作者回访" />
+              </label>
+            </fieldset>
+            <p className="feedback-privacy"><ShieldCheck />站内反馈不会发布到 GitHub。系统会记录 IP 用于防刷，请勿填写密码或 API Key。</p>
+            {result && <p className={'feedback-result ' + result.kind}
+              role={result.kind === 'error' ? 'alert' : 'status'}>
+              {result.kind === 'error' ? <CircleAlert /> : <Check />}{result.text}
+            </p>}
+            <button type="submit" className="btn solid" disabled={pending}>
+              {pending ? <><LoaderCircle className="sending" />正在提交…</> : <><Send />提交反馈</>}
+            </button>
+          </form>
+        </section>
+        <aside className="glass card feedback-public">
+          <h2><Github />GitHub Issues 公开追踪</h2>
+          <p>适合能访问 GitHub 的用户。你可以附上截图、查找已知问题，与开发者讨论并跟进修复进度。</p>
+          <p>内容会公开展示，上传前请遮住个人信息。</p>
+          <External href={issues} className="btn solid">在 GitHub 提交 Issue<ArrowUpRight /></External>
+          <External href={allIssues}>查看全部公开 Issues<ArrowUpRight /></External>
+          <div className="feedback-note">
+            <p>安装、权限或系统兼容性有疑问？</p>
+            <a href="#/notice" className="text-link"><Megaphone />公告与权限说明<ArrowRight /></a>
+          </div>
+        </aside>
+      </div>
     </>
   )
 }

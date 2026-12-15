@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lightweight zero-dependency feedback collector + private admin board for LimbusLyric."""
+"""Lightweight zero-dependency feedback collector + visual admin dashboard + live download stats for LimbusLyric."""
+import hashlib
 import html
 import json
 import os
@@ -22,16 +23,50 @@ ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
 GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/LimbusLyric-Plus/releases"
 DL_LOG_RE = re.compile(r'"GET (/app/[^\s?"]+\.(apk|exe|zip))\b[^"]*"\s+(200|206)\s+(\d+)', re.IGNORECASE)
 
+# Storage & anti-flood hard caps (prevents disk or memory exhaustion)
+MAX_FEEDBACK_ITEMS = 500
+MAX_STORE_BYTES = 2 * 1024 * 1024  # 2 MB hard cap
+RATE_LIMIT_PER_HOUR = 6
+DUP_WINDOW_SECONDS = 600
+
 if not TOKEN_FILE.exists():
     TOKEN_FILE.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
     os.chmod(TOKEN_FILE, 0o600)
 ADMIN_TOKEN = TOKEN_FILE.read_text(encoding="utf-8").strip()
 
 LOCK = threading.Lock()
-RATE_WINDOW = {}  # ip -> [timestamps]
+RATE_WINDOW = {}   # ip -> [timestamps]
+RECENT_DUP = {}    # (ip, sha1) -> timestamp
 TZ_CN = timezone(timedelta(hours=8))
 STATS_CACHE = {"at": 0.0, "payload": None}
 GH_CACHE = {"at": 0.0, "android": 0, "pc": 0}
+
+
+def _client_ip(headers, fallback):
+    xff = (headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return (headers.get("CF-Connecting-IP") or xff or fallback or "unknown")[:64]
+
+
+def _rate_and_dup_check(ip: str, content: str):
+    now = time.monotonic()
+    digest = hashlib.sha1(content.strip().lower().encode("utf-8", errors="ignore")).hexdigest()[:16]
+    with LOCK:
+        # Clean expired duplicate cache periodically
+        if len(RECENT_DUP) > 1000:
+            for k, ts in list(RECENT_DUP.items()):
+                if now - ts > DUP_WINDOW_SECONDS:
+                    RECENT_DUP.pop(k, None)
+        last_dup = RECENT_DUP.get((ip, digest))
+        if last_dup is not None and now - last_dup < DUP_WINDOW_SECONDS:
+            return False, "相同内容刚才已经提交过啦，请勿重复提交。"
+        hits = [t for t in RATE_WINDOW.get(ip, ()) if now - t < 3600]
+        if len(hits) >= RATE_LIMIT_PER_HOUR:
+            RATE_WINDOW[ip] = hits
+            return False, "提交太频繁啦，每小时最多提交 6 条，请稍后再试。"
+        hits.append(now)
+        RATE_WINDOW[ip] = hits
+        RECENT_DUP[(ip, digest)] = now
+        return True, ""
 
 
 def _load_stats():
@@ -114,7 +149,7 @@ def _refresh_github_downloads():
         GH_CACHE.update({"at": now, "android": ga, "pc": gp})
     except Exception:
         if GH_CACHE["at"] == 0:
-            GH_CACHE["at"] = now - 540  # retry in 60s
+            GH_CACHE["at"] = now - 540
     return GH_CACHE["android"], GH_CACHE["pc"]
 
 
@@ -141,23 +176,6 @@ def _get_download_stats():
     return payload
 
 
-def _client_ip(headers, fallback):
-    xff = (headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return (headers.get("CF-Connecting-IP") or xff or fallback or "unknown")[:64]
-
-
-def _rate_ok(ip: str) -> bool:
-    now = time.monotonic()
-    with LOCK:
-        hits = [t for t in RATE_WINDOW.get(ip, ()) if now - t < 3600]
-        if len(hits) >= 8:
-            RATE_WINDOW[ip] = hits
-            return False
-        hits.append(now)
-        RATE_WINDOW[ip] = hits
-        return True
-
-
 def _load_rows():
     if not STORE_FILE.exists():
         return []
@@ -177,6 +195,298 @@ def _save_rows(rows):
     tmp = STORE_FILE.with_suffix(".jsonl.tmp")
     tmp.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""), encoding="utf-8")
     os.replace(tmp, STORE_FILE)
+
+
+def _store_bytes():
+    try:
+        return STORE_FILE.stat().st_size if STORE_FILE.exists() else 0
+    except Exception:
+        return 0
+
+
+def _render_admin_html(rows, token):
+    total = len(rows)
+    open_cnt = sum(1 for r in rows if r.get("status", "open") != "done")
+    done_cnt = total - open_cnt
+    used_bytes = _store_bytes()
+    used_kb = used_bytes / 1024.0
+    cap_pct = min(100, int(round((total / MAX_FEEDBACK_ITEMS) * 100))) if MAX_FEEDBACK_ITEMS else 0
+    rows_json = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
+    tok_js = json.dumps(token)
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LimbusLyric 反馈可视化管理后台</title>
+<style>
+  :root {{
+    --bg:#0b0a10; --card:rgba(27,25,36,.92); --soft:rgba(39,36,52,.85);
+    --border:rgba(238,229,226,.13); --ivory:#f2ece9; --mist:#b6adb2;
+    --rose:#e3a7b3; --mint:#8fe0b8; --amber:#ffc486; --danger:#f87171;
+  }}
+  * {{ box-sizing:border-box; }}
+  body {{
+    margin:0; padding:24px 18px 64px;
+    background:radial-gradient(circle at 18% 0%, #311d2a 0%, var(--bg) 48%);
+    color:var(--ivory);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.6; min-height:100vh;
+  }}
+  .wrap {{ max-width:1080px; margin:0 auto; }}
+  .head {{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; }}
+  h1 {{ margin:0; font-size:23px; color:var(--ivory); }}
+  .sub {{ margin:4px 0 0; color:var(--mist); font-size:13px; }}
+  .head-acts {{ display:flex; gap:8px; flex-wrap:wrap; }}
+  .stats {{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px; }}
+  @media (max-width:760px) {{ .stats {{ grid-template-columns:repeat(2,1fr); }} }}
+  .stat {{
+    background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px 16px;
+  }}
+  .stat .k {{ font-size:12px; color:var(--mist); }}
+  .stat .v {{ font-size:24px; font-weight:800; margin-top:2px; }}
+  .stat.open .v {{ color:var(--amber); }}
+  .stat.done .v {{ color:var(--mint); }}
+  .stat.cap .v {{ color:var(--rose); font-size:18px; margin-top:6px; }}
+  .bar {{ height:6px; border-radius:999px; background:rgba(255,255,255,.08); margin-top:8px; overflow:hidden; }}
+  .bar > i {{ display:block; height:100%; background:linear-gradient(90deg,var(--mint),var(--rose)); width:{cap_pct}%; }}
+  .toolbar {{
+    display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;
+    background:var(--card); border:1px solid var(--border); border-radius:16px; padding:12px 14px; margin-bottom:14px;
+  }}
+  .filters {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1; }}
+  input[type=search], select {{
+    background:#121119; color:var(--ivory); border:1px solid var(--border); border-radius:10px;
+    padding:8px 11px; font-size:13.5px; outline:none;
+  }}
+  input[type=search] {{ min-width:210px; flex:1; max-width:320px; }}
+  input[type=search]:focus, select:focus {{ border-color:var(--rose); }}
+  .bulk {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
+  button, a.btn {{
+    display:inline-flex; align-items:center; gap:5px; text-decoration:none;
+    border:1px solid rgba(227,167,179,.36); background:rgba(227,167,179,.13);
+    color:var(--ivory); padding:7px 12px; border-radius:10px; cursor:pointer;
+    font-size:13px; font-weight:600; transition:all .15s;
+  }}
+  button:hover, a.btn:hover {{ background:rgba(227,167,179,.24); }}
+  button.mint {{ border-color:rgba(143,224,184,.4); background:rgba(143,224,184,.14); color:#d8fae8; }}
+  button.warn {{ border-color:rgba(255,196,134,.42); background:rgba(255,196,134,.14); color:#ffe4c4; }}
+  button.del {{ border-color:rgba(248,113,113,.45); background:rgba(248,113,113,.13); color:#ffd0d0; }}
+  button.del:hover {{ background:rgba(248,113,113,.26); }}
+  button:disabled {{ opacity:.42; cursor:not-allowed; }}
+  .list {{ display:flex; flex-direction:column; gap:12px; }}
+  .item {{
+    background:var(--card); border:1px solid var(--border); border-radius:18px; padding:16px 18px;
+    transition:border-color .15s;
+  }}
+  .item:hover {{ border-color:rgba(227,167,179,.34); }}
+  .item.done {{ opacity:.66; }}
+  .item-top {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13.5px; }}
+  .chk {{ width:17px; height:17px; accent-color:var(--rose); cursor:pointer; }}
+  .pill {{
+    display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700;
+    background:rgba(255,255,255,.08); border:1px solid var(--border); color:var(--ivory);
+  }}
+  .pill.open {{ background:rgba(255,196,134,.15); border-color:rgba(255,196,134,.4); color:var(--amber); }}
+  .pill.done {{ background:rgba(143,224,184,.15); border-color:rgba(143,224,184,.4); color:var(--mint); }}
+  .time {{ margin-left:auto; color:#968c94; font-size:12px; }}
+  .meta {{ color:var(--mist); font-size:12.5px; margin:7px 0; display:flex; flex-wrap:wrap; gap:14px; }}
+  pre {{
+    white-space:pre-wrap; word-break:break-word; background:#12111a; border:1px solid rgba(255,255,255,.07);
+    border-radius:12px; padding:12px 14px; margin:8px 0 10px; font-family:inherit; font-size:14px; line-height:1.65;
+  }}
+  .acts {{ display:flex; flex-wrap:wrap; gap:8px; }}
+  .empty {{
+    text-align:center; padding:48px 20px; background:var(--card); border:1px dashed var(--border);
+    border-radius:18px; color:var(--mist);
+  }}
+  .toast {{
+    position:fixed; bottom:24px; right:24px; padding:10px 16px; border-radius:12px;
+    background:#1f1d2b; border:1px solid rgba(143,224,184,.5); color:#d8fae8;
+    font-size:13.5px; font-weight:600; box-shadow:0 10px 28px rgba(0,0,0,.45);
+    opacity:0; pointer-events:none; transition:opacity .2s;
+  }}
+  .toast.show {{ opacity:1; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>🛠️ LimbusLyric 用户反馈可视化后台</h1>
+      <p class="sub">仅限本人通过私密凭证访问 · 支持筛选阅读、已处理归档、单条/批量清理与防爆仓配额监控</p>
+    </div>
+    <div class="head-acts">
+      <a class="btn" href="/app/" target="_blank">🌐 打开官网首页</a>
+      <a class="btn" href="/app/api/feedback/export?token={html.escape(token)}">💾 导出 JSON 备份</a>
+      <button type="button" onclick="location.reload()">🔄 刷新</button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">反馈总数</div><div class="v" id="sTotal">{total}</div></div>
+    <div class="stat open"><div class="k">待处理</div><div class="v" id="sOpen">{open_cnt}</div></div>
+    <div class="stat done"><div class="k">已处理</div><div class="v" id="sDone">{done_cnt}</div></div>
+    <div class="stat cap">
+      <div class="k">防爆仓配额（上限 {MAX_FEEDBACK_ITEMS} 条 / 2 MB）</div>
+      <div class="v">{total} / {MAX_FEEDBACK_ITEMS} · {used_kb:.1f} KB</div>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="filters">
+      <input type="search" id="q" placeholder="搜索内容 / 平台 / 版本 / 联系方式..." oninput="render()">
+      <select id="fStatus" onchange="render()">
+        <option value="all">全部状态</option>
+        <option value="open">仅看「待处理」</option>
+        <option value="done">仅看「已处理」</option>
+      </select>
+      <select id="fPlatform" onchange="render()">
+        <option value="all">全部平台</option>
+        <option value="Android">Android 手机版</option>
+        <option value="Windows">Windows 电脑版</option>
+      </select>
+    </div>
+    <div class="bulk">
+      <button type="button" onclick="toggleSelectAll()">☑️ 全选当前</button>
+      <button type="button" class="del" id="btnDelSel" onclick="deleteSelected()" disabled>🗑️ 删除所选 (<span id="selCnt">0</span>)</button>
+      <button type="button" class="warn" onclick="clearDone()">🧹 清空已处理 ({done_cnt})</button>
+      <button type="button" class="del" onclick="clearAll()">⚠️ 清空全部</button>
+    </div>
+  </div>
+
+  <div id="list" class="list"></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+var TOKEN = {tok_js};
+var ROWS = {rows_json};
+var SELECTED = new Set();
+
+function esc(s) {{
+  return String(s || "").replace(/[&<>"']/g, function(c) {{
+    return ({{"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","'":"&#39;"}})[c];
+  }});
+}}
+function showToast(msg) {{
+  var el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  setTimeout(function() {{ el.classList.remove("show"); }}, 1800);
+}}
+function filtered() {{
+  var q = (document.getElementById("q").value || "").trim().toLowerCase();
+  var st = document.getElementById("fStatus").value;
+  var pf = document.getElementById("fPlatform").value;
+  return ROWS.filter(function(r) {{
+    var rSt = r.status === "done" ? "done" : "open";
+    if (st !== "all" && rSt !== st) return false;
+    if (pf !== "all" && String(r.platform || "").indexOf(pf) === -1) return false;
+    if (q) {{
+      var hay = [r.id, r.platform, r.category, r.version, r.env, r.content, r.contact, r.time].join(" ").toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }}
+    return true;
+  }});
+}}
+function updateSelUI() {{
+  document.getElementById("selCnt").textContent = SELECTED.size;
+  document.getElementById("btnDelSel").disabled = SELECTED.size === 0;
+}}
+function toggleId(id, checked) {{
+  if (checked) SELECTED.add(id); else SELECTED.delete(id);
+  updateSelUI();
+}}
+function toggleSelectAll() {{
+  var list = filtered();
+  var allIn = list.length > 0 && list.every(function(r) {{ return SELECTED.has(r.id); }});
+  if (allIn) {{ list.forEach(function(r) {{ SELECTED.delete(r.id); }}); }}
+  else {{ list.forEach(function(r) {{ SELECTED.add(r.id); }}); }}
+  render();
+}}
+function postAction(payload) {{
+  return fetch("/app/api/feedback/action?token=" + encodeURIComponent(TOKEN), {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify(payload)
+  }}).then(function(r) {{ return r.json(); }});
+}}
+function act(id, action) {{
+  if (action === "delete" && !confirm("确认永久删除反馈 #" + id + "？")) return;
+  postAction({{ id: id, action: action }}).then(function(d) {{
+    if (d && d.ok) location.reload();
+  }});
+}}
+function deleteSelected() {{
+  var ids = Array.from(SELECTED);
+  if (!ids.length) return;
+  if (!confirm("确认批量删除选中的 " + ids.length + " 条反馈？删除后不可恢复。")) return;
+  postAction({{ action: "bulk_delete", ids: ids }}).then(function(d) {{
+    if (d && d.ok) location.reload();
+  }});
+}}
+function clearDone() {{
+  if (!confirm("确认一键清空所有「已处理」的反馈记录以释放空间？")) return;
+  postAction({{ action: "clear_done" }}).then(function(d) {{
+    if (d && d.ok) location.reload();
+  }});
+}}
+function clearAll() {{
+  if (!confirm("危险操作：确认清空全部反馈记录？（建议先点右上角导出 JSON 备份）")) return;
+  if (!confirm("请再次确认：真的要清空全部反馈吗？")) return;
+  postAction({{ action: "clear_all" }}).then(function(d) {{
+    if (d && d.ok) location.reload();
+  }});
+}}
+function copyText(id) {{
+  var r = ROWS.find(function(x) {{ return x.id === id; }});
+  if (!r) return;
+  var txt = "[#" + r.id + "] " + (r.category || "") + " | " + (r.platform || "") + " " + (r.version || "")
+    + "\\n环境：" + (r.env || "未填") + " | 联系：" + (r.contact || "未填") + "\\n内容：" + (r.content || "");
+  if (navigator.clipboard && navigator.clipboard.writeText) {{
+    navigator.clipboard.writeText(txt).then(function() {{ showToast("已复制反馈 #" + id); }});
+  }}
+}}
+function render() {{
+  var items = filtered();
+  var box = document.getElementById("list");
+  if (!items.length) {{
+    box.innerHTML = '<div class="empty">当前筛选条件下暂无用户反馈，服务器存储非常清爽～</div>';
+    updateSelUI();
+    return;
+  }}
+  box.innerHTML = items.map(function(r) {{
+    var isDone = r.status === "done";
+    var checked = SELECTED.has(r.id) ? "checked" : "";
+    return '<div class="item ' + (isDone ? 'done' : '') + '">'
+      + '<div class="item-top">'
+      + '<input class="chk" type="checkbox" ' + checked + ' onchange="toggleId(' + r.id + ', this.checked)">'
+      + '<strong>#' + r.id + '</strong>'
+      + '<span class="pill ' + (isDone ? 'done' : 'open') + '">' + (isDone ? '已处理' : '待处理') + '</span>'
+      + '<span class="pill">' + esc(r.category || '反馈') + '</span>'
+      + '<span class="pill">' + esc(r.platform || '未选平台') + (r.version ? ' · ' + esc(r.version) : '') + '</span>'
+      + '<span class="time">' + esc(r.time || '') + '</span>'
+      + '</div>'
+      + '<div class="meta">'
+      + '<span>📱 环境：' + esc(r.env || '未填写') + '</span>'
+      + '<span>📮 联系：' + esc(r.contact || '未填写') + '</span>'
+      + '<span>🌐 来源 IP：' + esc(r.ip || '-') + '</span>'
+      + '</div>'
+      + '<pre>' + esc(r.content || '') + '</pre>'
+      + '<div class="acts">'
+      + '<button class="mint" onclick="act(' + r.id + ', \\'' + (isDone ? 'open' : 'done') + '\\')">' + (isDone ? '↩️ 标为待处理' : '✅ 标为已处理') + '</button>'
+      + '<button onclick="copyText(' + r.id + ')">📋 复制文本</button>'
+      + '<button class="del" onclick="act(' + r.id + ', \\'delete\\')">🗑️ 删除</button>'
+      + '</div></div>';
+  }}).join("");
+  updateSelUI();
+}}
+render();
+</script>
+</body>
+</html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -205,8 +515,6 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         if parsed.path == "/app/api/feedback":
             ip = _client_ip(self.headers, self.client_address[0])
-            if not _rate_ok(ip):
-                return self._json(429, {"ok": False, "error": "提交太频繁啦，请稍后再试。"})
             try:
                 length = int(self.headers.get("Content-Length") or "0")
             except ValueError:
@@ -220,8 +528,23 @@ class Handler(BaseHTTPRequestHandler):
             content = str(data.get("content") or "").strip()[:2000]
             if len(content) < 4:
                 return self._json(400, {"ok": False, "error": "请至少填写 4 个字的描述"})
+
+            ok_rate, err_msg = _rate_and_dup_check(ip, content)
+            if not ok_rate:
+                return self._json(429, {"ok": False, "error": err_msg})
+
             with LOCK:
                 rows = _load_rows()
+                if len(rows) >= MAX_FEEDBACK_ITEMS or _store_bytes() >= MAX_STORE_BYTES:
+                    # Auto-prune oldest 'done' items first to keep service healthy without losing open bugs
+                    pruned = False
+                    for idx, r in enumerate(rows):
+                        if r.get("status") == "done":
+                            rows.pop(idx)
+                            pruned = True
+                            break
+                    if not pruned:
+                        return self._json(503, {"ok": False, "error": "当前站内反馈箱已满，请稍后再试或使用 GitHub Issues 提交。"})
                 next_id = (max((int(r.get("id", 0)) for r in rows), default=0) + 1)
                 entry = {
                     "id": next_id,
@@ -241,22 +564,35 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/app/api/feedback/action":
             qs = parse_qs(parsed.query)
-            if (qs.get("token") or [""])[0] != ADMIN_TOKEN:
+            if not secrets.compare_digest((qs.get("token") or [""])[0], ADMIN_TOKEN):
                 return self._json(403, {"ok": False, "error": "forbidden"})
             length = int(self.headers.get("Content-Length") or "0")
-            data = json.loads(self.rfile.read(min(length, 4096)).decode("utf-8"))
-            fid = int(data.get("id") or 0)
+            try:
+                data = json.loads(self.rfile.read(min(length, 32768)).decode("utf-8"))
+            except Exception:
+                return self._json(400, {"ok": False, "error": "invalid json"})
             action = str(data.get("action") or "")
             with LOCK:
                 rows = _load_rows()
                 if action == "delete":
+                    fid = int(data.get("id") or 0)
                     rows = [r for r in rows if int(r.get("id", 0)) != fid]
+                elif action == "bulk_delete":
+                    ids = {int(x) for x in (data.get("ids") or []) if str(x).isdigit()}
+                    rows = [r for r in rows if int(r.get("id", 0)) not in ids]
+                elif action == "clear_done":
+                    rows = [r for r in rows if r.get("status") != "done"]
+                elif action == "clear_all":
+                    rows = []
                 elif action in ("done", "open"):
+                    fid = int(data.get("id") or 0)
                     for r in rows:
                         if int(r.get("id", 0)) == fid:
                             r["status"] = action
+                else:
+                    return self._json(400, {"ok": False, "error": "unknown action"})
                 _save_rows(rows)
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True, "remaining": len(rows)})
 
         return self._json(404, {"ok": False, "error": "not found"})
 
@@ -271,51 +607,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._html(403, "<h3>403 Forbidden</h3>")
             with LOCK:
                 rows = list(reversed(_load_rows()))
-            cards = []
-            for r in rows:
-                st = r.get("status", "open")
-                badge = '<span style="color:#8fe0b8">已处理</span>' if st == "done" else '<span style="color:#ffc486">待处理</span>'
-                fid = int(r.get("id", 0))
-                next_act = "open" if st == "done" else "done"
-                next_lbl = "标为待处理" if st == "done" else "标为已处理"
-                cards.append(
-                    f'<div class="item {st}">'
-                    f'<div class="top"><b>#{fid} · {html.escape(r.get("category",""))}</b> · {html.escape(r.get("platform",""))} {html.escape(r.get("version",""))} · {badge}'
-                    f'<span class="time">{html.escape(r.get("time",""))}</span></div>'
-                    f'<div class="meta">设备/播放器：{html.escape(r.get("env") or "未填")} ｜ 联系方式：{html.escape(r.get("contact") or "未填")}</div>'
-                    f'<pre>{html.escape(r.get("content",""))}</pre>'
-                    f'<div class="acts"><button onclick="act({fid},\'{next_act}\')">{next_lbl}</button>'
-                    f'<button class="del" onclick="if(confirm(\'删除此条反馈？\'))act({fid},\'delete\')">删除</button></div>'
-                    f'</div>'
-                )
-            body = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LimbusLyric 反馈管理看板</title>
-<style>
-body{{margin:0;padding:20px 16px 48px;background:#0f1015;color:#f2ece9;font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif}}
-.wrap{{max-width:760px;margin:0 auto}}
-h1{{font-size:21px;margin:0 0 6px;color:#e3a7b3}}
-.sub{{color:#a79fa4;font-size:13px;margin:0 0 16px}}
-.item{{background:#1b1a23;border:1px solid rgba(238,229,226,.14);border-radius:16px;padding:14px 16px;margin-bottom:12px}}
-.item.done{{opacity:.62}}
-.top{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13.5px}}
-.time{{margin-left:auto;color:#8e858b;font-size:12px}}
-.meta{{color:#b6adb2;font-size:12.5px;margin:6px 0}}
-pre{{white-space:pre-wrap;word-break:break-word;background:#111118;border-radius:10px;padding:10px 12px;margin:8px 0;font-family:inherit;font-size:14px;line-height:1.6}}
-.acts{{display:flex;gap:8px}}
-button{{border:1px solid rgba(227,167,179,.4);background:rgba(227,167,179,.15);color:#f2ece9;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12.5px}}
-button.del{{border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.12);color:#ffc7c7}}
-</style></head><body><div class="wrap">
-<h1>🐛 LimbusLyric 用户反馈看板（共 {len(rows)} 条）</h1>
-<p class="sub">此链接含私密访问凭证，请仅本人收藏保存。</p>
-{''.join(cards) if cards else '<div class="item">目前还没有收到用户反馈～</div>'}
-</div><script>
-function act(id, action){{
-  fetch('/app/api/feedback/action?token={ADMIN_TOKEN}',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{id:id,action:action}})}})
-    .then(function(){{location.reload();}});
-}}
-</script></body></html>"""
-            return self._html(200, body)
+            return self._html(200, _render_admin_html(rows, ADMIN_TOKEN))
+        if parsed.path == "/app/api/feedback/export":
+            if not secrets.compare_digest(token, ADMIN_TOKEN):
+                return self._json(403, {"ok": False, "error": "forbidden"})
+            with LOCK:
+                rows = _load_rows()
+            body = json.dumps(rows, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="limbus_feedback_backup.json"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         return self._json(404, {"ok": False, "error": "not found"})
 

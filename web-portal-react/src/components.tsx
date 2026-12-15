@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, Bug, Check, ChevronRight, Copy, Download, Ellipsis, ExternalLink, Sparkles, X } from 'lucide-react'
-import { issues, official, type PackageLink } from './data'
+import { Bug, Check, ChevronRight, Copy, Download, Ellipsis, ExternalLink, Sparkles, X } from 'lucide-react'
+import { feedbackRoute, official, type PackageLink } from './data'
 
 export function External({ href, children, className = 'btn secondary' }: {
   href: string; children: ReactNode; className?: string
@@ -8,8 +8,12 @@ export function External({ href, children, className = 'btn secondary' }: {
   return <a href={href} className={className} target="_blank" rel="noopener noreferrer">{children}</a>
 }
 
-export function Feedback({ children = '反馈问题', className }: { children?: ReactNode; className?: string }) {
-  return <External href={issues} className={className}><Bug />{children}<ArrowUpRight className="out" /></External>
+export function Feedback({ children = '反馈问题', className = 'btn secondary', active = false }: {
+  children?: ReactNode; className?: string; active?: boolean
+}) {
+  return <a href={feedbackRoute} className={className} aria-current={active ? 'page' : undefined}>
+    <Bug />{children}
+  </a>
 }
 
 export function Logo({ beta = false }: { beta?: boolean }) {

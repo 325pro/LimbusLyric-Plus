@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { ArrowUpRight, ExternalLink, Github, Heart } from 'lucide-react'
 import { BrowserGuide, External, Feedback, Logo } from './components'
-import { androidFallback, getAndroid, getStats, repo, type Platform, type Stats } from './data'
+import { androidFallback, feedbackRoute, getAndroid, getStats, repo, type Platform, type Stats } from './data'
 import Downloads from './Downloads'
-import { Beta, Changelog, Notice } from './Pages'
+import { Beta, Changelog, FeedbackPage, Notice } from './Pages'
 
 const navigation = [
   ['#/', '下载中心'], ['#/beta', '抢先体验'], ['#/changelog', '更新日志'], ['#/notice', '公告与权限'],
 ] as const
+const views = [...navigation, [feedbackRoute, '反馈建议']] as const
 const embedded = /MicroMessenger|QQ\//i.test(navigator.userAgent)
 const platform: Platform = /Android|Mobile|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'android' : 'pc'
 
@@ -18,7 +19,7 @@ function App() {
   const [guide, setGuide] = useState(false)
   const header = useRef<HTMLElement>(null)
   const [, path, anchor] = hash.split('#')
-  const [route, label] = navigation.find(([href]) => href === '#' + path) ?? navigation[0]
+  const [route, label] = views.find(([href]) => href === '#' + path) ?? navigation[0]
 
   useEffect(() => {
     const change = () => {
@@ -89,7 +90,7 @@ function App() {
             ))}
           </nav>
           <div className="tools">
-            <Feedback className="tool feedback"><span>反馈问题<span className="github-hint">（GitHub）</span></span></Feedback>
+            <Feedback className="tool feedback" active={route === feedbackRoute}>反馈建议</Feedback>
             <External href={repo} className="tool repo"><Github /><span>GitHub</span></External>
           </div>
         </div>
@@ -99,6 +100,7 @@ function App() {
         {route === '#/beta' && <Beta />}
         {route === '#/changelog' && <Changelog android={android} platform={platform} />}
         {route === '#/notice' && <Notice />}
+        {route === feedbackRoute && <FeedbackPage platform={platform} />}
       </main>
       <footer className="shell footer">
         <span><Heart /> LimbusLyric · 巴士提词器</span>
