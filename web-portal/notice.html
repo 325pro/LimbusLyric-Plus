@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>官方公告与社区 · 巴士提词器 LimbusLyric</title>
+<style>
+  :root {
+    --bg: #0f1015;
+    --card: rgba(27, 26, 35, 0.92);
+    --card-soft: rgba(38, 36, 48, 0.86);
+    --border: rgba(238, 229, 226, 0.13);
+    --ivory: #f2ece9;
+    --mist: #b6adb2;
+    --rose: #e3a7b3;
+    --mint: #8fe0b8;
+    --amber: #f3c88b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 20px 16px 56px;
+    background: radial-gradient(circle at 20% 0%, #38222e 0%, var(--bg) 48%);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    line-height: 1.68; min-height: 100vh;
+  }
+  .wrap { max-width: 700px; margin: 0 auto; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
+  }
+  .topbar-right { display: flex; gap: 8px; flex-wrap: wrap; }
+  .nav-btn {
+    text-decoration: none; padding: 9px 14px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--ivory); font-size: 13.5px; font-weight: 600;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .nav-btn:hover { border-color: rgba(227, 167, 179, 0.5); background: rgba(54, 36, 46, 0.72); }
+
+  h1 { margin: 0 0 6px; font-size: 23px; letter-spacing: 0.2px; }
+  .sub { margin: 0 0 18px; color: var(--mist); font-size: 13.5px; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 20px; padding: 18px 20px; margin-bottom: 14px;
+  }
+  .card.mc-card {
+    background: linear-gradient(145deg, rgba(28, 66, 52, 0.56), rgba(20, 24, 31, 0.96));
+    border-color: rgba(143, 224, 184, 0.44);
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px; margin-bottom: 10px;
+  }
+  .card-title { font-size: 17px; font-weight: 700; color: var(--ivory); margin: 0; }
+  .tag { font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+  .tag.rose { background: rgba(227, 167, 179, 0.16); border: 1px solid rgba(227, 167, 179, 0.38); color: var(--rose); }
+  .tag.amber { background: rgba(243, 200, 139, 0.14); border: 1px solid rgba(243, 200, 139, 0.36); color: var(--amber); }
+  .tag.mint { background: rgba(143, 224, 184, 0.16); border: 1px solid rgba(143, 224, 184, 0.42); color: var(--mint); }
+
+  .lead { margin: 0 0 10px; font-size: 13.8px; color: #ddd6d3; }
+  .reason-list { margin: 0; padding-left: 20px; font-size: 13.6px; color: #d8d0d4; }
+  .reason-list li { margin: 7px 0; }
+  .reason-list strong { color: var(--ivory); }
+
+  .tip-box {
+    margin-top: 12px; padding: 11px 14px; border-radius: 13px;
+    background: rgba(143, 224, 184, 0.10);
+    border: 1px solid rgba(143, 224, 184, 0.32);
+    color: #d7f5e6; font-size: 13.2px;
+  }
+
+  .qq-box {
+    margin: 14px 0; padding: 16px; border-radius: 16px; text-align: center;
+    background: rgba(12, 18, 20, 0.62);
+    border: 1px dashed rgba(143, 224, 184, 0.45);
+  }
+  .qq-label { font-size: 12.5px; color: var(--mint); font-weight: 600; letter-spacing: 0.4px; }
+  .qq-num {
+    margin: 6px 0 4px; font-size: 30px; font-weight: 800; letter-spacing: 2px;
+    color: #ffffff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    user-select: all;
+  }
+  .qq-sub { font-size: 12.5px; color: var(--mist); }
+
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    flex: 1; min-width: 180px; text-align: center; text-decoration: none;
+    padding: 13px 16px; border-radius: 14px; font-size: 14.8px; font-weight: 700;
+    border: none; cursor: pointer;
+  }
+  .btn:active { transform: scale(0.985); opacity: 0.92; }
+  .btn.mc-primary {
+    background: linear-gradient(135deg, #47b881, #2f8a62); color: #f7fffb;
+    box-shadow: 0 6px 18px rgba(47, 138, 98, 0.36);
+  }
+  .btn.ghost {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(227, 167, 179, 0.38); color: var(--ivory);
+  }
+  .footer { text-align: center; color: #7e767b; font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <a class="nav-btn" href="/app/">← 返回下载首页</a>
+    <div class="topbar-right">
+      <a class="nav-btn" href="/app/changelog.html">📋 更新说明</a>
+      <a class="nav-btn" href="/app/feedback.html">🐛 提交反馈</a>
+    </div>
+  </div>
+
+  <h1>📢 官方公告与社区</h1>
+  <p class="sub">集中解答大家最关心的系统兼容问题，并附上作者自建的 Minecraft 公益服交流入口。</p>
+
+  <!-- ================= iOS EXPLANATION ================= -->
+  <div class="card">
+    <div class="card-head">
+      <h2 class="card-title">🍎 为什么不支持 iOS（iPhone / iPad）？</h2>
+      <span class="tag rose">系统底层限制</span>
+    </div>
+    <p class="lead">经常有苹果用户问能不能出 iOS 版——不是不想做，而是苹果 iOS 的系统机制天然封死了「桌面全局悬浮歌词」的核心能力：</p>
+    <ul class="reason-list">
+      <li><strong>严禁全局透明悬浮窗</strong>：iOS 出于沙盒安全限制，不允许第三方 App 在桌面或其他软件（如网易云、QQ音乐）上方绘制全屏透明、可点击穿透的叠加层；</li>
+      <li><strong>无法后台监听其他播放器进度</strong>：iOS 不开放跨应用读取其他音乐软件当前曲目与毫秒级播放进度的权限，没办法自动搜词与实时跟拍；</li>
+      <li><strong>画中画变通体验割裂 &amp; 分发门槛高</strong>：即便强行套用视频画中画（PiP），也只能困在一个固定小方框里，完全无法实现全屏 3D 透视斜飞艺术字效果，且个人免费分发还涉及每年 $99 苹果开发者费用或自签频繁掉签问题。</li>
+    </ul>
+  </div>
+
+  <!-- ================= HARMONYOS NEXT EXPLANATION ================= -->
+  <div class="card">
+    <div class="card-head">
+      <h2 class="card-title">🔷 为什么暂不支持纯血鸿蒙（HarmonyOS NEXT / 5.0+）？</h2>
+      <span class="tag amber">生态与接口限制</span>
+    </div>
+    <p class="lead">纯血鸿蒙（HarmonyOS NEXT / 5.0 及以上）与传统安卓在底层架构和权限开放策略上完全不同，目前同样存在几道硬门槛：</p>
+    <ul class="reason-list">
+      <li><strong>底层完全独立，不再兼容 APK</strong>：纯血鸿蒙移除了安卓底层（AOSP），现有的 Android 版 <code>.apk</code> 无法直接安装运行；</li>
+      <li><strong>全局透明穿透悬浮窗与跨应用读词管控极严</strong>：纯血鸿蒙对普通第三方应用申请全局覆盖悬浮窗、后台长驻以及跨应用读取其他音乐软件实时进度（MediaSession）限制严格，很难还原出像 Android / Windows 一样的全屏无遮挡斜飞提词体验；</li>
+      <li><strong>独立重写与真机维护成本高</strong>：需要完全使用 ArkTS 从零重新编写一套客户端，并配备纯血鸿蒙真机测试与上架审核。作为个人业余时间免费开源维护的项目，现阶段精力会优先用来打磨好 <strong>Windows</strong> 与 <strong>Android</strong> 两端。</li>
+    </ul>
+    <div class="tip-box">
+      ✅ <strong>温馨提示：</strong>如果你用的是 <strong>鸿蒙 2.0 / 3.0 / 4.x（非纯血鸿蒙）</strong>，系统依然兼容安卓应用，直接回到首页下载 <strong>Android 正式安装包</strong> 即可正常使用！
+    </div>
+  </div>
+
+  <!-- ================= MC SERVER PROMO ================= -->
+  <div id="mc" class="card mc-card">
+    <div class="card-head">
+      <h2 class="card-title">⛏️ 顺便安利：作者自建的 Minecraft 公益服务器！</h2>
+      <span class="tag mint">免费公益 · 欢迎来玩</span>
+    </div>
+    <p class="lead">
+      写代码和听歌之余，作者自己还搭了一个 <strong>Minecraft（MC）公益服务器</strong>——纯公益免费、不卖氪金特权、氛围轻松，欢迎各位用巴士提词器的小伙伴一起来建房子、开荒、养老、听歌摸鱼！
+    </p>
+    <div class="qq-box">
+      <div class="qq-label">MC 公益服官方交流 QQ 群</div>
+      <div class="qq-num" id="qqNum">1092800713</div>
+      <div class="qq-sub">进群即可获取服务器地址、游戏版本、进服说明与日常活动通知</div>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn mc-primary" onclick="copyQQ(this)">📋 一键复制 QQ 群号（1092800713）</button>
+      <a class="btn ghost" href="/app/">← 回到下载首页</a>
+    </div>
+  </div>
+
+  <div class="footer">LimbusLyric 巴士提词器 · 官方公告与社区 · https://aiwuxian.cc/app/notice.html</div>
+</div>
+
+<script>
+function copyQQ(btn) {
+  var qq = "1092800713";
+  var done = function() {
+    var old = btn.textContent;
+    btn.textContent = "✅ 已复制群号 1092800713！快去 QQ 搜索加群吧";
+    setTimeout(function() { btn.textContent = old; }, 2200);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(qq).then(done).catch(fallback);
+  } else { fallback(); }
+  function fallback() {
+    var ta = document.createElement("textarea");
+    ta.value = qq; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta); done();
+  }
+}
+</script>
+</body>
+</html>

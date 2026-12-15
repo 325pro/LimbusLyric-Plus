@@ -66,6 +66,12 @@
     transition: border-color 0.15s ease, background 0.15s ease;
   }
   .qnav-btn:hover { border-color: rgba(227, 167, 179, 0.5); background: rgba(54, 36, 46, 0.72); }
+  .qnav-btn.notice-btn {
+    grid-column: 1 / -1;
+    background: linear-gradient(135deg, rgba(64, 42, 54, 0.78), rgba(28, 48, 42, 0.72));
+    border-color: rgba(227, 167, 179, 0.36);
+  }
+  .qnav-btn.notice-btn:hover { border-color: rgba(143, 224, 184, 0.58); }
 
   .tabs {
     display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px;
@@ -165,10 +171,11 @@
     <p>全屏 3D 倾角悬浮艺术字歌词 · 全平台官方下载中心</p>
   </div>
 
-  <!-- Dedicated Changelog & Bug Feedback navigation -->
+  <!-- Dedicated Changelog, Bug Feedback & Notice navigation -->
   <div class="quick-nav">
     <a class="qnav-btn" href="/app/changelog.html">📋 查看版本更新说明</a>
     <a class="qnav-btn" href="/app/feedback.html">🐛 提交 Bug / 功能反馈</a>
+    <a class="qnav-btn notice-btn" href="/app/notice.html">📢 官方公告（iOS / 纯血鸿蒙说明 · ⛏️ 作者 MC 公益服群 1092800713）</a>
   </div>
 
   <div class="tabs">
