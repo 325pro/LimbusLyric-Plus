@@ -113,7 +113,27 @@
   </div>
 
   <h1>📢 官方公告与社区</h1>
-  <p class="sub">集中解答大家最关心的系统兼容问题，并附上作者自建的 Minecraft 公益服交流入口。</p>
+  <p class="sub">集中解答大家最关心的系统兼容问题、手机端权限用途透明说明，并附上作者自建的 Minecraft 公益服交流入口。</p>
+
+  <!-- ================= ANDROID PERMISSIONS EXPLANATION ================= -->
+  <div id="permissions" class="card">
+    <div class="card-head">
+      <h2 class="card-title">🔐 Android 手机端权限用途透明说明</h2>
+      <span class="tag mint">零隐私收集 · 完全开源</span>
+    </div>
+    <p class="lead">很多新手朋友第一次看到「悬浮窗」「通知使用权」等系统弹窗会担心安全问题。这里把本软件在 <code>AndroidManifest.xml</code> 中申请的<strong>全部权限</strong>逐条讲清楚：</p>
+    <ul class="reason-list">
+      <li><strong>悬浮窗权限（显示在其他应用上层）</strong>：核心必需权限。用于在桌面、其他 App 或音乐播放器画面上方绘制全屏透明的 3D 艺术字歌词；画布开启了完全「点击穿透」，绝不会挡住或劫持你的屏幕触控。</li>
+      <li><strong>通知使用权（媒体会话读取）</strong>：核心必需权限。安卓规定必须授权此项，才能通过系统 <code>MediaSessionManager</code> 读取网易云 / QQ音乐 / 酷狗等当前播放的<strong>歌名、歌手与毫秒进度</strong>。<strong>本软件只读取正在播放的音乐媒体会话，绝不读取、不保存、不上传你的微信/QQ/短信或任何聊天通知！</strong></li>
+      <li><strong>忽略电池优化 &amp; 通知栏常驻权限</strong>：用于挂载一条「提词器运行中」的前台服务小通知，防止国产手机系统在切后台或熄屏时把提词器强行杀掉，保证连续听歌不掉词。</li>
+      <li><strong>联网权限（强制仅限 HTTPS）</strong>：仅用于在切歌时向公开词库（网易云 / QQ音乐 / 酷狗 / LRCLIB）检索歌词，以及主动检查官网是否有新版本；不接入任何广告 SDK、不收集设备信息、不上传听歌记录。</li>
+      <li><strong>安装未知应用权限（仅点击应用内更新时按需申请）</strong>：用于你在 App 内手动点击「下载并更新」时，调起系统自带的安装器原地覆盖升级；平时不点更新不会申请。</li>
+      <li><strong>自定义字体无需存储权限</strong>：导入手机里的 <code>.ttf / .otf</code> 字体直接通过安卓系统文件选择器（SAF）只读拷贝你选中的单个字体文件，<strong>连手机相册/全盘文件读写权限都不申请</strong>。</li>
+    </ul>
+    <div class="tip-box">
+      🛡️ <strong>隐私与开源承诺：</strong>本软件<strong>不申请</strong>相册、通讯录、定位、相机、麦克风、短信、电话/IMEI 等任何隐私权限。Android 端全部源码均已公开在 <a href="https://github.com/325pro/LimbusLyric-Plus/tree/main/android" target="_blank" rel="noopener noreferrer" style="color:#8fe0b8; font-weight:700;">GitHub 开源仓库</a>，欢迎随时审查或自行编译！
+    </div>
+  </div>
 
   <!-- ================= iOS EXPLANATION ================= -->
   <div class="card">
