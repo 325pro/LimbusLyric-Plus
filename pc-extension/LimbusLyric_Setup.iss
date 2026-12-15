@@ -3,7 +3,7 @@
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
 #define MyExtVersion "1.18.1"
-#define MyReleaseVersion "1.9.0"
+#define MyReleaseVersion "1.9.1"
 #define MyAiVersion "1.5.0"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"

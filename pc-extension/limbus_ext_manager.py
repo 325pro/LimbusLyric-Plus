@@ -10396,8 +10396,6 @@ def _splayer_ai_load_win32():
             visible=bind(user, 'IsWindowVisible', (w.HWND,), w.BOOL),
             iconic=bind(user, 'IsIconic', (w.HWND,), w.BOOL),
             get_style=get_style,
-            find_window=bind(user, 'FindWindowW', (w.LPCWSTR, w.LPCWSTR), w.HWND),
-            system_metric=bind(user, 'GetSystemMetrics', (ctypes.c_int,), ctypes.c_int),
             get_window=bind(user, 'GetWindow', (w.HWND, w.UINT), w.HWND),
             get_ancestor=bind(user, 'GetAncestor', (w.HWND, w.UINT), w.HWND),
             get_pid=bind(user, 'GetWindowThreadProcessId', (w.HWND, ctypes.POINTER(w.DWORD)), w.DWORD),
@@ -10491,80 +10489,6 @@ def _splayer_ai_needs_topmost(hwnd, own_pid):
     return False
 
 
-_SPLAYER_TASKBAR_NEXT_CHECK = 0.0
-
-
-def _ensure_splayer_taskbar_lyric_visible(own_pid):
-    """Repair only Taskbar Lyric, without competing with fullscreen applications."""
-    global _SPLAYER_TASKBAR_NEXT_CHECK
-    if os.name != 'nt':
-        return False
-    try:
-        now = time.monotonic()
-        if now < _SPLAYER_TASKBAR_NEXT_CHECK:
-            return False
-        _SPLAYER_TASKBAR_NEXT_CHECK = now + 3.0
-        api = _splayer_ai_load_win32()
-        if api is None:
-            return False
-        tray = api.find_window('Shell_TrayWnd', None)
-        if not tray or not api.visible(tray):
-            return False
-        lyric = api.find_window('Chrome_WidgetWin_1', 'Taskbar Lyric')
-        if not lyric or not api.visible(lyric) or api.iconic(lyric):
-            return False
-
-        import ctypes
-        from ctypes import wintypes as w
-        width, height = api.system_metric(0), api.system_metric(1)
-        if width <= 0 or height <= 0:
-            return False
-        rect, pid, cloaked = w.RECT(), w.DWORD(), w.DWORD()
-        name = ctypes.create_unicode_buffer(256)
-        needs_raise = not (api.get_style(lyric, -20) & 0x00000008)
-        found = False
-        # Walk from front to back. Even below the lyric, a fullscreen game
-        # may own the display. Abort on an incomplete or changing window list.
-        hwnd = api.get_window(tray, 0)  # GW_HWNDFIRST
-        seen = set()
-        while hwnd:
-            if hwnd in seen or len(seen) >= 512:
-                return False
-            seen.add(hwnd)
-            current = hwnd
-            hwnd = api.get_window(current, 2)  # GW_HWNDNEXT
-            if not api.visible(current) or api.iconic(current):
-                continue
-            if api.dwm_get is not None:
-                cloaked.value = 0
-                if api.dwm_get(current, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:
-                    continue
-            if current == lyric:
-                found = True
-                continue
-            if current == tray:
-                if not found:
-                    needs_raise = True
-                continue
-            if not api.get_rect(current, ctypes.byref(rect)) or rect.right <= rect.left or rect.bottom <= rect.top:
-                continue
-            covers_screen = rect.left <= 0 and rect.top <= 0 and rect.right >= width and rect.bottom >= height
-            if not covers_screen and (found or needs_raise or api.get_style(current, -20) & 0x00000008):
-                continue
-            if not api.get_class(current, name, len(name)) or name.value.casefold() in _SPLAYER_TOPMOST_SKIP_CLASSES:
-                continue
-            if covers_screen:
-                if not api.get_pid(current, ctypes.byref(pid)) or pid.value != own_pid:
-                    return False
-            if not found and not (api.get_style(current, -20) & 0x00000008):
-                needs_raise = True
-        if found and needs_raise and api.visible(tray) and api.visible(lyric) and not api.iconic(lyric):
-            return bool(api.set_pos(lyric, -1, 0, 0, 0, 0, _SPLAYER_TOPMOST_FLAGS))
-    except Exception:
-        pass
-    return False
-
-
 def _splayer_ai_reassert_topmost(app, windows):
     if app is None:
         return False
@@ -10573,7 +10497,6 @@ def _splayer_ai_reassert_topmost(app, windows):
             return False
     except Exception:
         return False
-    _ensure_splayer_taskbar_lyric_visible(os.getpid())
     raised = False
     for window in windows:
         hwnd = _splayer_ai_topmost_hwnd(window)
@@ -17078,6 +17001,19 @@ def _screen_guard_bind_screen(window, screen):
     connect('handle', window.windowHandle(), [('screenChanged', screen_changed)])
 
 
+def _screen_guard_safe_geometry(screen, rect=None):
+    if screen is None:
+        return rect
+    full = screen.geometry()
+    if not (_SCREEN_GUARD_RUNTIME['options'] or {}).get('avoid_taskbar', True):
+        return full if rect is None else rect
+    work = screen.availableGeometry()
+    if work.isValid() and work != full:
+        return work
+    # Auto-hide can report a full-monitor work area. Avoid DWM fullscreen classification.
+    return full.adjusted(0, 0, 0, -1 if full.height() > 1 else 0)
+
+
 def sync_window_to_screen(window, screen=None, metrics=None):
     if window is None or getattr(window, '_ext_screen_syncing', False):
         return {}
@@ -17087,15 +17023,7 @@ def sync_window_to_screen(window, screen=None, metrics=None):
     window._ext_screen_syncing = True
     try:
         metrics = metrics if metrics is not None else _screen_guard_read_screen(screen)
-        geometry = screen.geometry()
-        if (_SCREEN_GUARD_RUNTIME['options'] or {}).get('avoid_taskbar', True):
-            available = screen.availableGeometry()
-            if available.isValid() and available != geometry:
-                geometry = available
-            else:
-                # Auto-hidden taskbars report the full monitor as available.
-                # Keep the topmost overlay just short of DWM fullscreen coverage.
-                geometry.setHeight(max(1, geometry.height() - 1))
+        geometry = _screen_guard_safe_geometry(screen)
         window._screen_object = screen
         window.screen_w, window.screen_h = geometry.width(), geometry.height()
         window._display_refresh_hz = metrics['hz']
@@ -17359,6 +17287,53 @@ def _patch_screen_guard_and_spacing(module_globals):
     _SCREEN_GUARD_RUNTIME['host'] = g
     _SCREEN_GUARD_RUNTIME['options'] = screen_guard_cfg()
     window_cls, panel_cls = g.get('LyricWindow'), g.get('ControlPanel')
+    geometry_pre = getattr(window_cls, 'setGeometry', None)
+    if callable(geometry_pre):
+        @functools.wraps(geometry_pre)
+        def guarded_geometry(window, *args, **kwargs):
+            options = _SCREEN_GUARD_RUNTIME['options'] or {}
+            if options.get('avoid_taskbar', True) and not kwargs and len(args) in (1, 4):
+                try:
+                    q = _qt()
+                    rect = args[0] if len(args) == 1 else q['QtCore'].QRect(*args)
+                    # Match the requested monitor, not the one the window is leaving.
+                    app = q['QtWidgets'].QApplication.instance()
+                    screens = app.screens() if app is not None else ()
+                    target = next((s for s in screens if rect.contains(s.geometry())), None)
+                    if target is not None:
+                        safe = _screen_guard_safe_geometry(target, rect)
+                        window.screen_w, window.screen_h = safe.width(), safe.height()
+                        args = (safe,) if len(args) == 1 else safe.getRect()
+                except (AttributeError, RuntimeError, TypeError):
+                    pass
+            return geometry_pre(window, *args, **kwargs)
+
+        window_cls.setGeometry = guarded_geometry
+
+    def guard_screen_selection(original):
+        @functools.wraps(original)
+        def select(*args, **kwargs):
+            result = original(*args, **kwargs)
+            try:
+                owner = args[0] if args else kwargs.get('window', kwargs.get('panel'))
+                window = getattr(owner, 'lyric_window', owner)
+                if window_cls is not None and isinstance(window, window_cls):
+                    # H51 writes the full monitor dimensions again after setGeometry.
+                    previous = (window.screen_w, window.screen_h)
+                    sync_window_to_screen(window)
+                    if previous != (window.screen_w, window.screen_h):
+                        window.compute_perspective()
+                        window.update()
+            except (AttributeError, RuntimeError, TypeError):
+                pass
+            return result
+        return select
+
+    for name in ('_h51_apply_screen_selection', '_h51_apply_target_screen'):
+        original = g.get(name)
+        if callable(original):
+            g[name] = guard_screen_selection(original)
+
     wrap_pre = g.get('_device_space_staggered_wrap_adjust')
     if callable(wrap_pre):
         @functools.wraps(wrap_pre)
@@ -17478,8 +17453,7 @@ def _patch_screen_guard_and_spacing(module_globals):
         def watch_native_screen(window, event):
             result = show_pre(window, event)
             try:
-                # A hidden QWidget may not have had a QWindow during initialization.
-                _screen_guard_bind_screen(window, getattr(window, '_screen_object', None))
+                sync_window_to_screen(window)
             except (AttributeError, RuntimeError):
                 pass
             return result
@@ -17614,7 +17588,7 @@ def _patch_default_cover(panel_cls):
     panel_cls._ext_default_cover_patched = True
 
 
-PROJECT_RELEASE_VERSION = '1.9.0'
+PROJECT_RELEASE_VERSION = '1.9.1'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'

@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -32,18 +34,23 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 internal val Ivory = Color(0xFFEFE9E6)
-internal val Rose = Color(0xFFE3A7B3)
+internal val Rose: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
 internal val Mist = Color(0xFFBDB5BC)
 private val Mint = Color(0xFF9BE0BC)
 private val Ember = Color(0xFFFFC486)
-private val Ink = Color(0xFF121116)
-private val colors = darkColorScheme(primary = Rose, onPrimary = Ink, background = Ink,
-    onBackground = Ivory, surface = Color(0xFF222029), onSurface = Ivory,
-    surfaceVariant = Color(0xFF38343F), onSurfaceVariant = Mist,
-    secondaryContainer = Color(0xFF563A46), onSecondaryContainer = Ivory)
+
 
 @Composable
-fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: () -> Unit) {
+fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: () -> Unit,
+                pickBackground: () -> Unit) {
+    val appearance by app.appearance.collectAsState()
+    val revision by app.backgroundRevision.collectAsState()
+    val theme = remember(appearance.appBgThemeId, appearance.appBgCustomColor) { resolveTheme(appearance) }
+    // One cached image for the whole panel and its preview. Tint/opacity changes never decode it again.
+    val photo by produceState<ImageBitmap?>(null, revision, appearance.appBgImageEnabled) {
+        value = if (appearance.appBgImageEnabled) app.backgroundImage.load()?.asImageBitmap() else null
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val style by app.style.collectAsState()
     val running by app.status.collectAsState()
@@ -53,7 +60,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
     val icons = listOf(Icons.Rounded.GraphicEq, Icons.Rounded.TextFields, Icons.Rounded.Tune,
         Icons.Rounded.SystemUpdateAlt)
     val scrolls = listOf(rememberScrollState(), rememberScrollState(), rememberScrollState(), rememberScrollState())
-    MaterialTheme(colorScheme = colors) {
+    MaterialTheme(colorScheme = theme.scheme) {
         if (update.needsInstallPermission) {
             AlertDialog(
                 onDismissRequest = app.updater::dismissPermission,
@@ -63,11 +70,9 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                 dismissButton = { TextButton(onClick = app.updater::dismissPermission) { Text("稍后安装") } }
             )
         }
-        Box(Modifier.fillMaxSize().background(Ink)) {
-            Image(painter = painterResource(R.drawable.app_cover_art), contentDescription = null,
-                contentScale = ContentScale.Crop, alpha = 0.20f, modifier = Modifier.fillMaxSize())
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
-                Color(0xDC392731), Color(0xE8121116), Color(0xF014161F)))).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Box(Modifier.fillMaxSize()) {
+            AppBackdrop(theme, appearance, photo, Modifier.matchParentSize())
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Image(painter = painterResource(R.drawable.app_logo), contentDescription = "LimbusLyric",
@@ -95,19 +100,23 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                 SyncPage(app, access, grant, toggle)
                             }
                             1 -> FontPage(app, style)
-                            2 -> MotionPage(app, style)
+                            2 -> {
+                                AppearanceCard(app, appearance, theme, photo, pickBackground)
+                                MotionPage(app, style)
+                            }
                             3 -> SupportPage(app.updater, update)
                         }
                         Spacer(Modifier.height(12.dp))
                     }
                 }
-                NavigationBar(containerColor = Color(0xF51B1920), windowInsets = WindowInsets(0, 0, 0, 0)) {
+                NavigationBar(containerColor = theme.scheme.surface.copy(alpha = 0.96f), windowInsets = WindowInsets(0, 0, 0, 0)) {
                     labels.forEachIndexed { i, label ->
                         NavigationBarItem(selected = tab == i, onClick = { tab = i },
                             icon = { Icon(icons[i], null) }, label = { Text(label) })
                     }
                 }
-            }        }
+            }
+        }
     }
 }
 
@@ -136,9 +145,10 @@ private fun SyncCoverBanner(status: OverlayStatus) {
 @Composable
 internal fun Glass(title: String, highlight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(21.dp)
-    val tint = if (highlight) Color(0xB556303F) else Color(0xC62C2932)
+    val colors = MaterialTheme.colorScheme
+    val tint = if (highlight) colors.primaryContainer.copy(alpha = 0.88f) else colors.surface.copy(alpha = 0.83f)
     Column(Modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(
-        listOf(tint, Color(0xDA1D1C25)))).border(1.dp, if (highlight) Color(0x668F616F)
+        listOf(tint, colors.surface.copy(alpha = 0.90f)))).border(1.dp, if (highlight) Rose.copy(alpha = 0.32f)
         else Color(0x19FFFFFF), shape).padding(17.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, fontWeight = FontWeight.SemiBold, color = if (highlight) Rose else Ivory, fontSize = 17.sp)
@@ -184,7 +194,7 @@ internal fun Choices(labels: List<String>, selected: Int, change: (Int) -> Unit)
         labels.forEachIndexed { i, label ->
             val active = selected == i
             Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
-                .background(if (active) Color(0xFF875967) else Color.Transparent)
+                .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                 .clickable { change(i) }.heightIn(min = 40.dp).padding(3.dp), contentAlignment = Alignment.Center) {
                 Text(label, fontSize = 13.sp, color = if (active) Color.White else Mist)
             }
@@ -212,7 +222,7 @@ private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, tog
             fontSize = 15.sp, color = Rose, lineHeight = 23.sp)
         Toggle("屏幕演示", demo) { app.demo.value = it }
         Button(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9D6873), contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = Rose, contentColor = MaterialTheme.colorScheme.onPrimary),
             shape = RoundedCornerShape(15.dp)) {
             Icon(if (status.running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
             Spacer(Modifier.width(7.dp))

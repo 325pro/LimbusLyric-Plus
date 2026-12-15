@@ -36,7 +36,7 @@
 | 目录 | 说明 |
 | :--- | :--- |
 | `android/` | **Android 原生版（v1.4.0）**：Kotlin + Jetpack Compose + 硬件加速全局点击穿透悬浮 Canvas，支持网易云 / QQ音乐 / 酷狗 / 通用媒体会话、四大混合词源排序、按歌时间轴偏移微调与 LRC 手动编辑、3D 空间透视与随机倾角逐字出场、自定义导入 `.ttf/.otf` 字体、应用内自动检查更新与独立支持页。 |
-| `pc-extension/` | **Windows 电脑端增强与插件（v1.9.0）**：含 SPlayer-Next 毫秒级直连引擎、「普通模式 vs ✦ 超级模式」分层深色玻璃 UI 与 7 维对比弹窗、AI 乐评与无损 `.ttml` 双语歌词回传插件（`limbus-ai-assistant.js`）、置顶防抢层与 UIA 屏蔽加固、Inno Setup 打包脚本及整合包一键启动脚本。 |
+| `pc-extension/` | **Windows 电脑端增强与插件（v1.9.1）**：含 SPlayer-Next 毫秒级直连引擎、「普通模式 vs ✦ 超级模式」分层深色玻璃 UI 与 7 维对比弹窗、AI 乐评与无损 `.ttml` 双语歌词回传插件（`limbus-ai-assistant.js`）、置顶防抢层与 UIA 屏蔽加固、Inno Setup 打包脚本及整合包一键启动脚本。 |
 | `web-portal/` | **官方发布与反馈站**：适配手机与电脑的双端下载页、独立更新目录页（`changelog.html`）、免登录 Bug 反馈表单（`feedback.html`）与轻量零依赖 Python 反馈后端（`limbus_feedback_server.py`）。 |
 
 ---

@@ -56,6 +56,14 @@
   }
   h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: 0.3px; }
   .hero p { margin: 0; color: var(--mist); font-size: 13.5px; }
+  .dl-counter {
+    display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px;
+    margin-top: 11px; padding: 5px 13px; border-radius: 999px;
+    background: rgba(143, 224, 184, 0.10); border: 1px solid rgba(143, 224, 184, 0.30);
+    color: #d8f8e8; font-size: 12.5px; font-weight: 600;
+  }
+  .dl-counter strong { color: var(--mint); font-size: 13.5px; }
+  .dl-counter .sep { opacity: 0.45; }
 
   .quick-nav {
     display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;
@@ -172,9 +180,10 @@
 <div class="wrap">
   <div class="hero">
     <div class="logo"><img src="/app/app_logo_256.png" alt="LimbusLyric Logo"></div>
-    <div id="heroVer" class="ver-pill">Android v1.4.0 · Windows PC v1.9.0 · 纯净免费</div>
+    <div id="heroVer" class="ver-pill">Android v1.4.0 · Windows PC v1.9.1 · 纯净免费</div>
     <h1>巴士提词器 LimbusLyric</h1>
     <p>全屏 3D 倾角悬浮艺术字歌词 · 全平台官方下载中心</p>
+    <div id="dlCounter" class="dl-counter" style="display:none;"></div>
   </div>
 
   <!-- Dedicated Changelog, Bug Feedback, Early Access & Notice navigation -->
@@ -242,9 +251,9 @@
         <h3 class="card-title">Windows 整合包（播放器 + 提词器 + AI）</h3>
         <span class="tag new">✦ 超级模式全家桶</span>
       </div>
-      <p class="desc">内置 <strong>SPlayer-Next 播放器 + 巴士提词器 v1.9.0 + AI 乐评与双语回传插件</strong>。解压后双击「1-一键初始化并启动」即享毫秒级直连、全新八芒星暗夜封面与 Win11 任务栏歌词完美共存。</p>
-      <a class="btn primary" href="/app/LimbusLyric_PC_SPlayer_AI_v1.9.0.zip" download="LimbusLyric_PC_SPlayer_AI_v1.9.0.zip">
-        下载 · Windows AI 整合包 v1.9.0（204.1 MB）
+      <p class="desc">内置 <strong>SPlayer-Next 播放器 + 巴士提词器 v1.9.1 + AI 乐评与双语回传插件</strong>。解压后双击「1-一键初始化并启动」即享毫秒级直连、全新八芒星暗夜封面与 Win11 任务栏歌词零跳动完美共存。</p>
+      <a class="btn primary" href="/app/LimbusLyric_PC_SPlayer_AI_v1.9.1.zip" download="LimbusLyric_PC_SPlayer_AI_v1.9.1.zip">
+        下载 · Windows AI 整合包 v1.9.1（204.1 MB）
       </a>
       <div class="meta">
         <span>Windows 10 / 11 (64位)</span>
@@ -257,9 +266,9 @@
         <h3 class="card-title">Windows 单提词器独立安装包</h3>
         <span class="tag upd">默认普通模式</span>
       </div>
-      <p class="desc">仅安装 <strong>巴士提词器 v1.9.0</strong>：全新八芒星暗夜封面 + Win11 任务栏歌词兼容修复 + 独立官方在线检查更新；全新安装默认 <strong>「普通模式」</strong>，搭配 SPlayer-Next 可一键切入 <strong>✦ 超级模式</strong>。</p>
-      <a class="btn secondary" href="/app/LimbusLyric_PC_v1.9.0_Setup.exe" download="LimbusLyric_PC_v1.9.0_Setup.exe">
-        下载 · Windows 单提词器安装包 v1.9.0（38.9 MB）
+      <p class="desc">仅安装 <strong>巴士提词器 v1.9.1</strong>：全新八芒星暗夜封面 + Win11 任务栏歌词零跳动根治 + 独立官方在线检查更新；全新安装默认 <strong>「普通模式」</strong>，搭配 SPlayer-Next 可一键切入 <strong>✦ 超级模式</strong>。</p>
+      <a class="btn secondary" href="/app/LimbusLyric_PC_v1.9.1_Setup.exe" download="LimbusLyric_PC_v1.9.1_Setup.exe">
+        下载 · Windows 单提词器安装包 v1.9.1（38.9 MB）
       </a>
       <div class="meta">
         <span>一路下一步安装 · 升级不丢配置</span>
@@ -357,6 +366,17 @@ function switchTab(which) {
       });
     });
   }
+  fetch("/app/api/stats?t=" + Date.now(), { cache: "no-store" })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(st) {
+      if (!st || !st.ok || typeof st.total !== "number") return;
+      var el = document.getElementById("dlCounter");
+      if (!el) return;
+      el.innerHTML = "🔥 累计已有 <strong>" + st.total.toLocaleString("zh-CN") + "</strong> 人次下载体验"
+        + "<span class=\"sep\">·</span><span>Android " + st.android.toLocaleString("zh-CN") + "</span>"
+        + "<span class=\"sep\">·</span><span>Windows " + st.pc.toLocaleString("zh-CN") + "</span>";
+      el.style.display = "inline-flex";
+    }).catch(function() {});
   function mb(bytes) { return bytes ? (bytes / 1048576).toFixed(1) + " MB" : ""; }
   fetch("/app/version.json?t=" + Date.now(), { cache: "no-store" })
     .then(function(r) { return r.ok ? r.json() : null; })

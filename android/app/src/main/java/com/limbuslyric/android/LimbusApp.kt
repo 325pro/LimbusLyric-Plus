@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import android.widget.Toast
 import com.limbuslyric.android.lyrics.LyricRepository
 import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.MediaSessionTracker
@@ -38,7 +39,12 @@ class LimbusApp : Application() {
     private val offsetFile by lazy { AtomicFile(File(filesDir, "lyric_offsets.json")) }
     private val offsetWrites = Channel<Map<String, Int>>(Channel.CONFLATED)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val saves = Channel<LyricStyle>(Channel.CONFLATED)
+    val appearance = MutableStateFlow(AppAppearance())
+    internal val backgroundImage by lazy { AppBackground(this) }
+    val backgroundRevision = MutableStateFlow(0L)
+    val hasCustomBackground = MutableStateFlow(false)
+    val backgroundBusy = MutableStateFlow(false)
+    private val saves = Channel<Unit>(Channel.CONFLATED)
     private val settings by lazy { AtomicFile(File(filesDir, "settings.json")) }
     private val fontDir by lazy { File(filesDir, "fonts").apply { mkdirs() } }
 
@@ -65,13 +71,26 @@ class LimbusApp : Application() {
                 }
             }
         }
-        style.value = runCatching { decode(JSONObject(settings.readFully().toString(Charsets.UTF_8))) }
-            .getOrDefault(LyricStyle())
+        val saved = runCatching { JSONObject(settings.readFully().toString(Charsets.UTF_8)) }
+            .getOrDefault(JSONObject())
+        style.value = runCatching { decode(saved) }.getOrDefault(LyricStyle())
+        val defaults = AppAppearance()
+        appearance.value = AppAppearance(
+            appBgThemeId = saved.optString("appBgThemeId", defaults.appBgThemeId).takeIf {
+                it in setOf("rose_night", "ocean_indigo", "emerald_forest", "sunset_amber",
+                    "sakura_violet", "pure_oled", "custom")
+            } ?: defaults.appBgThemeId,
+            appBgCustomColor = saved.optInt("appBgCustomColor", defaults.appBgCustomColor) or 0xFF000000.toInt(),
+            appBgImageEnabled = saved.optBoolean("appBgImageEnabled", defaults.appBgImageEnabled),
+            appBgShowDefaultArt = saved.optBoolean("appBgShowDefaultArt", defaults.appBgShowDefaultArt),
+            appBgImageAlpha = saved.optInt("appBgImageAlpha", defaults.appBgImageAlpha).coerceIn(10, 80)
+        )
+        io.launch { hasCustomBackground.value = backgroundImage.exists() }
         io.launch {
-            for (s in saves) runCatching {
+            for (signal in saves) runCatching {
                 val out = settings.startWrite()
                 try {
-                    out.write(encode(s).toString().toByteArray())
+                    out.write(encode(style.value).toString().toByteArray())
                     settings.finishWrite(out)
                 } catch (e: IOException) {
                     settings.failWrite(out)
@@ -89,7 +108,39 @@ class LimbusApp : Application() {
 
     fun change(s: LyricStyle) {
         style.value = s
-        saves.trySend(s)
+        saves.trySend(Unit)
+    }
+
+    fun changeAppearance(next: AppAppearance) {
+        appearance.value = next
+        saves.trySend(Unit)
+    }
+
+    fun importBackground(uri: Uri) = updateBackground(uri)
+
+    fun clearBackground() = updateBackground(null)
+
+    private fun updateBackground(uri: Uri?) {
+        if (!backgroundBusy.compareAndSet(false, true)) return
+        io.launch {
+            val result = runCatching {
+                if (uri == null) backgroundImage.clear() else backgroundImage.importImage(uri)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (result.isSuccess) {
+                    hasCustomBackground.value = uri != null
+                    backgroundRevision.value++
+                    val current = appearance.value
+                    changeAppearance(if (uri == null) current.copy(
+                        appBgImageEnabled = false, appBgShowDefaultArt = true
+                    ) else current.copy(appBgImageEnabled = true))
+                } else {
+                    val message = if (uri == null) "无法清除背景图片，请重试" else "无法导入图片，请换一张图片重试"
+                    Toast.makeText(this@LimbusApp, message, Toast.LENGTH_SHORT).show()
+                }
+                backgroundBusy.value = false
+            }
+        }
     }
 
     fun offsetFor(key: String): Int = offsets.value[key] ?: 0
@@ -160,6 +211,12 @@ class LimbusApp : Application() {
     }
 
     private fun encode(s: LyricStyle) = JSONObject().apply {
+        val bg = appearance.value
+        put("appBgThemeId", bg.appBgThemeId)
+        put("appBgCustomColor", bg.appBgCustomColor)
+        put("appBgImageEnabled", bg.appBgImageEnabled)
+        put("appBgShowDefaultArt", bg.appBgShowDefaultArt)
+        put("appBgImageAlpha", bg.appBgImageAlpha)
         put("base", s.baseFontSizeSp)
         put("lineRandom", s.lineRandomEnabled); put("lineMode", s.lineMode.name)
         put("lineDelta", s.lineDelta); put("lineMin", s.lineMin); put("lineMax", s.lineMax)

@@ -3,9 +3,11 @@
 import html
 import json
 import os
+import re
 import secrets
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +16,11 @@ from urllib.parse import parse_qs, urlsplit
 DATA_DIR = Path("/opt/1panel/www/sites/aiwuxian.cc/feedback_data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE_FILE = DATA_DIR / "feedback.jsonl"
+STATS_FILE = DATA_DIR / "download_stats.json"
 TOKEN_FILE = DATA_DIR / "admin_token.txt"
+ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
+GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/LimbusLyric-Plus/releases"
+DL_LOG_RE = re.compile(r'"GET (/app/[^\s?"]+\.(apk|exe|zip))\b[^"]*"\s+(200|206)\s+(\d+)', re.IGNORECASE)
 
 if not TOKEN_FILE.exists():
     TOKEN_FILE.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
@@ -24,6 +30,115 @@ ADMIN_TOKEN = TOKEN_FILE.read_text(encoding="utf-8").strip()
 LOCK = threading.Lock()
 RATE_WINDOW = {}  # ip -> [timestamps]
 TZ_CN = timezone(timedelta(hours=8))
+STATS_CACHE = {"at": 0.0, "payload": None}
+GH_CACHE = {"at": 0.0, "android": 0, "pc": 0}
+
+
+def _load_stats():
+    if STATS_FILE.exists():
+        try:
+            d = json.loads(STATS_FILE.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                return {
+                    "log_inode": int(d.get("log_inode", 0)),
+                    "log_offset": int(d.get("log_offset", 0)),
+                    "site_android": int(d.get("site_android", 0)),
+                    "site_pc": int(d.get("site_pc", 0)),
+                }
+        except Exception:
+            pass
+    return {"log_inode": 0, "log_offset": 0, "site_android": 0, "site_pc": 0}
+
+
+def _save_stats(st):
+    tmp = STATS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, STATS_FILE)
+
+
+def _refresh_site_downloads():
+    st = _load_stats()
+    if ACCESS_LOG.is_file():
+        try:
+            stat = ACCESS_LOG.stat()
+            inode, size = int(stat.st_ino), int(stat.st_size)
+            offset = st["log_offset"]
+            if inode != st["log_inode"] or size < offset:
+                offset = 0
+            if size > offset:
+                with ACCESS_LOG.open("rb") as f:
+                    f.seek(offset)
+                    chunk = f.read()
+                    new_offset = f.tell()
+                for line in chunk.decode("utf-8", errors="ignore").splitlines():
+                    m = DL_LOG_RE.search(line)
+                    if not m:
+                        continue
+                    ext = m.group(2).lower()
+                    nbytes = int(m.group(4))
+                    if nbytes < 1_000_000:
+                        continue
+                    if ext == "apk":
+                        st["site_android"] += 1
+                    else:
+                        st["site_pc"] += 1
+                st["log_inode"] = inode
+                st["log_offset"] = new_offset
+                _save_stats(st)
+        except Exception:
+            pass
+    return st
+
+
+def _refresh_github_downloads():
+    now = time.monotonic()
+    if now - GH_CACHE["at"] < 600 and GH_CACHE["at"] > 0:
+        return GH_CACHE["android"], GH_CACHE["pc"]
+    try:
+        req = urllib.request.Request(
+            GITHUB_RELEASES_API,
+            headers={"User-Agent": "LimbusLyric-Stats/1.0", "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            releases = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        ga = gp = 0
+        if isinstance(releases, list):
+            for rel in releases:
+                for asset in rel.get("assets") or []:
+                    name = str(asset.get("name") or "").lower()
+                    cnt = int(asset.get("download_count") or 0)
+                    if name.endswith(".apk"):
+                        ga += cnt
+                    elif name.endswith((".exe", ".zip")):
+                        gp += cnt
+        GH_CACHE.update({"at": now, "android": ga, "pc": gp})
+    except Exception:
+        if GH_CACHE["at"] == 0:
+            GH_CACHE["at"] = now - 540  # retry in 60s
+    return GH_CACHE["android"], GH_CACHE["pc"]
+
+
+def _get_download_stats():
+    now = time.monotonic()
+    with LOCK:
+        if STATS_CACHE["payload"] is not None and now - STATS_CACHE["at"] < 15:
+            return STATS_CACHE["payload"]
+        st = _refresh_site_downloads()
+    ga, gp = _refresh_github_downloads()
+    android_total = st["site_android"] + ga
+    pc_total = st["site_pc"] + gp
+    payload = {
+        "ok": True,
+        "total": android_total + pc_total,
+        "android": android_total,
+        "pc": pc_total,
+        "site_total": st["site_android"] + st["site_pc"],
+        "github_total": ga + gp,
+    }
+    with LOCK:
+        STATS_CACHE["at"] = now
+        STATS_CACHE["payload"] = payload
+    return payload
 
 
 def _client_ip(headers, fallback):
@@ -147,6 +262,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlsplit(self.path)
+        if parsed.path == "/app/api/stats":
+            return self._json(200, _get_download_stats())
         qs = parse_qs(parsed.query)
         token = (qs.get("token") or [""])[0]
         if parsed.path == "/app/api/feedback/admin":

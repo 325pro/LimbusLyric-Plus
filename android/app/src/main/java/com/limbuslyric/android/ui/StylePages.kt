@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,14 +18,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.limbuslyric.android.AppAppearance
 import com.limbuslyric.android.LimbusApp
+import kotlin.math.roundToInt
 import com.limbuslyric.android.overlay.*
 import kotlinx.coroutines.launch
 
@@ -138,6 +146,111 @@ private fun SizeOptions(mode: SizeMode, delta: Int, low: Int, high: Int, char: B
     } else {
         Adjust("最小字号", low, 16, 64, "sp") { rangeChange(it, maxOf(it, high)) }
         Adjust("最大字号", high, 16, 64, "sp") { rangeChange(minOf(low, it), it) }
+    }
+}
+
+@Composable
+internal fun AppearanceCard(app: LimbusApp, appearance: AppAppearance, theme: AppTheme,
+                            photo: ImageBitmap?, pickBackground: () -> Unit) {
+    val busy by app.backgroundBusy.collectAsState()
+    val saved by app.hasCustomBackground.collectAsState()
+    val activePhoto = appearance.appBgImageEnabled && photo != null
+    val showArt = !activePhoto && appearance.appBgShowDefaultArt
+    val color = appearance.appBgCustomColor
+    val hex = "#" + (color and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
+    val preview = RoundedCornerShape(16.dp)
+    Glass("软件外观与背景") {
+        Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(preview)
+            .border(1.dp, Rose.copy(alpha = 0.35f), preview)) {
+            AppBackdrop(theme, appearance, photo, Modifier.matchParentSize())
+            Column(Modifier.align(Alignment.BottomStart).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (theme.id == "custom") "自定义  $hex" else theme.title,
+                    color = Ivory, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text(when {
+                    activePhoto -> "手机图片  ·  " + appearance.appBgImageAlpha + "%"
+                    showArt -> "八芒星底图  ·  " + appearance.appBgImageAlpha + "%"
+                    else -> "纯色渐变"
+                }, color = Rose, fontSize = 13.sp)
+            }
+        }
+        for (pair in appThemes.chunked(2)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (preset in pair) {
+                    ThemeChip(preset.title, preset.top, preset.accent, theme.id == preset.id,
+                        Modifier.weight(1f)) {
+                        app.changeAppearance(app.appearance.value.copy(appBgThemeId = preset.id))
+                    }
+                }
+            }
+        }
+        ThemeChip("自定义  ·  $hex", Color(color), Color(color), theme.id == "custom",
+            Modifier.fillMaxWidth()) {
+            app.changeAppearance(app.appearance.value.copy(appBgThemeId = "custom"))
+        }
+        if (theme.id == "custom") {
+            RgbSlider("R", Color(0xFFFFA4A4), color, 16, app)
+            RgbSlider("G", Color(0xFF91DFAF), color, 8, app)
+            RgbSlider("B", Color(0xFF97C7FF), color, 0, app)
+            Caption("色块显示原色。界面会自动压暗亮色，方便阅读。")
+        }
+        HorizontalDivider(color = Color(0x22FFFFFF))
+        Button(onClick = pickBackground, enabled = !busy, shape = RoundedCornerShape(15.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(if (busy) "正在处理图片…" else "导入手机图片作为背景", fontWeight = FontWeight.SemiBold)
+        }
+        if (saved && !busy) {
+            Toggle("使用已导入的图片", appearance.appBgImageEnabled) { enabled ->
+                app.changeAppearance(app.appearance.value.copy(appBgImageEnabled = enabled))
+            }
+        }
+        Toggle("显示默认星纹底图", showArt) { enabled ->
+            app.changeAppearance(app.appearance.value.copy(appBgImageEnabled = false, appBgShowDefaultArt = enabled))
+        }
+        if (activePhoto || showArt) {
+            Adjust("背景图片可见度", appearance.appBgImageAlpha, 10, 80, "%") { value ->
+                app.changeAppearance(app.appearance.value.copy(appBgImageAlpha = value))
+            }
+        }
+        OutlinedButton(onClick = app::clearBackground, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) {
+            Text("恢复默认八芒星背景")
+        }
+        Caption("关闭图片和星纹即可只用渐变。恢复默认会删除应用内的图片副本，手机原图不受影响。")
+    }
+}
+
+@Composable
+private fun ThemeChip(label: String, start: Color, end: Color, selected: Boolean,
+                      modifier: Modifier, choose: () -> Unit) {
+    val shape = RoundedCornerShape(15.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(modifier.clip(shape).background(if (selected) accent.copy(alpha = 0.13f) else Color(0x33000000))
+        .border(1.dp, if (selected) accent else Color(0x23FFFFFF), shape)
+        .selectable(selected = selected, role = Role.RadioButton, onClick = choose)
+        .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(24.dp).background(Brush.linearGradient(listOf(start, end)), CircleShape)
+            .border(1.dp, Color(0x50FFFFFF), CircleShape))
+        Text(label, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp,
+            color = if (selected) accent else Ivory, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun RgbSlider(label: String, tint: Color, color: Int, shift: Int, app: LimbusApp) {
+    val value = (color ushr shift) and 255
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, color = tint, fontWeight = FontWeight.Bold)
+        Slider(value = value.toFloat(), onValueChange = { raw ->
+            val current = app.appearance.value
+            val rgb = (current.appBgCustomColor and (255 shl shift).inv()) or
+                (raw.roundToInt().coerceIn(0, 255) shl shift)
+            app.changeAppearance(current.copy(appBgCustomColor = rgb))
+        }, modifier = Modifier.weight(1f), valueRange = 0f..255f,
+            colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint))
+        Text(value.toString(), color = Ivory, fontSize = 14.sp, modifier = Modifier.widthIn(min = 30.dp))
     }
 }
 

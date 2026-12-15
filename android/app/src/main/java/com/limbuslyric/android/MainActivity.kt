@@ -31,6 +31,9 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as LimbusApp
     private var access by mutableStateOf(Access())
     private val appUri get() = Uri.fromParts("package", packageName, null)
+    private val backgroundPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) app.importBackground(uri)
+    }
     private val requestPost = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         refreshAccess()
         if (!granted) notice("可在应用设置中允许通知，以便随时停止提词")
@@ -40,7 +43,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.updater.checkOnce()
-        setContent { LimbusPanel(app, access, ::grant, ::toggleOverlay) }
+        setContent {
+            LimbusPanel(app, access, ::grant, ::toggleOverlay) {
+                runCatching { backgroundPicker.launch(arrayOf("image/*")) }
+                    .onFailure { notice("无法打开系统图片选择器") }
+            }
+        }
     }
 
     override fun onResume() {
