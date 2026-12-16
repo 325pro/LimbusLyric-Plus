@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Lightweight zero-dependency feedback collector + visual admin dashboard + live download stats for LimbusLyric."""
 import hashlib
 import html
@@ -39,7 +39,10 @@ RATE_WINDOW = {}   # ip -> [timestamps]
 RECENT_DUP = {}    # (ip, sha1) -> timestamp
 TZ_CN = timezone(timedelta(hours=8))
 STATS_CACHE = {"at": 0.0, "payload": None}
-GH_CACHE = {"at": 0.0, "android": 0, "pc": 0}
+# Only scheduling is process-local. Download counts always come from download_stats.json.
+GH_CACHE = {"next_at": 0.0, "refreshing": False}
+_STATS_COUNTERS = ("log_inode", "log_offset", "site_android", "site_pc",
+                   "gh_archived_android", "gh_archived_pc", "max_android", "max_pc")
 
 
 def _client_ip(headers, fallback):
@@ -70,19 +73,17 @@ def _rate_and_dup_check(ip: str, content: str):
 
 
 def _load_stats():
-    if STATS_FILE.exists():
-        try:
-            d = json.loads(STATS_FILE.read_text(encoding="utf-8"))
-            if isinstance(d, dict):
-                return {
-                    "log_inode": int(d.get("log_inode", 0)),
-                    "log_offset": int(d.get("log_offset", 0)),
-                    "site_android": int(d.get("site_android", 0)),
-                    "site_pc": int(d.get("site_pc", 0)),
-                }
-        except Exception:
-            pass
-    return {"log_inode": 0, "log_offset": 0, "site_android": 0, "site_pc": 0}
+    try:
+        st = json.loads(STATS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        st = {}
+    # Never overwrite an unreadable ledger with zeroes.
+    if not isinstance(st, dict) or not isinstance(st.get("gh_assets", {}), dict):
+        raise ValueError("Invalid download statistics")
+    for key in _STATS_COUNTERS:
+        st[key] = max(0, int(st.get(key, 0)))
+    st.setdefault("gh_assets", {})
+    return st
 
 
 def _save_stats(st):
@@ -91,8 +92,8 @@ def _save_stats(st):
     os.replace(tmp, STATS_FILE)
 
 
-def _refresh_site_downloads():
-    st = _load_stats()
+def _refresh_site_downloads(st):
+    """Advance the log cursor in the same snapshot as the GitHub counters."""
     if ACCESS_LOG.is_file():
         try:
             stat = ACCESS_LOG.stat()
@@ -119,50 +120,67 @@ def _refresh_site_downloads():
                         st["site_pc"] += 1
                 st["log_inode"] = inode
                 st["log_offset"] = new_offset
-                _save_stats(st)
-        except Exception:
+                return True
+        except OSError:
             pass
-    return st
+    return False
 
 
 def _refresh_github_downloads():
-    now = time.monotonic()
-    if now - GH_CACHE["at"] < 600 and GH_CACHE["at"] > 0:
-        return GH_CACHE["android"], GH_CACHE["pc"]
-    try:
-        req = urllib.request.Request(
-            GITHUB_RELEASES_API,
-            headers={"User-Agent": "LimbusLyric-Stats/1.0", "Accept": "application/vnd.github+json"},
-        )
-        with urllib.request.urlopen(req, timeout=4) as resp:
-            releases = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        ga = gp = 0
-        if isinstance(releases, list):
-            for rel in releases:
-                for asset in rel.get("assets") or []:
-                    name = str(asset.get("name") or "").lower()
-                    cnt = int(asset.get("download_count") or 0)
-                    if name.endswith(".apk"):
-                        ga += cnt
-                    elif name.endswith((".exe", ".zip")):
-                        gp += cnt
-        GH_CACHE.update({"at": now, "android": ga, "pc": gp})
-    except Exception:
-        if GH_CACHE["at"] == 0:
-            GH_CACHE["at"] = now - 540
-    return GH_CACHE["android"], GH_CACHE["pc"]
+    """Fetch observations without LOCK. An empty successful response retires no assets."""
+    req = urllib.request.Request(
+        GITHUB_RELEASES_API,
+        headers={"User-Agent": "LimbusLyric-Stats/1.0", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=4) as resp:
+        releases = json.loads(resp.read())
+    if not isinstance(releases, list):
+        raise ValueError("Invalid GitHub releases response")
+    observations = {}
+    for release in releases:
+        for asset in release.get("assets") or []:
+            name = str(asset.get("name") or "").lower()
+            if not name.endswith((".apk", ".exe", ".zip")) or asset.get("id") is None:
+                continue
+            key = str(asset["id"])
+            if not key.isdecimal():
+                continue
+            platform = "android" if name.endswith(".apk") else "pc"
+            count = max(0, int(asset.get("download_count") or 0))
+            if key not in observations or count > observations[key]["count"]:
+                observations[key] = {"platform": platform, "count": count}
+    return observations
 
 
-def _get_download_stats():
-    now = time.monotonic()
-    with LOCK:
-        if STATS_CACHE["payload"] is not None and now - STATS_CACHE["at"] < 15:
-            return STATS_CACHE["payload"]
-        st = _refresh_site_downloads()
-    ga, gp = _refresh_github_downloads()
-    android_total = st["site_android"] + ga
-    pc_total = st["site_pc"] + gp
-    payload = {
+def _merge_download_stats(observations):
+    """Called under LOCK after network I/O. Publish only after an atomic commit."""
+    st = _load_stats()
+    dirty = _refresh_site_downloads(st)
+    assets = st["gh_assets"]
+    for key, item in observations.items():
+        # A replacement has a new ID. Keep the old one, even when absent from GitHub.
+        if key not in assets:
+            assets[key] = item
+            dirty = True
+        elif item["count"] > assets[key]["count"]:
+            assets[key]["count"] = item["count"]
+            dirty = True
+
+    ga = st["gh_archived_android"]
+    gp = st["gh_archived_pc"]
+    for item in assets.values():
+        if item["platform"] == "android":
+            ga += item["count"]
+        elif item["platform"] == "pc":
+            gp += item["count"]
+
+    android_total = max(st["max_android"], st["site_android"] + ga)
+    pc_total = max(st["max_pc"], st["site_pc"] + gp)
+    if dirty or android_total != st["max_android"] or pc_total != st["max_pc"]:
+        st["max_android"] = android_total
+        st["max_pc"] = pc_total
+        _save_stats(st)
+    return {
         "ok": True,
         "total": android_total + pc_total,
         "android": android_total,
@@ -170,10 +188,38 @@ def _get_download_stats():
         "site_total": st["site_android"] + st["site_pc"],
         "github_total": ga + gp,
     }
+
+
+def _get_download_stats():
     with LOCK:
-        STATS_CACHE["at"] = now
-        STATS_CACHE["payload"] = payload
-    return payload
+        now = time.monotonic()
+        refresh = not GH_CACHE["refreshing"] and now >= GH_CACHE["next_at"]
+        if not refresh and STATS_CACHE["payload"] is not None and now - STATS_CACHE["at"] < 15:
+            return STATS_CACHE["payload"]
+        if refresh:
+            GH_CACHE["refreshing"] = True
+
+    # Concurrent callers can still read the persisted counters while GitHub is slow.
+    observations = {}
+    retry_after = 60
+    if refresh:
+        try:
+            observations = _refresh_github_downloads()
+            retry_after = 600
+        except Exception:
+            pass
+
+    with LOCK:
+        try:
+            payload = _merge_download_stats(observations)
+            STATS_CACHE.update(at=time.monotonic(), payload=payload)
+            return payload
+        except (OSError, ValueError, TypeError, KeyError):
+            retry_after = 60
+            return STATS_CACHE["payload"] or {"ok": False, "error": "下载统计暂时不可用"}
+        finally:
+            if refresh:
+                GH_CACHE.update(next_at=time.monotonic() + retry_after, refreshing=False)
 
 
 def _load_rows():
