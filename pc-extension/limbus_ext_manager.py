@@ -17588,7 +17588,7 @@ def _patch_default_cover(panel_cls):
     panel_cls._ext_default_cover_patched = True
 
 
-PROJECT_RELEASE_VERSION = '1.9.1'
+PROJECT_RELEASE_VERSION = '1.9.2'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'
@@ -17607,11 +17607,202 @@ def _project_version_key(value):
     return base + (0, number + (1_000_000 if stage.lower() == 'rc' else 0))
 
 
+_PROJECT_UPDATE_IO_LOCK = threading.Lock()
+
+
+def _cleanup_stale_update_installers(updates_dir, current_version=PROJECT_RELEASE_VERSION, max_age_days=7):
+    """Only sweep regular files directly inside the dedicated installer cache."""
+    removed = 0
+    current = _project_version_key(current_version)
+    cutoff = time.time() - max_age_days * 86400
+    if not updates_dir or not _PROJECT_UPDATE_IO_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        if os.path.islink(updates_dir) or getattr(os.path, 'isjunction', lambda p: False)(updates_dir):
+            return 0
+        with os.scandir(updates_dir) as entries:
+            for entry in entries:
+                try:
+                    name = entry.name.lower()
+                    if not name.endswith(('.part', '.exe')) or not entry.is_file(follow_symlinks=False):
+                        continue
+                    if name.endswith('.exe'):
+                        version = _project_version_key(name)
+                        if not (any(version) and version <= current) and entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                            continue
+                    os.remove(entry.path)
+                    removed += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    finally:
+        _PROJECT_UPDATE_IO_LOCK.release()
+    if removed:
+        log('更新安装包已清理', detail=f'删除 {removed} 个文件')
+    return removed
+
+
+def _patch_project_downloads(g):
+    from contextlib import contextmanager
+
+    original_file = g.get('_h15_download_installer_file')
+    if not callable(original_file) or getattr(original_file, '_ext_project_update', False):
+        return
+
+    def download_file(candidate, updates_dir, request_get=None, progress_cb=None):
+        # Delegate URL, path, byte limits, SHA-256 and atomic publication to H15.
+        # The generator resumes only after H15 has accepted and written each chunk.
+        class ProgressResponse:
+            def __init__(self, response):
+                self.response = response
+
+            def __getattr__(self, name):
+                return getattr(self.response, name)
+
+            def iter_content(self, chunk_size):
+                total = int(self.response.headers.get('Content-Length') or 0)
+                if total <= 0:
+                    total = max(0, int((candidate or {}).get('installer_size') or 0))
+                received = 0
+                for chunk in self.response.iter_content(chunk_size=256 * 1024):
+                    yield chunk
+                    if chunk and progress_cb is not None:
+                        received += len(chunk)
+                        progress_cb(received, total)
+
+        @contextmanager
+        def get_with_progress(*args, **kwargs):
+            getter = request_get or g['requests'].get
+            with getter(*args, **kwargs) as response:
+                yield ProgressResponse(response)
+
+        with _PROJECT_UPDATE_IO_LOCK:
+            return original_file(candidate, updates_dir, request_get=get_with_progress)
+
+    download_file._ext_project_update = True
+    g['_h15_download_installer_file'] = download_file
+
+    original_verified = g.get('_h15_download_verified_installer')
+    if callable(original_verified):
+        @functools.wraps(original_verified)
+        def download_verified(panel, candidate):
+            if getattr(panel, '_h15_update_download_busy', False):
+                return
+            c = dict(candidate or {})
+            if (os.name != 'nt' or not c.get('newer') or not g['_h15_https'](c.get('installer_url'))
+                    or not g['_h15_digest'](c.get('installer_sha256'))):
+                return original_verified(panel, candidate)
+            box = g['QMessageBox']
+            answer = box.question(
+                panel, '下载并安装更新',
+                f'将下载并校验 {c.get("version") or "新版本"} 的安装器。\n\n'
+                'SHA-256 校验成功后会启动安装程序，并退出当前 LimbusLyric。\n'
+                '安装过程仍由现有安装向导完成，不会由主程序直接覆盖自身文件。\n\n继续吗？',
+                box.Yes | box.No, box.No)
+            if answer != box.Yes or getattr(panel, '_h15_update_download_busy', False):
+                return
+
+            def progress(received, total):
+                panel._h15_update_download_progress = (received, total)
+
+            def work():
+                try:
+                    directory = os.path.join(g['_CONFIG_ROOT'], 'updates')
+                    path, _, _ = g['_h15_download_installer_file'](c, directory, progress_cb=progress)
+                    result = (True, path, c, '')
+                except Exception as exc:
+                    result = (False, '', c, f'更新下载失败：{exc}')
+                finally:
+                    panel._h15_update_download_progress = None
+                panel._h15_update_download_result = result
+
+            try:
+                size = max(0, int(c.get('installer_size') or 0))
+            except (TypeError, ValueError, OverflowError):
+                size = 0  # H15 will reject malformed metadata in the worker.
+            panel._h15_update_download_base = g['_h15_update_status'](c)
+            progress(0, size)
+            panel._h15_update_download_busy = True
+            panel.h12_check_btn.setEnabled(False)
+            panel.h12_download_btn.setEnabled(False)
+            show_progress(panel)
+            try:
+                threading.Thread(target=work, name='LimbusLyric-H15UpdateDownload', daemon=True).start()
+            except Exception as exc:
+                panel._h15_update_download_progress = None
+                panel._h15_update_download_result = (False, '', c, f'更新下载失败：{exc}')
+
+        download_verified._ext_project_update = True
+        g['_h15_download_verified_installer'] = download_verified
+
+    def show_progress(panel):
+        progress = getattr(panel, '_h15_update_download_progress', None)
+        if progress is None:
+            return
+        received, total = progress
+        rec_mb = received / 1048576
+        if total > 0:
+            pct = min(100, received * 100 // total)
+            button = f'下载中 {pct}%'
+            detail = f'{rec_mb:.1f} MB / {total / 1048576:.1f} MB（{pct}%）'
+        else:
+            button = '下载中…'
+            detail = f'{rec_mb:.1f} MB'
+        base = getattr(panel, '_h15_update_download_base', None)
+        if base is None:
+            base = panel.h12_update_status.toPlainText().split('\n\n正在下载安装器：', 1)[0]
+        text = f'{base}\n\n正在下载安装器：{detail}，完成后自动校验 SHA-256…'
+        if panel.h12_download_btn.text() != button:
+            panel.h12_download_btn.setText(button)
+        if panel.h12_update_status.toPlainText() != text:
+            panel.h12_update_status.setPlainText(text)
+
+    original_poll = g.get('_h12_poll_async') or g.get('_h15_poll_async')
+    if callable(original_poll):
+        @functools.wraps(original_poll)
+        def poll(panel):
+            result = original_poll(panel)
+            if getattr(panel, '_h15_update_download_busy', False):
+                show_progress(panel)
+            elif getattr(panel, '_h15_update_download_base', None) is not None:
+                panel._h15_update_download_base = None
+                panel._h15_update_download_progress = None
+            return result
+
+        g['_h12_poll_async'] = g['_h15_poll_async'] = poll
+
+
 def _patch_project_updater(module_globals):
     module_globals['DEFAULT_UPDATE_API_URL'] = PROJECT_UPDATE_API_URL
     module_globals['DEFAULT_RELEASES_PAGE_URL'] = PROJECT_RELEASES_PAGE_URL
     module_globals['_h15_current_version_label'] = lambda: PROJECT_RELEASE_VERSION
     module_globals['_h15_version_key'] = _project_version_key
+    _patch_project_downloads(module_globals)
+
+    def refresh_version(root):
+        if not hasattr(root, 'findChildren'):
+            return
+        try:
+            label_type = module_globals.get('QLabel') or _qt()['QtWidgets'].QLabel
+            version = f'当前版本  ·  v{PROJECT_RELEASE_VERSION}'
+            for label in root.findChildren(label_type):
+                text = label.text()
+                if text.startswith('当前版本') and text != version:
+                    label.setText(version)
+        except Exception as exc:
+            log('更新卡片版本刷新失败', exc=exc)
+
+    make_card = module_globals.get('_h75_make_update_card')
+    if callable(make_card) and not getattr(make_card, '_ext_project_update', False):
+        @functools.wraps(make_card)
+        def update_card(panel):
+            card = make_card(panel)
+            refresh_version(card)
+            return card
+
+        update_card._ext_project_update = True
+        module_globals['_h75_make_update_card'] = update_card
 
     original = module_globals.get('_h15_release_candidate')
     if callable(original) and not getattr(original, '_ext_project_update', False):
@@ -17629,10 +17820,36 @@ def _patch_project_updater(module_globals):
     if panel_cls is None:
         return
 
-    def after_load(method):
+    cleanup_scheduled = False
+
+    def schedule_cleanup(panel):
+        nonlocal cleanup_scheduled
+        if cleanup_scheduled:
+            return
+        root = module_globals.get('_CONFIG_ROOT')
+        timer = module_globals.get('QTimer')
+        if not root or timer is None:
+            return
+
+        def cleanup():
+            if not getattr(panel, '_h15_update_download_busy', False):
+                threading.Thread(target=_cleanup_stale_update_installers,
+                                 args=(os.path.join(root, 'updates'),),
+                                 name='LimbusLyric-UpdateCleanup', daemon=True).start()
+
+        timer.singleShot(3500, cleanup)
+        cleanup_scheduled = True
+
+    def after_load(method, is_init):
         @functools.wraps(method)
         def load(panel, *args, **kwargs):
             result = method(panel, *args, **kwargs)
+            refresh_version(panel)
+            if is_init:
+                try:
+                    schedule_cleanup(panel)
+                except Exception as exc:
+                    log('更新安装包清理调度失败', exc=exc)
             try:
                 edit = getattr(panel, 'h12_update_url_edit', None)
                 field = str(edit.text() or '').strip() if edit is not None else ''
@@ -17655,7 +17872,7 @@ def _patch_project_updater(module_globals):
     for name in ('__init__', '_load_config', '_apply_config'):
         method = getattr(panel_cls, name, None)
         if callable(method) and not getattr(method, '_ext_project_update', False):
-            setattr(panel_cls, name, after_load(method))
+            setattr(panel_cls, name, after_load(method, name == '__init__'))
 
 
 def install(module_globals):

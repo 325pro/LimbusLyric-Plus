@@ -223,7 +223,7 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
                 </select>
               </label>
               <label>软件版本
-                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.1" />
+                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.2" />
               </label>
               <label><span>系统与播放器环境 <small>选填</small></span>
                 <input name="env" maxLength={80} placeholder={platform === 'pc' ? 'Win11 + SPlayer-Next' : '小米 14 + 网易云'} />

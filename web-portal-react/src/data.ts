@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.1'
+export const pcVersion = '1.9.2'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,21 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.1.zip', size: '204.1 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.1_Setup.exe', size: '38.9 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.2.zip', size: '204.1 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.2_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-15', title: '修复 Windows 11 任务栏歌词跳动',
+    version: pcVersion, date: '2026-12-16', title: '软件内更新进度、版本显示与自动清理旧安装包',
+    notes: [
+      '修正设置页「更新」卡片静态版本号显示，与当前发布版本保持同步。',
+      '在软件内下载安装包时实时展示已下载体积（MB）与百分比进度，完成后自动校验 SHA-256 并拉起安装向导。',
+      '更新完成后下次启动自动清理配置目录 updates/ 下已安装的旧版本安装包与残留临时文件。',
+    ],
+  },
+  {
+    version: '1.9.1', date: '2026-12-15', title: '修复 Windows 11 任务栏歌词跳动',
     notes: [
       '切换显示器或调整窗口时，歌词悬浮窗会留在可用工作区，避免遮住任务栏。',
       '取消对 SPlayer-Next 任务栏歌词的周期性强制置顶，解决反复闪烁问题。',
