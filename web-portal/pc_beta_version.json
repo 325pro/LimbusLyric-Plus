@@ -1,0 +1,15 @@
+{
+  "tag_name": "v1.9.3-beta1",
+  "version": "1.9.3-beta1",
+  "prerelease": true,
+  "name": "巴士提词器 LimbusLyric PC v1.9.3-beta1 抢先体验版",
+  "html_url": "https://aiwuxian.cc/app/#/beta",
+  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.3-beta1",
+  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.3-beta1_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.3-beta1_Setup.exe",
+  "installer_sha256": "9470e2240bd590b3b075bd19e72de65fdd6658c0e99abbb1a991488e88918319",
+  "installer_size": 40855117,
+  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta1.zip",
+  "bundle_size": 214054809,
+  "body": "抢先体验版 v1.9.3-beta1：\n- 新增「八芒星 · 暗夜封面」默认配色方案，与封面原画、官网及手机端视觉彻底统一；\n- 新增「自定义配色」4 色实时取色面板（主背景色 / 卡片底色 / 主题强调色 / 主要文字色），支持拖动实时预览、自动文字对比度与一键恢复默认；\n- 彻底移除历史旧版界面入口，统一保留现代界面并自动迁移旧配置。"
+}

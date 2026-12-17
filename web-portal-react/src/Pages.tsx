@@ -6,7 +6,7 @@ import {
   Palette, Pickaxe, ShieldCheck, SlidersHorizontal, Smartphone, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
-import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
+import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcBetaPackages, pcBetaVersion, pcLog, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release } from './data'
 
 export function Beta() {
@@ -17,12 +17,12 @@ export function Beta() {
         <div>
           <span className="eyebrow"><FlaskConical />LimbusLyric Beta</span>
           <h1>抢先体验</h1>
-          <p>给提词器换一张你喜欢的背景。</p>
+          <p>双端外观与配色大升级，第一时间尝鲜尚未并入正式版的新功能。</p>
         </div>
       </section>
       <div className="advisory">
         <CircleAlert />
-        <p><strong>尝鲜须知</strong>　测试版可能存在兼容性问题，请先备份重要设置，选择与当前版本签名一致的安装包。系统可能不允许直接降级。</p>
+        <p><strong>尝鲜须知</strong>　测试版可能存在兼容性问题，请先备份重要设置；Android 请选择与当前版本签名一致的安装包，Windows 可直接覆盖安装体验。</p>
       </div>
       <div className="columns beta-cards">
         <section className="glass card android">
@@ -38,9 +38,14 @@ export function Beta() {
         </section>
         <section className="glass card pc">
           <h2><Monitor />Windows 电脑版</h2>
-          <span className="release-tag">v{pcVersion} · 正式版</span>
-          <p>上一期电脑端体验功能已全部并入正式版。前往下载中心，即可获得八芒星封面、独立更新通道和 Windows 11 任务栏歌词修复。</p>
-          <a className="btn secondary" href="#/#pc">前往 Windows 下载区<ArrowRight /></a>
+          <span className="release-tag">v{pcBetaVersion} · 抢先体验版</span>
+          <ul className="feature-list">
+            <li><Palette />新增「八芒星 · 暗夜封面」默认配色方案，与封面原画、官网及手机端视觉彻底统一。</li>
+            <li><SlidersHorizontal />新增「自定义配色」4 色实时取色面板（背景 / 卡片 / 强调 / 文字），自动适配对比度并支持一键重置。</li>
+            <li><Layers3 />彻底移除历史旧版界面入口，统一保留现代界面并自动迁移旧配置。</li>
+          </ul>
+          <PackageButton file={pcBetaPackages.setup} primary>独立安装包 · EXE</PackageButton>
+          <PackageButton file={pcBetaPackages.bundle}>SPlayer AI 整合包 · ZIP</PackageButton>
           <div className="feedback-note">
             <h3>试用时遇到问题？</h3>
             <p>请附上系统版本、提词器版本和复现步骤。上传截图前记得遮住个人信息。</p>
