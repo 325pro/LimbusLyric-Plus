@@ -7773,6 +7773,585 @@ QDialog#extSyncModeCompareDialog QPushButton#compareSwitch:hover { background: #
 """
 
 
+# Each page owns its copy and scroll position. A non-numeric badge marks a tip.
+_BEGINNER_TUTORIAL_TABS = (
+    ('① 普通模式 · 3步上手',
+     '第一次使用，可以先放一首喜欢的歌。用平时的网易云音乐、QQ音乐或酷狗音乐，跟着下面 3 步，通常 1 分钟左右就能看到桌面歌词。无需安装 SPlayer、插件，也无需配置 AI（人工智能）。',
+     (
+         ('先看', '在「播放」页找到顶部的模式卡片',
+          '如果卡片上写着「普通模式」，就可以从第 1 步开始了。如果显示「超级模式」，取消勾选「直连」（普通模式下叫「启用 SPlayer 直连」），再把「播放器」选回平时用的听歌软件。点「模式区别」也可以了解两种用法。'),
+         ('1', '先让歌声响起来',
+          '打开网易云音乐、QQ音乐或酷狗音乐，选一首熟悉的歌，点播放。听到歌声、看到进度条在动，再回提词器。没选歌或正在暂停时，提词器可能读不到歌名。\n'
+          '用网页或其他软件听歌？如果列表里有「通用媒体会话（SMTC）」，可以试选它。这是让 Windows 把正在播放的歌名和进度告诉提词器的方式，需要播放器支持。'),
+         ('2', '回到提词器「播放」页，确认这 3 件事',
+          '① 点顶部「播放器」右边的下拉框，选刚才正在放歌的软件。比如用 QQ音乐听歌，这里就选「QQ音乐」。\n'
+          '② 在「歌词源」旁勾选「混合词源」。「歌词源」指提供歌词的平台。勾选后，如果一家没找到歌词，提词器会自动去其他平台找。\n'
+          '③ 勾选「自动读词」。以后你切到下一首歌，提词器会跟着换歌词。'),
+         ('3', '先点「读取当前歌曲歌词」，再点「开始」',
+          '读取可能需要几秒钟。如果歌词框收起来了，可以点「展开歌词文本」查看。等歌词出现后，点「开始」，桌面上的歌词就会跟着歌声走。想暂时收起歌词，点「停止」即可。'),
+         ('提醒', '想收起窗口继续出词，还是想完全退出？',
+          '屏幕右下角、时间旁边那排小图标叫「系统托盘」。点旁边的 ^ 小箭头，还能看到收起来的图标。\n'
+          '想收起主窗口、保留桌面歌词，可以先勾选「关闭按钮改为隐藏到托盘」，再点窗口右上角的 ×。如果没有勾选，点 × 可能会直接退出。\n'
+          '想完全关闭提词器，可以在系统托盘里右键点提词器图标，再选「退出」。'),
+     )),
+    ('② 调外观与歌词快慢',
+     '可以边听边调。每次试着改一项，听两句，看看哪种效果更适合你。',
+     (
+         ('1', '歌词慢了加，快了减',
+          '点「高级」（有的界面叫「设置」），或在顶部搜索框输入「同步与输出」。找到正在用的播放器那一行。\n'
+          '歌词比歌声晚出现，可以往正数调，试试 +200 ms。歌词比歌声早出现，可以往负数调，试试 -200 ms。ms 是毫秒，500 ms 就是半秒。每个播放器的设置互不影响，填回 0 就能取消微调。'),
+         ('2', '换字号、颜色和描边',
+          '打开「字幕」（有的界面叫「外观」）。字太小就把字号调大，点颜色块换字色。白字碰到浅色画面看不清？把描边调深、加粗一点，给字加一圈深色边。'),
+         ('3', '把下载的字体存成一套常用样式',
+          '点「管理字体」→「已导入字体文件」→「导入字体」，选择电脑里以 .ttf 或 .otf 结尾的字体文件。回到「字幕」选中它，调好字号和颜色。\n'
+          '再进「管理字体」→「命名字体」→「新建命名字体」，取个好记的名字并保存。下次选这个名字，点「一键应用」即可切换。'),
+         ('4', '想每首歌都换个样子？',
+          '勾选「每首歌安全随机颜色」或「每首歌安全随机字体」。点「随机范围…」，可以只从喜欢的颜色或指定字体里挑。想固定样式就取消随机。'),
+         ('5', '看双语、点网页和玩游戏',
+          '勾选「原歌词 + 翻译（双语）」。有译文的歌会多显示一行。只有原文时，可换个歌词源再读一次。\n'
+          '桌面歌词默认支持鼠标点击穿透。直接点文字下面的网页按钮或游戏画面就行，不需要先关歌词。'),
+         ('6', '录屏时，决定要不要录进歌词',
+          '在「同步与输出」找「歌词输出」。日常看歌词选「普通 Overlay」（文字浮在桌面上）。用录屏或直播软件 OBS 单独录歌词，选「OBS 独立输出」，再到 OBS 添加「窗口采集」，选择「LimbusLyric OBS Lyrics」。\n'
+          '不想把歌词录进去，选「捕获排除」。部分录屏软件不支持，正式录制前先试录几秒。'),
+     )),
+    ('③ 常见问题急救箱',
+     '可以从和你遇到的情况最接近的一条看起。下面列出了几个可以试试的办法。',
+     (
+         ('1', '搜不到歌词，或找到了同名的另一首歌？',
+          '歌曲播放时，可以在「播放」页勾选「混合词源」，再点「读取当前歌曲歌词」。如果找到的是另一个版本，也可以换一个「歌词源」试试。\n'
+          '有自己的歌词也能用。点「展开歌词文本」，粘贴带时间的歌词，例如「[00:12.00]第一句」表示第 12 秒唱这一句。这种格式叫 LRC。点「开始」即可，也可以点「导入歌词文件」选择电脑里的文件。'),
+         ('2', '切歌了，桌面上还是上一首？',
+          '新歌开始播放后，可以看看「播放」页的「播放器」是否和正在放歌的软件一致，再确认「自动读词」已勾选。如果之前点过「停止」，再点一次「开始」就能恢复。也可以点「读取当前歌曲歌词」手动刷新。'),
+         ('3', '点了右上角 ×，怎么还在出词？',
+          '主窗口可能已经收到了系统托盘里。它在屏幕右下角，紧挨着时间。点 ^ 小箭头展开图标，右键点提词器图标，选「退出」就能完全关闭。只想暂时不显示歌词，可以在提词器里点「停止」。'),
+         ('4', '换了屏幕，歌词被切掉一半或挡住任务栏？',
+          '先在电脑上接好要用的屏幕。回提词器，搜索「一键校准」，点「读取设备屏幕设置（一键校准）」，保持「边缘防裁切保护」勾选。任务栏就是屏幕上放开始菜单和时间的那一条。'),
+         ('5', '怎么更新，原来调好的设置会丢吗？',
+          '在「设置」（或「高级」）找到「更新」卡片，点「检查更新」。看到新版后点「下载并安装」，按提示覆盖安装即可。个人设置和歌词库单独保存，正常覆盖安装会保留它们。'),
+         ('反馈', '还需要帮助吗？',
+          '如果以上步骤还没解决问题，可以点窗口底部的「提交反馈」，或切到第 ⑤ 页。写下你遇到的情况，看看下方识别的设备信息，再点「直接提交到官网」就能发给作者。'),
+     )),
+    ('④ 超级模式插件 · 安装与更新',
+     '这一页介绍开源播放器 SPlayer-Next 的用法。如果你平时用网易云、QQ音乐或酷狗听歌，可以直接看第 ① 页，无需安装插件。',
+     (
+         ('先看', '两个插件，只有一个需要你手动导入',
+          '插件是给播放器加功能的小文件。联动桥接插件 limbus-lyric-bridge.js 负责把歌词送到提词器。请先点「导出插件」，再手动导入一次。\n'
+          'AI 音乐助手插件 limbus-ai-assistant.js 负责智能乐评和翻译。切到 SPlayer-Next 后，提词器会自动装到播放器的插件目录，不用自己找文件夹。'),
+         ('1', '打开 SPlayer-Next，允许提词器读取播放进度',
+          '在 SPlayer-Next 点「设置」→「外部 API」，打开这个开关，让提词器能读取这台电脑上的播放进度。端口（连接用的号码）保持默认的 14558 即可，「允许局域网访问」可以保持关闭。'),
+         ('2', '回提词器，点「导出插件」',
+          '在「播放」页把「播放器」选成「SPlayer-Next」，点顶部卡片的「导出插件」。电脑会打开文件夹并选中 limbus-lyric-bridge.js。可以先留着这个窗口，下一步找文件时会方便些。提词器也会自动检查并安装 AI 音乐助手。'),
+         ('3', '回 SPlayer-Next，导入刚才那个文件',
+          '点「设置」→「插件管理」→「导入本地插件」。找到刚才打开的文件夹，选 limbus-lyric-bridge.js，点「打开」。确认「LimbusLyric 巴士提词器直连」旁边的开关已打开。'),
+         ('4', '彻底重启 SPlayer-Next，让新插件生效',
+          '点右上角的 × 有时只会收起窗口，播放器仍在后台运行。新插件需要等播放器完全退出、再打开时才会加载。\n'
+          '在屏幕右下角时间旁边找到 SPlayer-Next 图标。如果没看到，可以点 ^ 小箭头展开。右键点图标，选择「退出」。等 2 秒，重新打开 SPlayer-Next，放一首歌。看到提词器顶部显示「● 播放中」，就表示连接成功了。'),
+         ('更新', '插件怎么更新？',
+          '无论用独立安装包还是整合包，升级提词器后，AI 音乐助手都会在后台自动更新。如果你修改过插件或已装了更高版本，提词器会保留现有版本。更新完成后，按第 4 步退出并重新打开 SPlayer-Next。\n'
+          '如果更新说明提到联动桥接插件有新版，可以再点一次「导出插件」，到 SPlayer-Next「设置」→「插件管理」→「导入本地插件」，重新导入 limbus-lyric-bridge.js 覆盖旧版，再按第 4 步重启。\n'
+          '回「插件管理」核对两个插件的版本号。本版随附「LimbusLyric 巴士提词器直连」1.2.0 和「LimbusLyric AI 音乐助手」1.5.1。'),
+         ('可选', '想用 AI 写乐评或翻译歌词？',
+          '在 SPlayer-Next 点「插件管理」→「LimbusLyric AI 音乐助手」→「设置」。照着服务商给你的资料，填「API 地址」（服务网址）、「模型」（模型名）和「API Key」（个人密钥，请勿发给别人）。要测试 AI 模型连接，拨动「一键测试 AI 连通性（切换即测）」。只听歌可以跳过。'),
+         ('可选', '让翻译好的双语歌词回到播放器',
+          '点下方「复制本地歌词库路径」。回 SPlayer-Next 点「设置」→「歌词设置」→「启用本地歌词库」→「配置」→「添加目录」。在文件夹地址栏按 Ctrl + V 粘贴，按回车后选中该文件夹。\n'
+          '默认位置是 %LOCALAPPDATA%\\LimbusLyric\\splayer_lyrics。复制按钮会填好你这台电脑的完整路径。'),
+     )),
+)
+
+
+_BEGINNER_GUIDE_QSS = (_SYNC_COMPARE_QSS.replace('extSyncModeCompareDialog', 'extBeginnerGuideDialog')
+                       .replace('compareViewport', 'guideViewport').replace('compareBody', 'guideBody')) + """
+QDialog#extBeginnerGuideDialog QTabWidget::pane { border: none; background: transparent; }
+QDialog#extBeginnerGuideDialog QTabBar::tab {
+    color: #d6c9cd; background: #28252e; padding: 9px 8px; margin-right: 3px;
+    border-radius: 7px; font-size: 13px;
+}
+QDialog#extBeginnerGuideDialog QTabBar::tab:hover { background: #44313c; }
+QDialog#extBeginnerGuideDialog QTabBar::tab:selected { background: #915b69; color: #fff8f6; }
+QDialog#extBeginnerGuideDialog QFrame#guideCard {
+    border: 1px solid #403640; border-radius: 11px; background: #25232b;
+}
+QDialog#extBeginnerGuideDialog QLabel#guideIntro {
+    background: #402b36; border: 1px solid #875664; border-radius: 9px;
+    padding: 11px 13px; color: #ffe5e5; font-size: 15px; font-weight: bold;
+}
+QDialog#extBeginnerGuideDialog QLabel#guideNumber {
+    background: #714654; color: #ffe1e5; font-size: 14px; border-radius: 9px; font-weight: bold;
+}
+QDialog#extBeginnerGuideDialog QLabel#guideHeading { font-size: 16px; color: #f9c8ce; font-weight: bold; }
+QDialog#extBeginnerGuideDialog QLabel#guideText,
+QDialog#extBeginnerGuideDialog QLabel#guideFeedbackStatus { font-size: 15px; color: #eee7e6; }
+QDialog#extBeginnerGuideDialog QLabel#guideHint { color: #d6b3bc; font-size: 13px; }
+QDialog#extBeginnerGuideDialog QPlainTextEdit, QDialog#extBeginnerGuideDialog QLineEdit,
+QDialog#extBeginnerGuideDialog QComboBox {
+    background: #211e26; color: #f3ece9; padding: 6px; font-size: 14px;
+    border: 1px solid #66505d; border-radius: 7px; selection-background-color: #885467;
+}
+QDialog#extBeginnerGuideDialog QPlainTextEdit#guideFeedbackPreview { color: #dfcbd2; font-size: 13px; }
+QDialog#extBeginnerGuideDialog QPushButton#guideFeedbackSubmit:enabled {
+    background: #93596a; color: #fff8f6; border-color: #cb8999; font-weight: bold;
+}
+QDialog#extBeginnerGuideDialog QPushButton:disabled { color: #999097; }
+"""
+
+
+# Feedback uses only the public display names below. Never serialize process
+# records, arbitrary combo text, screen names or the bridge's track snapshot.
+_FEEDBACK_PLAYERS = {
+    'cloudmusic.exe': '网易云音乐', 'qqmusic.exe': 'QQ音乐',
+    'kugou.exe': '酷狗音乐', 'kgmusic.exe': '酷狗音乐',
+    'splayer-next.exe': 'SPlayer-Next', 'splayer.exe': 'SPlayer-Next',
+    'spotify.exe': 'Spotify', 'applemusic.exe': 'Apple Music',
+    'foobar2000.exe': 'foobar2000', 'musicbee.exe': 'MusicBee',
+    'lx-music-desktop.exe': '落雪音乐', 'kuwomusic.exe': '酷我音乐',
+}
+_FEEDBACK_CATEGORIES = ('问题反馈', '歌词与同步', '超级模式与插件', '功能建议', '教程改进')
+_FEEDBACK_FIELDS = {'platform': 60, 'category': 40, 'version': 32,
+                    'env': 80, 'content': 2000, 'contact': 80}
+_FEEDBACK_TAB_TITLE = '⑤ 提交反馈'
+
+
+def _feedback_process_names():
+    """Windows process snapshot, without opening processes or launching a console."""
+    if os.name != 'nt':
+        return
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class ProcessEntry(c.Structure):
+        _fields_ = [('dwSize', w.DWORD), ('cntUsage', w.DWORD), ('pid', w.DWORD),
+                    ('heap', c.c_size_t), ('module', w.DWORD), ('threads', w.DWORD),
+                    ('parent', w.DWORD), ('priority', w.LONG), ('flags', w.DWORD),
+                    ('exe', w.WCHAR * 260)]
+
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    snapshot = kernel.CreateToolhelp32Snapshot
+    snapshot.argtypes, snapshot.restype = (w.DWORD, w.DWORD), w.HANDLE
+    first, following = kernel.Process32FirstW, kernel.Process32NextW
+    for func in (first, following):
+        func.argtypes, func.restype = (w.HANDLE, c.POINTER(ProcessEntry)), w.BOOL
+    kernel.CloseHandle.argtypes = (w.HANDLE,)
+    handle = snapshot(0x02, 0)  # TH32CS_SNAPPROCESS
+    if handle in (None, c.c_void_p(-1).value):
+        raise c.WinError(c.get_last_error())
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = c.sizeof(entry)
+        ok = first(handle, c.byref(entry))
+        while ok:
+            if entry.exe.casefold() in _FEEDBACK_PLAYERS:
+                yield entry.exe
+            ok = following(handle, c.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _collect_feedback_environment(panel):
+    """Collect a small, allowlisted preview on the GUI thread, on demand only."""
+    import platform
+
+    def combo(name, allowed, fallback):
+        control = getattr(panel, name, None)
+        value = control.currentText().strip() if control is not None else ''
+        return value if value in allowed else fallback
+
+    def checked(control):
+        if control is None:
+            return '未识别'
+        return '开启' if control.isChecked() else '关闭'
+
+    windows = 'Windows'
+    if hasattr(sys, 'getwindowsversion'):
+        win = sys.getwindowsversion()
+        major = 11 if win.major == 10 and win.build >= 22000 else win.major
+        windows = f'Win{major} {win.build}'
+    machine = platform.machine().upper()
+    if machine not in ('AMD64', 'X86_64', 'X86', 'I386', 'I686', 'ARM64', 'AARCH64', 'ARM'):
+        machine = '未知架构'
+    display = '屏幕未识别'
+    try:
+        screen = read_device_screen_metrics(panel)
+        if screen:
+            _, _, width, height = screen['geom']
+            ratio = float(screen.get('dpr') or 1)
+            display = f'{round(width * ratio)}x{round(height * ratio)}@{int(screen["scale_pct"])}%'
+            if screen.get('hz'):
+                display += f' {float(screen["hz"]):.1f} Hz'
+    except (KeyError, ValueError, TypeError, RuntimeError, OSError, AttributeError, OverflowError):
+        pass
+    player = combo('player_combo', set(_FEEDBACK_PLAYERS.values()) | {'通用媒体会话（SMTC）'}, '其他播放器')
+    source = combo('source_combo', ('网易云', '网易云音乐', 'QQ音乐', '酷狗', '酷狗音乐'), '其他词源')
+    try:
+        direct = splayer_direct_status()
+        mode = '超级模式' if _splayer_is_super_mode(panel, direct) else '普通模式'
+        online = '在线' if direct.get('online') else '离线'
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        mode = online = '未识别'
+    auto = checked(getattr(panel, 'auto_track_check', None))
+    mixed_check = _MIXED.get('check') if _deref(_MIXED.get('panel')) is panel else None
+    mixed = checked(mixed_check) if mixed_check is not None else ('开启' if mixed_enabled() else '关闭')
+    running = set()
+    try:
+        for exe in _feedback_process_names():
+            name = _FEEDBACK_PLAYERS.get(exe.casefold())
+            if name:
+                running.add(name)
+        players = '、'.join(sorted(running)) or '未检测到常见音乐播放器'
+    except (OSError, AttributeError):
+        players = '、'.join(sorted(running)) or '暂时无法读取'
+    summary = f'{windows} | {display.split()[0]} | {mode} | {player}'[:80]
+    details = '\n'.join((
+        '【设备与播放器信息】',
+        f'系统：{windows} · {machine}',
+        f'屏幕：{display}',
+        f'提词器：v{PROJECT_RELEASE_VERSION} · 扩展 {EXT_VERSION}',
+        f'模式：{mode} · 播放器：{player}',
+        f'歌词源：{source} · 混合词源：{mixed} · 自动读词：{auto}',
+        f'SPlayer 直连：{online}',
+        f'正在运行：{players}',
+    ))
+    return {'env_short': summary, 'detail_text': details}
+
+
+def _feedback_bytes(payload):
+    return json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+
+
+def _build_feedback_payload(user_content, category, contact, environment):
+    text = user_content.strip()
+    if len(text) < 4:
+        raise ValueError('请再写一点，反馈内容至少需要 4 个字。')
+    payload = {'platform': 'Windows PC（内置反馈）', 'category': category[:40],
+               'version': ('v' + PROJECT_RELEASE_VERSION)[:32],
+               'env': environment['env_short'][:80], 'contact': contact.strip()[:80],
+               'content': ''}
+    # Bound the exact UTF-8 JSON we send, including escaping. Diagnostics are
+    # the suffix, so they always give way to the user's message first.
+    combined = (text[:2000] + '\n\n' + environment['detail_text'])[:2000]
+    payload['content'] = combined.rstrip()
+    if len(_feedback_bytes(payload)) > 8192:
+        low, high = 0, len(combined)
+        while low < high:
+            mid = (low + high + 1) // 2
+            payload['content'] = combined[:mid]
+            if len(_feedback_bytes(payload)) <= 8192:
+                low = mid
+            else:
+                high = mid - 1
+        payload['content'] = combined[:low].rstrip()
+    return payload
+
+
+def _submit_builtin_feedback(payload, request_post=None):
+    """Send one prevalidated snapshot. No Qt objects or retries in this worker."""
+    if (set(payload) != set(_FEEDBACK_FIELDS) or
+            any(not isinstance(payload[k], str) or len(payload[k]) > limit
+                for k, limit in _FEEDBACK_FIELDS.items())):
+        return {'ok': False, 'error': '反馈字段格式或长度不合要求，请检查后再试。'}
+    if len(payload['content'].strip()) < 4:
+        return {'ok': False, 'error': '反馈内容至少需要 4 个字。'}
+    data = _feedback_bytes(payload)
+    if len(data) > 8192:
+        return {'ok': False, 'error': '反馈内容较长，请精简后再提交。'}
+    try:
+        if request_post is None:
+            import requests
+            request_post = requests.post
+        response = request_post(PROJECT_FEEDBACK_API_URL, data=data,
+                                headers={'User-Agent': 'LimbusLyric-' + PROJECT_RELEASE_VERSION,
+                                         'Content-Type': 'application/json; charset=utf-8'},
+                                timeout=(5, 10), allow_redirects=False)
+        result = response.json()
+        if isinstance(result, dict):
+            if response.status_code == 200 and result.get('ok') is True and type(result.get('id')) is int:
+                return {'ok': True, 'id': result['id']}
+            error = result.get('error')
+            if isinstance(error, str) and error.strip():
+                return {'ok': False, 'error': error.strip()[:300]}
+        return {'ok': False, 'error': '暂时无法确认提交结果，请稍后再试。'}
+    except Exception:
+        return {'ok': False, 'error': '暂时无法连接官网，内容已保留。可以稍后再试，或打开官网反馈页。'}
+
+
+def _feedback_worker(payload, replies):
+    try:
+        result = _submit_builtin_feedback(payload)
+    except Exception:
+        result = {'ok': False, 'error': '暂时无法提交，内容已保留，请稍后再试。'}
+    replies.put(result)
+
+
+def _add_feedback_tab(panel, dialog, tabs, label):
+    import queue
+    q = _qt()
+    W, Qt = q['QtWidgets'], q['Qt']
+    page = W.QScrollArea(tabs)
+    page.setWidgetResizable(True)
+    page.setFrameShape(W.QFrame.NoFrame)
+    page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    page.viewport().setObjectName('guideViewport')
+    body = W.QWidget()
+    body.setObjectName('guideBody')
+    column = W.QVBoxLayout(body)
+    column.setContentsMargins(0, 10, 8, 4)
+    column.setSpacing(8)
+    column.addWidget(label('guideIntro',
+        '不用打开浏览器，在这里写下遇到的问题或建议，就能直接提交给作者。下方已自动识别设备和播放器信息，不含用户名、文件路径或歌名。只有点击「直接提交到官网」后才会发送。'))
+    row = W.QHBoxLayout()
+    row.addWidget(label('guideHeading', '随反馈发送的设备信息'), 1)
+    scan = W.QPushButton('重新扫描')
+    scan.setObjectName('guideFeedbackRescan')
+    row.addWidget(scan)
+    column.addLayout(row)
+    preview = W.QPlainTextEdit()
+    preview.setObjectName('guideFeedbackPreview')
+    preview.setReadOnly(True)
+    preview.setMinimumHeight(158)
+    column.addWidget(preview)
+    fields = W.QHBoxLayout()
+    fields.addWidget(label('guideText', '分类'))
+    category = W.QComboBox()
+    category.setObjectName('guideFeedbackCategory')
+    category.addItems(_FEEDBACK_CATEGORIES)
+    fields.addWidget(category)
+    fields.addWidget(label('guideText', '联系方式'))
+    contact = W.QLineEdit()
+    contact.setObjectName('guideFeedbackContact')
+    contact.setMaxLength(80)
+    contact.setPlaceholderText('选填，QQ 或邮箱')
+    fields.addWidget(contact, 1)
+    column.addLayout(fields)
+    editor = W.QPlainTextEdit()
+    editor.setObjectName('guideFeedbackContent')
+    editor.setMinimumHeight(106)
+    editor.setTabChangesFocus(True)
+    editor.setPlaceholderText('可以写下你遇到的情况，或希望改进的地方（至少 4 个字）。请不要填写密码或密钥。')
+    column.addWidget(editor, 1)
+    meter = label('guideHint', '')
+    column.addWidget(meter)
+    actions = W.QHBoxLayout()
+    send = W.QPushButton('直接提交到官网')
+    send.setObjectName('guideFeedbackSubmit')
+    website = W.QPushButton('打开官网反馈页')
+    website.setObjectName('guideFeedbackWebsite')
+    for button in (scan, send, website):
+        button.setAutoDefault(False)
+    actions.addWidget(send)
+    actions.addStretch(1)
+    actions.addWidget(website)
+    column.addLayout(actions)
+    status = label('guideText', '')
+    status.setObjectName('guideFeedbackStatus')
+    column.addWidget(status)
+    page.setWidget(body)
+    index = tabs.addTab(page, _FEEDBACK_TAB_TITLE)
+    environment = {}
+    replies = queue.SimpleQueue()
+    timer = q['QtCore'].QTimer(dialog)
+    timer.setObjectName('guideFeedbackPoll')
+    timer.setInterval(80)
+    dialog.finished.connect(timer.stop)
+
+    def rescan():
+        environment.update(_collect_feedback_environment(panel))
+        preview.setPlainText(environment['detail_text'])
+
+    def activate():
+        if not environment:
+            rescan()
+        editor.setFocus(Qt.OtherFocusReason)
+        page.ensureWidgetVisible(editor)
+
+    def count_text():
+        size = len(editor.toPlainText().strip())
+        meter.setText(f'已输入 {size} 字。正文和设备信息共限 2000 字，优先保留正文。')
+
+    def notify(text):
+        status.setText(text)
+        page.ensureWidgetVisible(status)
+
+    def busy(value):
+        for control in (send, category, contact, scan):
+            control.setEnabled(not value)
+        editor.setReadOnly(value)
+
+    def poll():
+        try:
+            result = replies.get_nowait()
+        except queue.Empty:
+            return
+        timer.stop()
+        busy(False)
+        if result['ok']:
+            editor.clear()
+            notify(f"谢谢你的反馈！已提交成功，反馈编号 #{result['id']}。")
+        else:
+            notify(result['error'])
+
+    def submit():
+        if timer.isActive():
+            return
+        user_content = editor.toPlainText().strip()
+        try:
+            payload = _build_feedback_payload(user_content, category.currentText(), contact.text(), environment)
+        except ValueError as exc:
+            notify(str(exc))
+            return
+        # Don't silently discard part of a user's draft and then clear it on success.
+        if not payload['content'].startswith(user_content):
+            notify('这段文字超过了提交长度限制。内容已保留，可以精简后再提交。')
+            return
+        busy(True)
+        notify('正在提交，请稍候…')
+        try:
+            threading.Thread(target=_feedback_worker, args=(payload, replies),
+                             name='LimbusLyric-Feedback', daemon=True).start()
+            timer.start()
+        except RuntimeError:
+            busy(False)
+            notify('暂时无法提交，内容已保留，请稍后再试。')
+
+    def open_page():
+        if not q['QtGui'].QDesktopServices.openUrl(q['QtCore'].QUrl(PROJECT_FEEDBACK_PAGE_URL)):
+            notify('未能打开浏览器，可以复制网址访问：\n' + PROJECT_FEEDBACK_PAGE_URL)
+
+    scan.clicked.connect(_safe_slot(rescan))
+    send.clicked.connect(_safe_slot(submit))
+    website.clicked.connect(_safe_slot(open_page))
+    timer.timeout.connect(_safe_slot(poll))
+    editor.textChanged.connect(_safe_slot(count_text))
+    count_text()
+    return index, activate
+
+
+def _show_beginner_tutorial(panel, initial_tab=0):
+    q = _qt()
+    W, Qt = q['QtWidgets'], q['Qt']
+    dialog = W.QDialog(panel)
+    dialog.setObjectName('extBeginnerGuideDialog')
+    dialog.setWindowTitle('新手教程 · 第一次使用巴士提词器')
+    dialog.setStyleSheet(_BEGINNER_GUIDE_QSS)
+    dialog.setMinimumSize(560, 420)
+    dialog.resize(760, 580)
+
+    def label(name, text):
+        item = W.QLabel()
+        item.setObjectName(name)
+        item.setTextFormat(Qt.PlainText)
+        item.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        item.setWordWrap(True)
+        item.setText(text)
+        return item
+
+    root = W.QVBoxLayout(dialog)
+    root.setContentsMargins(18, 17, 18, 14)
+    root.setSpacing(12)
+    header = W.QHBoxLayout()
+    header.addWidget(label('compareTitle', '新手教程'), 1)
+    header.addWidget(label('guideHint', '拖选文字，按 Ctrl + C 复制'))
+    root.addLayout(header)
+    tabs = W.QTabWidget()
+    tabs.setObjectName('extBeginnerGuideTabs')
+    tabs.setUsesScrollButtons(True)
+    tabs.setElideMode(Qt.ElideNone)
+    root.addWidget(tabs, 1)
+    for title, intro, steps in _BEGINNER_TUTORIAL_TABS:
+        page = W.QScrollArea()
+        page.setWidgetResizable(True)
+        page.setFrameShape(W.QFrame.NoFrame)
+        page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page.viewport().setObjectName('guideViewport')
+        body = W.QWidget()
+        body.setObjectName('guideBody')
+        column = W.QVBoxLayout(body)
+        column.setContentsMargins(0, 10, 8, 4)
+        column.setSpacing(10)
+        column.addWidget(label('guideIntro', intro))
+        for number, heading, text in steps:
+            card = W.QFrame()
+            card.setObjectName('guideCard')
+            grid = W.QGridLayout(card)
+            grid.setContentsMargins(12, 12, 15, 13)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(6)
+            badge = label('guideNumber', number)
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setFixedSize(44, 28)
+            grid.addWidget(badge, 0, 0, Qt.AlignTop)
+            grid.addWidget(label('guideHeading', heading), 0, 1)
+            grid.addWidget(label('guideText', text), 1, 1)
+            grid.setColumnStretch(1, 1)
+            column.addWidget(card)
+        column.addStretch(1)
+        page.setWidget(body)
+        tabs.addTab(page, title)
+
+    feedback_index, activate_feedback = _add_feedback_tab(panel, dialog, tabs, label)
+    footer = W.QHBoxLayout()
+    copy_btn = W.QPushButton('复制本地歌词库路径')
+    copy_btn.setObjectName('extGuideCopyPathBtn')
+    copy_btn.setAutoDefault(False)
+    hint = label('guideHint', '')
+    feedback_btn = W.QPushButton('提交反馈')
+    feedback_btn.setObjectName('beginnerGuideFeedbackBtn')
+    feedback_btn.setAutoDefault(False)
+    feedback_btn.setToolTip('在教程里写下问题或建议，确认后再发送')
+    close_btn = W.QPushButton('关闭')
+    close_btn.setAutoDefault(False)
+    close_btn.setObjectName('compareSwitch')
+    close_btn.clicked.connect(dialog.accept)
+
+    def copy_path():
+        try:
+            W.QApplication.clipboard().setText(splayer_lyric_staging_dir())
+            hint.setText('已复制，按 Ctrl + V 粘贴')
+        except Exception:
+            hint.setText('复制失败，请手动复制上方路径')
+
+    def open_feedback():
+        if tabs.currentIndex() == feedback_index:
+            activate_feedback()
+        else:
+            tabs.setCurrentIndex(feedback_index)
+
+    def change_page(index):
+        copy_btn.setVisible(index == 3)
+        if index == feedback_index:
+            activate_feedback()
+        hint.clear()
+
+    copy_btn.clicked.connect(_safe_slot(copy_path))
+    feedback_btn.clicked.connect(_safe_slot(open_feedback))
+    footer.addWidget(copy_btn)
+    footer.addWidget(hint, 1)
+    footer.addWidget(feedback_btn)
+    footer.addWidget(close_btn)
+    root.addLayout(footer)
+    tabs.setCurrentIndex(max(0, min(_as_int(initial_tab, 0), tabs.count() - 1)))
+    tabs.currentChanged.connect(_safe_slot(change_page))
+    change_page(tabs.currentIndex())
+    try:
+        dialog.exec_()
+    finally:
+        dialog.deleteLater()
+
+
+def _beginner_guide_button(panel, parent, name):
+    q = _qt()
+    button = q['QtWidgets'].QPushButton('新手教程', parent)
+    button.setObjectName(name)
+    button.setCursor(q['Qt'].PointingHandCursor)
+    button.setToolTip('普通模式 3 步上手、外观与同步微调、常见问题、超级模式插件安装与更新、提交反馈')
+    button.setStyleSheet("""
+        QPushButton { color: #fff5f3; background: #8a5361; border: 1px solid #b57d88;
+                      border-radius: 7px; font-size: 12px; font-weight: bold; padding: 5px 9px; }
+        QPushButton:hover { background: #a76979; border-color: #e1acb4; }
+        QPushButton:pressed { background: #633b48; }
+    """)
+    button.clicked.connect(_safe_slot(lambda: _show_beginner_tutorial(panel)))
+    return button
+
+
 def _splayer_select_mode_player(panel, direct):
     combo = getattr(panel, 'player_combo', None)
     if combo is None:
@@ -7975,6 +8554,8 @@ def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin
     compare.setCursor(Qt.PointingHandCursor)
     compare.setToolTip('对比播放器、同步精度、歌词和 AI 功能，或一键切换模式')
     compare.clicked.connect(_safe_slot(lambda: _splayer_compare_modes(panel)))
+    guide_btn = _beginner_guide_button(panel, card, 'extSyncModeGuideBtn')
+    actions.addWidget(guide_btn)
     actions.addWidget(compare)
     body.addLayout(actions)
     if not _splayer_insert_mode_card(card, player_layout, source_layout, anchor):
@@ -7987,6 +8568,7 @@ def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin
     if player_layout is None or not _insert_widgets_near(combo, [pill]):
         pill.hide()
     panel._ext_sync_mode_card = card
+    panel._ext_sync_mode_guide_btn = guide_btn
     panel._ext_player_mode_pill = pill
 
     def polish(widget):
@@ -15604,6 +16186,9 @@ def _cleanup_legacy_author_footer(panel):
 
     hub.clicked.connect(_safe_slot(open_official_page))
     footer_row.insertWidget(0, note, 1)
+    guide_btn = _beginner_guide_button(panel, panel, 'extBeginnerGuideBtn')
+    footer_row.addWidget(guide_btn)
+    panel._ext_beginner_guide_btn = guide_btn
     footer_row.addWidget(hub)
     panel._ext_official_hub_btn = hub
 
@@ -18759,9 +19344,11 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.3-beta2'
+PROJECT_RELEASE_VERSION = '1.9.4-beta1'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
+PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
+PROJECT_FEEDBACK_API_URL = 'https://aiwuxian.cc/app/api/feedback'
 PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'
 
 

@@ -1,15 +1,15 @@
 {
-  "tag_name": "v1.9.3-beta2",
-  "version": "1.9.3-beta2",
+  "tag_name": "v1.9.4-beta1",
+  "version": "1.9.4-beta1",
   "prerelease": true,
-  "name": "巴士提词器 LimbusLyric PC v1.9.3-beta2 抢先体验版",
+  "name": "巴士提词器 LimbusLyric PC v1.9.4-beta1 抢先体验版",
   "html_url": "https://aiwuxian.cc/app/#/beta",
-  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.3-beta2",
-  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.3-beta2_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.3-beta2_Setup.exe",
-  "installer_sha256": "1adbfed0f51a29fe1e36c5033dfa5f988c076fc942b637fa2ba248d5ab916edd",
-  "installer_size": 40865747,
-  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta2.zip",
-  "bundle_size": 214079455,
-  "body": "抢先体验版 v1.9.3-beta2（H96 扩展 1.18.2 / AI 音乐助手 1.5.1）：\n- 新增「截屏自动关词」双层防护（同步与输出 → 歌词输出下方，默认开启）：Windows 10 2004+ 自动排除截图画面中的歌词，并在系统/QQ/微信/Snipaste 等截屏时自动临时隐藏桌面歌词，截屏结束后自动恢复，不影响 OBS 独立输出；\n- 修复体验版误提示「有新版本」的问题：遇到同主版本正式版（v1.9.3）时不再弹窗引导回退，后续更高体验版或新主版本仍正常提醒；\n- 完整合并正式版 v1.9.3 全部稳定性、多源搜词、L1 缓存、配置防损坏与 AI 助手 1.5.1 修复，并延续八芒星暗夜封面与 4 色自定义配色面板。"
+  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.4-beta1",
+  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.4-beta1_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.4-beta1_Setup.exe",
+  "installer_sha256": "fbb8dbc7c469f2d1f7b28c67214699bf00bc49498ccb42344a51ffbf3525b490",
+  "installer_size": 40872246,
+  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.4-beta1.zip",
+  "bundle_size": 214093785,
+  "body": "抢先体验版 v1.9.4-beta1（H96 扩展 1.18.2 / AI 音乐助手 1.5.1）：\n- 同步正式版 v1.9.4 全部内置「新手教程」与「提交反馈」功能：5 页零门槛教程覆盖普通模式 3 步上手、外观/快慢微调、常见问题及超级模式插件安装更新；支持提词器内自动扫描设备与播放器信息并免开浏览器直传官网反馈后台；\n- 延续「截屏自动关词」双层防护（同步与输出 → 歌词输出下方，默认开启）：Win10 2004+ 排除截图画面中的桌面歌词，并在常见截屏蒙层激活时自动临时隐藏、结束后恢复，不影响 OBS 独立输出；\n- 延续「八芒星 · 暗夜封面」默认主题与 4 色自定义实时配色面板，并保持体验版通道感知更新检查（不误提示回退同主版本正式版 v1.9.4）。"
 }

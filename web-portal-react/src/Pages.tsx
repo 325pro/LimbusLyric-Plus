@@ -40,9 +40,9 @@ export function Beta() {
           <h2><Monitor />Windows 电脑版</h2>
           <span className="release-tag">v{pcBetaVersion} · 抢先体验版</span>
           <ul className="feature-list">
-            <li><ShieldCheck />新增「截屏自动关词」：截屏时自动临时隐藏桌面歌词并排除截图画面（Win10 2004+），截屏结束后自动恢复，不影响 OBS 独立输出。</li>
-            <li><Palette />延续「八芒星 · 暗夜封面」默认主题与「自定义配色」4 色实时取色面板，并合并正式版 v1.9.3 全部稳定性与 AI 助手 1.5.1 修复。</li>
-            <li><Layers3 />修复体验版误提示同版本正式版更新的问题，遇到更高体验版或新主版本仍正常提醒。</li>
+            <li><MessageSquare />同步正式版 v1.9.4 内置 5 页「新手教程」与「提交反馈」：免开浏览器，自动扫描设备与播放器并直传官网反馈后台。</li>
+            <li><ShieldCheck />「截屏自动关词」双层防护：截屏时自动临时隐藏桌面歌词并排除截图画面（Win10 2004+），截屏结束后自动恢复，不影响 OBS 独立输出。</li>
+            <li><Palette />延续「八芒星 · 暗夜封面」默认主题、4 色实时自定义配色面板与体验版更新通道防误报保护。</li>
           </ul>
           <PackageButton file={pcBetaPackages.setup} primary>独立安装包 · EXE</PackageButton>
           <PackageButton file={pcBetaPackages.bundle}>SPlayer AI 整合包 · ZIP</PackageButton>

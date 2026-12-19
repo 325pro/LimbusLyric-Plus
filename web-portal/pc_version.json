@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.9.3",
-  "version": "1.9.3",
-  "name": "巴士提词器 LimbusLyric PC v1.9.3 正式版",
+  "tag_name": "v1.9.4",
+  "version": "1.9.4",
+  "name": "巴士提词器 LimbusLyric PC v1.9.4 正式版",
   "html_url": "https://aiwuxian.cc/app/",
-  "beta_url": "https://aiwuxian.cc/app/beta.html",
+  "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.3_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.3_Setup.exe",
-  "installer_sha256": "9622e5fb1ec350b9a661571c2cae3e6b682008240d692fc42a48325eb76697ef",
-  "installer_size": 40858031,
-  "body": "正式版 v1.9.3（H96 扩展 1.18.2 / AI 音乐助手 1.5.1，稳定性与核心缺陷修复版）：\n- AI 歌词回传保护：遇到用户手改或未登记的同名 TTML 文件时自动另存，完整保留原件；\n- 扩展配置与整合包安全：兼容 UTF-8 BOM 配置，配置损坏时拒绝覆盖并给出提示；启动脚本与内置安装器均保留较新版、手改版或自定义文件名的插件，校验 settings.json / manifest.json 结构与已有歌词目录；\n- 多源搜词与缓存修复：按曲目 ID / 逐字 / 双语 / 混合顺序隔离 L1 缓存并在跨线程命中时恢复元数据；修复网易云混合词源命中 QQ 音乐/酷狗被宿主拒收、QQ 时长容差不一致、纯音乐标记丢失与 SPlayer 直连同名异曲误配问题；\n- AI 插件与双语 TTML 修复：乐评/翻译/氛围过滤缓存按平台隔离，修复启动阶段歌词早到丢首首歌词的竞态；手动导入双语 TTML 分隔原文/译文/罗马音并保留纯和声行；修复退出时 AI 悬浮入口重复清理异常。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.4_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.4_Setup.exe",
+  "installer_sha256": "08d57510967727e81f677c67c9a2cf44087c8f29801311b4c7913c54cf6a345a",
+  "installer_size": 40865288,
+  "body": "正式版 v1.9.4（H96 扩展 1.18.2 / AI 音乐助手 1.5.1，内置新手教程与直传反馈版）：\n- 新增提词器内置「新手教程」（底部常驻栏与「播放」页模式卡片双入口，按需点开、不启动弹窗）：\n  ① 普通模式 · 3步上手（专为使用网易云/QQ音乐/酷狗等播放器的用户编写）；\n  ② 调外观与歌词快慢（同步毫秒微调、字体导入、随机范围、双语与录屏输出）；\n  ③ 常见问题急救箱（搜错歌、切歌不换词、系统托盘退出、换屏防裁切、覆盖更新）；\n  ④ 超级模式插件 · 安装与更新（手把手演示联动桥接插件与 AI 音乐助手的安装、重启生效与更新核对，附一键复制本地歌词库路径）；\n- 新增第 ⑤ 页「提交反馈」：免开官网浏览器，自动扫描并透明展示当前设备与音乐播放器状态（不含个人隐私），直接写几句描述即可提交至官网后台并返回反馈编号；\n- 本版本仅新增内置教程与直传反馈，不改动原有歌词、同步、渲染与缓存核心逻辑。"
 }

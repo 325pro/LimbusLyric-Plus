@@ -4,8 +4,8 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.3'
-export const pcBetaVersion = '1.9.3-beta2'
+export const pcVersion = '1.9.4'
+export const pcBetaVersion = '1.9.4-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -35,13 +35,21 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.3.zip', size: '204.1 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.3_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.4.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.4_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-19', title: '稳定性、配置安全与多源/AI 联动修复',
+    version: pcVersion, date: '2026-12-19', title: '内置零基础新手教程与提词器内直传反馈',
+    notes: [
+      '新增提词器内置「新手教程」（底部常驻栏与「播放」页模式卡片双入口，按需打开、不打扰日常使用），分四页手把手介绍普通模式 3 步上手、外观与歌词快慢微调、常见问题排查，以及超级模式两类插件的安装、重启生效与更新核对（含一键复制本地歌词库路径）。',
+      '教程内新增第 ⑤ 页「提交反馈」：无需打开官网浏览器，自动扫描并透明展示系统、屏幕、当前模式与运行中的音乐播放器（不含任何个人隐私），直接写下描述即可后台上传至官网反馈系统并返回编号。',
+      '纯教程与反馈体验更新，不改动原有歌词同步、渲染、缓存与播放器联动核心逻辑。',
+    ],
+  },
+  {
+    version: '1.9.3', date: '2026-12-19', title: '稳定性、配置安全与多源/AI 联动修复',
     notes: [
       'AI 歌词回传保护：遇到用户手动编辑或未登记的同名 TTML 文件会自动另存，保留原件不被覆盖。',
       '配置与整合包安全升级：兼容 UTF-8 BOM 配置，文件损坏时拒绝覆写并提示；保留较新版、手改版或自定义文件名的 SPlayer 插件与原有歌词目录。',
@@ -133,8 +141,8 @@ export const betaPackages = {
 }
 
 export const pcBetaPackages = {
-  setup: { url: '/app/beta/LimbusLyric_PC_v1.9.3-beta2_Setup.exe', size: '39.0 MB' },
-  bundle: { url: '/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta2.zip', size: '204.2 MB' },
+  setup: { url: '/app/beta/LimbusLyric_PC_v1.9.4-beta1_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.4-beta1.zip', size: '204.2 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

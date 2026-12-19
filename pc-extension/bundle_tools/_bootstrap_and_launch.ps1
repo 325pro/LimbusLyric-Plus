@@ -113,7 +113,7 @@ $lmExe = Join-Path $bundleRoot 'LimbusLyric\LimbusLyric.exe'
 $pluginsSrcDir = Join-Path $bundleRoot 'LimbusLyric\plugins'
 
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host '  巴士提词器 + SPlayer-Next AI 整合包 v1.9.3 · 一键初始化与启动' -ForegroundColor Cyan
+Write-Host '  巴士提词器 + SPlayer-Next AI 整合包 v1.9.4 · 一键初始化与启动' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
 Write-Host ''
 
