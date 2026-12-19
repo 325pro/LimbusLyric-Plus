@@ -21,7 +21,12 @@ STATS_FILE = DATA_DIR / "download_stats.json"
 TOKEN_FILE = DATA_DIR / "admin_token.txt"
 ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
 GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/LimbusLyric-Plus/releases"
-DL_LOG_RE = re.compile(r'"GET (/app/[^\s?"]+\.(apk|exe|zip))\b[^"]*"\s+(200|206)\s+(\d+)', re.IGNORECASE)
+DL_LOG_RE = re.compile(
+    r'^\s*(?P<ip>\S+)\s+[^"]*?(?:\[(?P<stamp>[^\]"]*)\]\s+)?'
+    r'"GET\s+(?P<path>/app/[^\s?"]+\.(?P<ext>apk|exe|zip))(?=[?\s"])[^"]*"\s+'
+    r'(?P<status>200|206)\s+(?P<size>\d+)(?=\s|$)', re.IGNORECASE)
+DL_DEDUP_SECONDS = 1800
+DL_RETENTION_SECONDS = 7200
 
 # Storage & anti-flood hard caps (prevents disk or memory exhaustion)
 MAX_FEEDBACK_ITEMS = 500
@@ -83,6 +88,8 @@ def _load_stats():
     for key in _STATS_COUNTERS:
         st[key] = max(0, int(st.get(key, 0)))
     st.setdefault("gh_assets", {})
+    if not isinstance(st.get("recent_dl"), dict):
+        st["recent_dl"] = {}
     return st
 
 
@@ -94,6 +101,8 @@ def _save_stats(st):
 
 def _refresh_site_downloads(st):
     """Advance the log cursor in the same snapshot as the GitHub counters."""
+    recent = st.setdefault("recent_dl", {})
+    advanced = False
     if ACCESS_LOG.is_file():
         try:
             stat = ACCESS_LOG.stat()
@@ -108,22 +117,33 @@ def _refresh_site_downloads(st):
                     new_offset = f.tell()
                 for line in chunk.decode("utf-8", errors="ignore").splitlines():
                     m = DL_LOG_RE.search(line)
-                    if not m:
+                    if not m or int(m["size"]) < 1_000_000:
                         continue
-                    ext = m.group(2).lower()
-                    nbytes = int(m.group(4))
-                    if nbytes < 1_000_000:
+                    try:
+                        ts = datetime.strptime(m["stamp"] or "", "%d/%b/%Y:%H:%M:%S %z").timestamp()
+                    except (ValueError, OverflowError, OSError):
+                        ts = time.time()
+                    key = f'{m["ip"]}|{m["path"]}'
+                    last = recent.get(key)
+                    # Each qualifying fragment extends the same download session.
+                    if isinstance(last, (int, float)) and abs(ts - last) <= DL_DEDUP_SECONDS:
+                        recent[key] = max(last, ts)
                         continue
-                    if ext == "apk":
+                    recent[key] = ts
+                    if m["ext"].lower() == "apk":
                         st["site_android"] += 1
                     else:
                         st["site_pc"] += 1
                 st["log_inode"] = inode
                 st["log_offset"] = new_offset
-                return True
+                advanced = True
         except OSError:
             pass
-    return False
+    # Prune after replay so historical fragments in the same batch still coalesce.
+    now = time.time()
+    st["recent_dl"] = {key: ts for key, ts in recent.items()
+                       if isinstance(ts, (int, float)) and 0 <= now - ts <= DL_RETENTION_SECONDS}
+    return advanced or len(st["recent_dl"]) != len(recent)
 
 
 def _refresh_github_downloads():
