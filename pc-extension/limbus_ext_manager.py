@@ -5402,6 +5402,7 @@ class SPlayerDirectBridge(object):
         self._track_id_raw = ''
         self._track_id_synthetic = False
         self._album = ''
+        self._cover_url = ''
         self._track_path = ''
         self._track_source = ''
         self._lyric_line_count = 0
@@ -5552,6 +5553,7 @@ class SPlayerDirectBridge(object):
             self._status_fail_port = None
             self._status_fail_at = 0.0
             self._online = False
+            self._cover_url = ''
             self._state = 'offline'
             self._playing = False
             self._fetching = False
@@ -6015,6 +6017,7 @@ class SPlayerDirectBridge(object):
             self._failures = int(self._failures or 0) + 1
             if self._failures >= _SPLAYER_MAX_FAILURES:
                 self._online = False
+                self._cover_url = ''
                 self._state = 'offline'
                 self._playing = False
                 self._failures = 0
@@ -6043,6 +6046,7 @@ class SPlayerDirectBridge(object):
                 self._track_id_raw = ''
                 self._track_id_synthetic = False
                 self._album = ''
+                self._cover_url = ''
                 self._track_path = ''
                 self._track_source = ''
                 self._ai_trans_overlay = None
@@ -6120,9 +6124,11 @@ class SPlayerDirectBridge(object):
             state = 'playing' if playing else 'paused'
         line_count = int(_splayer_number(payload.get('lyricLineCount'), 0) or 0)
         lyric_available = _splayer_as_bool(payload.get('lyricAvailable'), line_count > 0)
-        album = ''
-        if isinstance(track.get('album'), dict):
-            album = str(track['album'].get('name') or '').strip()
+        release = track.get('album') if isinstance(track.get('album'), dict) else {}
+        album = str(release.get('name') or '').strip()
+        cover_url = next((url.strip() for url in (
+            release.get('cover'), release.get('picUrl'), track.get('cover'), track.get('picUrl'))
+            if isinstance(url, str) and url.strip()), '')
         if not track_id:
             track_id = '|'.join((title, artist_text, str(duration_ms)))
         now_mono = time.monotonic() * 1000.0
@@ -6157,6 +6163,7 @@ class SPlayerDirectBridge(object):
             self._track_id_raw = raw_track_id
             self._track_id_synthetic = not bool(raw_track_id)
             self._album = album
+            self._cover_url = cover_url
             self._track_path = track_path
             self._track_source = track_source
             self._lyric_line_count = max(0, line_count)
@@ -6288,6 +6295,7 @@ class SPlayerDirectBridge(object):
                         if generation != self._generation:
                             break
                         self._online = False
+                        self._cover_url = ''
                         self._state = 'offline'
                         self._playing = False
                     self._poll_wait(1.0, wake_event)
@@ -6370,6 +6378,7 @@ class SPlayerDirectBridge(object):
             track_path = self._track_path
             track_source = self._track_source
             album = self._album
+            cover_url = self._cover_url
             metadata_mono = float(self._metadata_mono or 0.0)
             lyric_line_count = int(self._lyric_line_count or 0)
             now_mono = time.monotonic() * 1000.0
@@ -6413,6 +6422,7 @@ class SPlayerDirectBridge(object):
             'track_path': track_path,
             'track_source': track_source,
             'album': album,
+            'cover_url': cover_url,
             'state': state,
             'is_finished': state == 'stopped',
             'speed': speed,
@@ -15559,6 +15569,174 @@ def _log_sync_offset(window):
 # --------------------------------------------------------------------------------------
 # entry point
 # --------------------------------------------------------------------------------------
+def _splayer_direct_cover_info(song, artist=''):
+    """Only use the live bridge, never wake a player for a cover request."""
+    def norm(value):
+        return ' '.join(unicodedata.normalize('NFKC', str(value or '')).casefold().split())
+
+    try:
+        if not _splayer_enabled_fast():
+            return None
+        with _SPLAYER['lock']:
+            bridge = _SPLAYER.get('bridge')
+        if bridge is None or not bridge.is_online():
+            return None
+        snap = bridge.get_clock_snapshot()
+        if not snap or not norm(song) or norm(song) != norm(snap.get('title')):
+            return None
+        if norm(artist) and norm(artist) != norm(snap.get('artist')):
+            return None
+        return {key: str(snap.get(key) or '').strip()
+                for key in ('cover_url', 'album', 'track_id', 'track_source')}
+    except Exception:
+        return None
+
+
+def _splayer_cover_target(url):
+    """Return the parsed URL and a checked connection address, or None."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    if not url or len(url) > 4096 or re.search(r'[\x00-\x20\x7f\\]', url):
+        return None
+    parts = urlsplit(url)
+    host = parts.hostname
+    if (parts.scheme not in ('http', 'https') or not host or parts.username is not None
+            or parts.port == 0 or '%' in host or not host.isascii()):
+        return None
+    if host == '127.0.0.1':
+        with _SPLAYER['lock']:
+            bridge = _SPLAYER.get('bridge')
+        port = getattr(bridge, '_bridge_port', None)
+        return (parts, host) if parts.port and parts.port == port else None
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        if not _splayer_relay_public_hostname(host):
+            return None
+        port = parts.port or (443 if parts.scheme == 'https' else 80)
+        addresses = [ipaddress.ip_address(row[4][0]) for row in
+                     socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+    if not addresses or not all(_splayer_relay_public_ip(ip) for ip in addresses):
+        return None
+    return parts, str(addresses[0])
+
+
+def _splayer_fetch_direct_cover(http, song, artist, headers, out_path, *, info=None, save_art=None):
+    """Fetch in the existing art worker. All failures fall through to host search."""
+    from contextlib import ExitStack
+
+    limit = 8 * 1024 * 1024
+    miss = ('', '')
+    try:
+        info = info or _splayer_direct_cover_info(song, artist)
+        if not info or not info['cover_url']:
+            return miss
+        url = info['cover_url']
+        target = _splayer_cover_target(url)
+        if not target:
+            return miss
+        parts, address = target
+        with ExitStack() as stack:
+            # R9.2 supplies the requests module. Pin the checked IP in a private
+            # session, retaining the CDN's Host, TLS SNI and certificate name.
+            if getattr(http, '__name__', '') == 'requests':
+                http = stack.enter_context(http.Session())
+                http.trust_env = False
+                if parts.hostname != address:
+                    authority = f'[{address}]' if ':' in address else address
+                    if parts.port:
+                        authority += f':{parts.port}'
+                    url = parts._replace(netloc=authority).geturl()
+                    headers = dict(headers, Host=parts.netloc)
+                    if parts.scheme == 'https':
+                        adapter = http.get_adapter(url)
+                        adapter.poolmanager.connection_pool_kw.update(
+                            server_hostname=parts.hostname, assert_hostname=parts.hostname)
+            response = http.get(url, headers=headers, timeout=4, stream=True, allow_redirects=False)
+            if callable(getattr(response, 'close', None)):
+                stack.callback(response.close)
+            if response.status_code != 200 or int(response.headers.get('Content-Length') or 0) > limit:
+                return miss
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    if len(data) + len(chunk) > limit:
+                        return miss
+                    data.extend(chunk)
+        if not data or _splayer_direct_cover_info(song, artist) != info:
+            return miss
+        save = save_art or _G.get('_h88_save_art_bytes')
+        path = save(bytes(data), out_path)
+        return (path, 'splayer-direct:' + info['track_id']) if path else miss
+    except Exception:
+        return miss
+
+
+def _patch_splayer_cover_art(module_globals):
+    g = module_globals
+
+    def fetch(http, song, artist, headers, out_path, album):
+        info = _splayer_direct_cover_info(song, artist)
+        if not info:
+            return ('', ''), {}
+        # A worker for another edition must not populate its cache with this one.
+        if album and info['album'] and str(album).strip().casefold() != info['album'].casefold():
+            return ('', ''), {}
+        result = _splayer_fetch_direct_cover(http, song, artist, headers, out_path,
+                                             info=info, save_art=g.get('_h88_save_art_bytes'))
+        return result, info
+
+    qq = g.get('_h95f10f4_fetch_qq_art')
+    if callable(qq) and not getattr(qq, '_ext_splayer_cover', False):
+        @functools.wraps(qq)
+        def fetch_qq(http, song, artist, duration_ms, headers, out_path, album=''):
+            result, info = fetch(http, song, artist, headers, out_path, album)
+            if result[0]:
+                return result
+            return qq(http, song, artist, duration_ms, headers, out_path, album or info.get('album', ''))
+
+        fetch_qq._ext_splayer_cover = True
+        g['_h95f10f4_fetch_qq_art'] = fetch_qq
+
+    netease = g.get('_h95f10f4_fetch_netease_art')
+    if callable(netease) and not getattr(netease, '_ext_splayer_cover', False):
+        @functools.wraps(netease)
+        def fetch_netease(http, song, artist, duration_ms, headers, preferred_id, out_path, album=''):
+            result, info = fetch(http, song, artist, headers, out_path, album)
+            if result[0]:
+                return result
+            if (not preferred_id and info.get('track_source', '').casefold() == 'netease'
+                    and re.fullmatch(r'[0-9]+', info['track_id'])):
+                preferred_id = info['track_id']
+            return netease(http, song, artist, duration_ms, headers, preferred_id, out_path,
+                           album or info.get('album', ''))
+
+        fetch_netease._ext_splayer_cover = True
+        g['_h95f10f4_fetch_netease_art'] = fetch_netease
+
+    request = g.get('_h95f10f4_request_art')
+    remember = g.get('_h95f10f4_remember_release_hint')
+    if callable(request) and callable(remember) and not getattr(request, '_ext_splayer_cover', False):
+        @functools.wraps(request)
+        def request_art(panel, song, artist='', expected_duration_ms=0):
+            info = _splayer_direct_cover_info(song, artist)
+            if info and info['album']:
+                try:
+                    key = panel._track_identity(str(song).strip(), str(artist or '').strip())
+                    if key:
+                        remember(key, info['album'])
+                except Exception:
+                    pass
+            return request(panel, song, artist, expected_duration_ms)
+
+        request_art._ext_splayer_cover = True
+        for name in ('_h95f10f4_request_art', '_h91_request_art', '_h87_request_art'):
+            if g.get(name) is request:
+                g[name] = request_art
+
+
 def _restore_network_routing():
     """Exactly what the replaced entry point used to do (R9.2 routing)."""
     try:
@@ -19795,6 +19973,10 @@ def install(module_globals):
             _restore_network_routing()
         except Exception:
             pass
+        try:
+            _patch_splayer_cover_art(module_globals)
+        except Exception as exc:
+            log('SPlayer 直连封面安装失败', exc=exc)
         try:
             # Prime the in-memory 显示语气词/和声 switch once at install time.
             load_ext_settings(peek=True)
