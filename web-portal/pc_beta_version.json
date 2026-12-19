@@ -1,15 +1,15 @@
 {
-  "tag_name": "v1.9.3-beta1",
-  "version": "1.9.3-beta1",
+  "tag_name": "v1.9.3-beta2",
+  "version": "1.9.3-beta2",
   "prerelease": true,
-  "name": "巴士提词器 LimbusLyric PC v1.9.3-beta1 抢先体验版",
+  "name": "巴士提词器 LimbusLyric PC v1.9.3-beta2 抢先体验版",
   "html_url": "https://aiwuxian.cc/app/#/beta",
-  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.3-beta1",
-  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.3-beta1_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.3-beta1_Setup.exe",
-  "installer_sha256": "9470e2240bd590b3b075bd19e72de65fdd6658c0e99abbb1a991488e88918319",
-  "installer_size": 40855117,
-  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta1.zip",
-  "bundle_size": 214054809,
-  "body": "抢先体验版 v1.9.3-beta1：\n- 新增「八芒星 · 暗夜封面」默认配色方案，与封面原画、官网及手机端视觉彻底统一；\n- 新增「自定义配色」4 色实时取色面板（主背景色 / 卡片底色 / 主题强调色 / 主要文字色），支持拖动实时预览、自动文字对比度与一键恢复默认；\n- 彻底移除历史旧版界面入口，统一保留现代界面并自动迁移旧配置。"
+  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.3-beta2",
+  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.3-beta2_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.3-beta2_Setup.exe",
+  "installer_sha256": "1adbfed0f51a29fe1e36c5033dfa5f988c076fc942b637fa2ba248d5ab916edd",
+  "installer_size": 40865747,
+  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta2.zip",
+  "bundle_size": 214079455,
+  "body": "抢先体验版 v1.9.3-beta2（H96 扩展 1.18.2 / AI 音乐助手 1.5.1）：\n- 新增「截屏自动关词」双层防护（同步与输出 → 歌词输出下方，默认开启）：Windows 10 2004+ 自动排除截图画面中的歌词，并在系统/QQ/微信/Snipaste 等截屏时自动临时隐藏桌面歌词，截屏结束后自动恢复，不影响 OBS 独立输出；\n- 修复体验版误提示「有新版本」的问题：遇到同主版本正式版（v1.9.3）时不再弹窗引导回退，后续更高体验版或新主版本仍正常提醒；\n- 完整合并正式版 v1.9.3 全部稳定性、多源搜词、L1 缓存、配置防损坏与 AI 助手 1.5.1 修复，并延续八芒星暗夜封面与 4 色自定义配色面板。"
 }

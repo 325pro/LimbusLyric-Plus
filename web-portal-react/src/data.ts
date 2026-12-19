@@ -5,7 +5,7 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '1.9.3'
-export const pcBetaVersion = '1.9.3-beta1'
+export const pcBetaVersion = '1.9.3-beta2'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -133,8 +133,8 @@ export const betaPackages = {
 }
 
 export const pcBetaPackages = {
-  setup: { url: '/app/beta/LimbusLyric_PC_v1.9.3-beta1_Setup.exe', size: '39.0 MB' },
-  bundle: { url: '/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta1.zip', size: '204.1 MB' },
+  setup: { url: '/app/beta/LimbusLyric_PC_v1.9.3-beta2_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.3-beta2.zip', size: '204.2 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

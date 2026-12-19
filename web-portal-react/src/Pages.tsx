@@ -40,9 +40,9 @@ export function Beta() {
           <h2><Monitor />Windows 电脑版</h2>
           <span className="release-tag">v{pcBetaVersion} · 抢先体验版</span>
           <ul className="feature-list">
-            <li><Palette />新增「八芒星 · 暗夜封面」默认配色方案，与封面原画、官网及手机端视觉彻底统一。</li>
-            <li><SlidersHorizontal />新增「自定义配色」4 色实时取色面板（背景 / 卡片 / 强调 / 文字），自动适配对比度并支持一键重置。</li>
-            <li><Layers3 />彻底移除历史旧版界面入口，统一保留现代界面并自动迁移旧配置。</li>
+            <li><ShieldCheck />新增「截屏自动关词」：截屏时自动临时隐藏桌面歌词并排除截图画面（Win10 2004+），截屏结束后自动恢复，不影响 OBS 独立输出。</li>
+            <li><Palette />延续「八芒星 · 暗夜封面」默认主题与「自定义配色」4 色实时取色面板，并合并正式版 v1.9.3 全部稳定性与 AI 助手 1.5.1 修复。</li>
+            <li><Layers3 />修复体验版误提示同版本正式版更新的问题，遇到更高体验版或新主版本仍正常提醒。</li>
           </ul>
           <PackageButton file={pcBetaPackages.setup} primary>独立安装包 · EXE</PackageButton>
           <PackageButton file={pcBetaPackages.bundle}>SPlayer AI 整合包 · ZIP</PackageButton>

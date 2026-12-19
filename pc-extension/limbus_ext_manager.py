@@ -3104,6 +3104,7 @@ def load_ext_settings(peek=False):
             'min_line_stay': _min_line_stay_options(data.get('min_line_stay')),
             'default_cover_dismissed': data.get('default_cover_dismissed') is True,
             'mixed_source': merged_mixed,
+            'screenshot_auto_hide': _screenshot_options(data.get('screenshot_auto_hide')),
             'splayer_direct': merged_splayer, 'show_vocalizations': merged_vocal,
             'climax_fx': merged_climax, 'screen_guard': _screen_guard_options(data.get('screen_guard'))}
 
@@ -3115,6 +3116,8 @@ def save_ext_settings(payload, *, typography_tracks=None):
     with _SETTINGS_LOCK:
         base = _load_raw_settings(force=True)
         merged = _deep_merge(base, patch)
+        if 'screenshot_auto_hide' in patch:
+            merged['screenshot_auto_hide'] = _screenshot_options(merged.get('screenshot_auto_hide'))
         merged.pop('taskbar_lyric', None)
         if typography_tracks is not None:
             keys, rows = typography_tracks
@@ -17786,7 +17789,977 @@ def _patch_default_cover(panel_cls):
     panel_cls._ext_default_cover_patched = True
 
 
-PROJECT_RELEASE_VERSION = '1.9.3'
+_FRONTEND_THEMES = {
+    'starlight': ('八芒星 · 暗夜封面', 'STARLIGHT PALETTE'),
+    'studio': ('Lyric Studio · 深林', 'LYRIC STUDIO'),
+    'classic': ('Classic · 玫瑰暗色', 'CLASSIC PALETTE'),
+    'custom': ('自定义配色', 'CUSTOM PALETTE'),
+}
+_STARLIGHT_PALETTE = dict(bg='#0C0018', surface='#170D28', accent='#C888B4', text='#F4EEF9')
+_CUSTOM_PALETTE_DEFAULT = dict(_STARLIGHT_PALETTE, bg='#0E061B', surface='#180E2B')
+_INTERFACE_TOOLTIP = '界面 · 配色方案、缩放、背景与显示'
+
+
+def _frontend_theme_id(value):
+    key = str(value or '').strip().lower()
+    return key if key in _FRONTEND_THEMES else 'starlight'
+
+
+def _validated_custom_palette(values):
+    values = values if isinstance(values, dict) else {}
+    return {k: v.upper() if isinstance(v, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', v) else default
+            for k, default in _CUSTOM_PALETTE_DEFAULT.items() for v in (values.get(k),)}
+
+
+def _palette_ink(color):
+    rgb = (color.redF(), color.greenF(), color.blueF())
+    luminance = sum(w * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
+                    for w, v in zip((0.2126, 0.7152, 0.0722), rgb))
+    return '#000000' if luminance > 0.179 else '#FFFFFF'
+
+
+def _frontend_colors(palette):
+    color = _qt()['QtGui'].QColor
+    result = _validated_custom_palette(palette)
+
+    def mix(a, b, amount):
+        x, y = color(a).getRgb(), color(b).getRgb()
+        return color(*(round(i + (j - i) * amount) for i, j in zip(x[:3], y[:3]))).name()
+
+    bg, card, accent, text = (result[k] for k in ('bg', 'surface', 'accent', 'text'))
+    blush = '#E3A7B3' if accent == '#C888B4' else mix(accent, text, .32)
+    result.update(rose=blush, muted=mix(card, text, .72), faint=mix(card, text, .51),
+                  border=mix(card, accent, .31), field=mix(bg, card, .45),
+                  button=mix(card, accent, .12), hover=mix(card, accent, .23),
+                  track=mix(card, text, .19), thumb=mix(card, accent, .60),
+                  pressed=mix(accent, bg, .15), ink=_palette_ink(color(accent)),
+                  light_ink=_palette_ink(color(blush)), dark_ink=_palette_ink(color(mix(accent, bg, .15))),
+                  halo=mix(accent, '#AB78FF', .38), nebula=mix(card, accent, .18),
+                  vinyl=mix(bg, '#070610', .55))
+    for key, alpha in (('bg', 190), ('surface', 222), ('accent', 95)):
+        r, g, b, _ = color(result[key]).getRgb()
+        result[key + '_glass'] = f'rgba({r},{g},{b},{alpha})'
+    return result
+
+
+def _build_palette_qss(palette_dict):
+    """Override the Studio component colours without changing its layout metrics."""
+    return """
+QWidget { color:%(text)s; }
+QWidget#controlRoot { background:%(bg)s; }
+QFrame#panelTitleBar, QFrame#panelTitleBar[h95f7ModernGlass="true"][h95f4Palette="studio"][h95f6ModernGlass="true"] {
+    background:%(bg_glass)s; border:none; border-bottom:1px solid %(border)s;
+}
+QLabel#windowTitleText, QLabel#heroTrackTitle, QLabel#workspaceTitle,
+QFrame#settingsCard QLabel#cardTitle, QFrame#h80StudioStageHost QLabel#h74PreviewTitle { color:%(text)s; }
+QLabel#windowTitleBuild, QLabel#heroBrand, QLabel#workspaceKicker, QLabel#inspectorValue,
+QLabel#h74MetricValue, QFrame#h80StudioStageHost QLabel#h74PreviewEyebrow { color:%(rose)s; }
+QLabel#heroEyebrow, QLabel#heroTrackDetail, QLabel#workspaceDescription, QLabel#inspectorLabel,
+QLabel#fieldLabel, QLabel#trackDetail, QLabel#contextLabel, QLabel#statusLine, QLabel#footerHint,
+QLabel#freeNotice, QFrame#settingsCard QLabel#sectionTitle { color:%(muted)s; }
+QFrame#heroCard { background:transparent; border:1px solid %(accent_glass)s; border-radius:18px; }
+QLabel#heroBrandIcon, QLabel#heroStatusBadge { color:%(rose)s; background:%(button)s; border-color:%(border)s; }
+QFrame#topNav { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %(surface_glass)s,stop:1 %(bg_glass)s);
+    border:1px solid %(border)s; border-radius:13px; }
+QFrame#h78NavIndicator { background:%(hover)s; border:1px solid %(thumb)s; }
+QPushButton#navButton, QPushButton#h89SectionTab, QPushButton#h88SectionChip {
+    background:transparent; color:%(muted)s; border-color:transparent;
+}
+QPushButton#navButton:hover, QPushButton#h89SectionTab:hover, QPushButton#h88SectionChip:hover {
+    background:%(button)s; color:%(text)s;
+}
+QPushButton#navButton:checked { color:%(text)s; background:transparent; }
+QPushButton#h89SectionTab:checked, QPushButton#h88SectionChip:checked {
+    background:%(button)s; color:%(rose)s; border-bottom:2px solid %(accent)s;
+}
+QFrame#h78WorkspaceMark { background:%(accent)s; }
+QFrame#settingsCard, QFrame#h80StudioStageHost, QFrame#contextStrip {
+    background:%(surface_glass)s; border:1px solid %(border)s; border-radius:13px;
+}
+QFrame#settingsCard[h89Focus="true"] { background:%(surface_glass)s; border-color:%(accent)s; }
+QFrame#h77RowDivider, QFrame#h77PopupDivider { background:%(border)s; }
+QCheckBox, QRadioButton { color:%(text)s; background:transparent; }
+QPushButton, QPushButton#secondaryAction, QPushButton#compactButton,
+QToolButton#h88PreviewSizeButton, QToolButton#h89PreviewRailButton, QToolButton#r23TitlePreviewButton {
+    color:%(text)s; background:%(button)s; border:1px solid %(border)s; border-radius:8px;
+}
+QPushButton:hover, QPushButton#compactButton:hover, QPushButton#secondaryAction:hover,
+QToolButton#h88PreviewSizeButton:hover, QToolButton#h89PreviewRailButton:hover {
+    color:%(text)s; background:%(hover)s; border-color:%(accent)s;
+}
+QPushButton:pressed { background:%(field)s; }
+QPushButton:focus, QToolButton:focus, QCheckBox:focus { border-color:%(accent)s; outline:none; }
+QPushButton#primaryAction { background:%(accent)s; color:%(ink)s; border-color:%(rose)s; }
+QPushButton#primaryAction:hover { background:%(rose)s; color:%(light_ink)s; }
+QPushButton#primaryAction:pressed { background:%(pressed)s; color:%(dark_ink)s; }
+QPushButton:disabled, QPushButton#primaryAction:disabled, QPushButton#secondaryAction:disabled {
+    color:%(faint)s; background:%(field)s; border-color:%(track)s;
+}
+QLineEdit#settingsFilter, QLineEdit#h74PreviewText, QFrame#settingsCard QComboBox,
+QFrame#settingsCard QSpinBox, QFrame#settingsCard QDoubleSpinBox, QFrame#settingsCard QLineEdit,
+QComboBox#h77PopupCombo, QTextEdit, QPlainTextEdit, QListWidget, QComboBox QAbstractItemView {
+    background:%(field)s; color:%(text)s; border:1px solid %(border)s;
+    selection-background-color:%(hover)s; selection-color:%(text)s;
+}
+QLineEdit#settingsFilter:focus, QFrame#settingsCard QComboBox:focus, QFrame#settingsCard QLineEdit:focus,
+QFrame#settingsCard QSpinBox:focus, QFrame#settingsCard QDoubleSpinBox:focus { border-color:%(accent)s; }
+QSlider::groove:horizontal, QFrame#settingsCard QSlider::groove:horizontal { background:%(track)s; }
+QSlider::sub-page:horizontal, QFrame#settingsCard QSlider::sub-page:horizontal { background:%(accent)s; }
+QSlider::handle:horizontal, QFrame#settingsCard QSlider::handle:horizontal { background:%(rose)s; border-color:%(thumb)s; }
+QFrame#settingsCard QSlider::handle:horizontal:hover { background:%(text)s; }
+QScrollBar:vertical, QScrollBar:horizontal { background:transparent; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background:%(thumb)s; border-radius:3px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background:%(accent)s; }
+QDialog#h77InterfacePopup, QToolTip { background:%(surface)s; color:%(text)s; border:1px solid %(border)s; }
+QLabel#popupTitle, QLabel#h77PopupLabel { color:%(text)s; }
+QLabel#h77PopupSection, QLabel#popupValue { color:%(rose)s; }
+QLabel#popupHint { color:%(muted)s; }
+""" % _frontend_colors(palette_dict)
+
+
+def _patch_palette_painters(g):
+    ambient = g.get('H79HeroAmbient')
+    progress = g.get('H87HeroProgress')
+    old_record = getattr(ambient, 'paintEvent', None)
+    old_progress = getattr(progress, 'paintEvent', None)
+    old_background = g.get('_H95F2_BG_PAINT_PRE')
+
+    def background_paint(view, event):
+        colors = getattr(view, '_ext_frontend_colors', None)
+        if not colors:
+            return old_background(view, event)
+        # Keep the host's scaled artwork cache, blur and micro-grain.
+        image = getattr(view, '_background_pixmap', None)
+        visible = getattr(view, '_background_enabled', False) and image is not None and not image.isNull()
+        if visible:
+            old_background(view, event)
+        gui = _qt()['QtGui']
+        p = gui.QPainter(view)
+        try:
+            tint = gui.QColor(colors['bg'])
+            if visible:
+                tint.setAlpha(46)
+            p.fillRect(view.rect(), tint)
+            p.fillRect(0, 0, 3, view.height(), gui.QColor(colors['accent']))
+        finally:
+            p.end()
+
+    def record_paint(view, event):
+        colors = getattr(getattr(view, '_panel', None), '_ext_frontend_colors', None)
+        if not colors:
+            return old_record(view, event)
+        qt = _qt()
+        gui, core, flags = qt['QtGui'], qt['QtCore'], qt['Qt']
+        g['_h87_prepare_ambient'](view)
+        p = gui.QPainter(view)
+        try:
+            p.setRenderHint(gui.QPainter.Antialiasing)
+            p.setRenderHint(gui.QPainter.SmoothPixmapTransform)
+            rect = core.QRectF(view.rect())
+            path = gui.QPainterPath()
+            path.addRoundedRect(rect, 18, 18)
+            p.setClipPath(path)
+            grad = gui.QLinearGradient(rect.topLeft(), rect.bottomRight())
+            for pos, key in ((0, 'nebula'), (.52, 'surface'), (1, 'bg')):
+                grad.setColorAt(pos, gui.QColor(colors[key]))
+            p.fillRect(rect, grad)
+            radius = max(32., min(66., (rect.height() - 18.) * .46))
+            center = core.QPointF(rect.right() - max(radius + 18., 58.), rect.center().y() + 2.)
+            glow = gui.QRadialGradient(center, radius * 2.35)
+            for pos, opacity in ((0, 116), (.46, 65), (1, 0)):
+                light = gui.QColor(colors['halo'])
+                light.setAlpha(opacity)
+                glow.setColorAt(pos, light)
+            p.fillRect(rect, glow)
+            p.setBrush(gui.QColor(colors['vinyl']))
+            p.setPen(gui.QPen(gui.QColor(colors['thumb']), 1.0))
+            p.drawEllipse(center, radius, radius)
+            started = getattr(view, '_h87_cover_started', 0.) or 0.
+            fade = 1.
+            if started:
+                t = (time.monotonic() - started) * 1000 / max(1, g['H87_COVER_FADE_MS'])
+                fade = 1. - (1. - min(1., max(0., t))) ** 3
+                if t >= 1.:
+                    view._h87_cover_started = 0.
+                    view._h87_prev_cover = gui.QPixmap()
+            angle = float(getattr(view, '_h87_angle', 0.) or 0.)
+            for attr, opacity in (('_h87_prev_cover', 1. - fade), ('_h87_cover', fade)):
+                cover = getattr(view, attr, None)
+                if cover is not None and opacity > 0:
+                    g['_h87_draw_record_cover'](p, cover, center, radius * .88, angle, opacity)
+            p.setBrush(flags.NoBrush)
+            groove = gui.QColor(colors['rose'])
+            for frac in (.48, .58, .68, .78, .88, .92, .96):
+                groove.setAlpha(24 if frac < .9 else 60)
+                p.setPen(gui.QPen(groove, 1.))
+                p.drawEllipse(center, radius * frac, radius * frac)
+            p.setPen(flags.NoPen)
+            for frac, key in ((.17, 'accent'), (.12, 'rose'), (.055, 'vinyl')):
+                p.setBrush(gui.QColor(colors[key]))
+                p.drawEllipse(center, radius * frac, radius * frac)
+        finally:
+            p.end()
+
+    def progress_paint(view, event):
+        colors = getattr(view._panel, '_ext_frontend_colors', None)
+        if not colors:
+            return old_progress(view, event)
+        qt = _qt()
+        gui = qt['QtGui']
+        p = gui.QPainter(view)
+        try:
+            p.setRenderHint(gui.QPainter.Antialiasing)
+            p.setPen(qt['Qt'].NoPen)
+            rect = qt['QtCore'].QRectF(0., 3., max(1., view.width()), 2.)
+            p.setBrush(gui.QColor(colors['track']))
+            p.drawRoundedRect(rect, 1., 1.)
+            if view._known and view._ratio > 0:
+                rect.setWidth(max(2., rect.width() * view._ratio))
+                grad = gui.QLinearGradient(rect.topLeft(), rect.topRight())
+                grad.setColorAt(0, gui.QColor(colors['accent']))
+                grad.setColorAt(1, gui.QColor(colors['rose']))
+                p.setBrush(gui.QBrush(grad))
+                p.drawRoundedRect(rect, 1., 1.)
+        finally:
+            p.end()
+
+    if callable(old_background):
+        g['_H95F2_BG_PAINT_PRE'] = background_paint
+    if callable(old_record) and callable(g.get('_h87_prepare_ambient')) and callable(g.get('_h87_draw_record_cover')):
+        g['_h87_ambient_paint'] = ambient.paintEvent = record_paint
+    if callable(old_progress):
+        progress.paintEvent = progress_paint
+
+
+def _install_palette_editor(panel, dlg, g, preview):
+    qt = _qt()
+    widgets, core, color = qt['QtWidgets'], qt['QtCore'], qt['QtGui'].QColor
+    layout = dlg.layout()
+    section = widgets.QLabel('配色方案', dlg)
+    section.setObjectName('h77PopupSection')
+    combo = widgets.QComboBox(dlg)
+    combo.setObjectName('h77PopupCombo')
+    combo.setToolTip('调整控制面板与唱片区配色，不改变桌面歌词。')
+    for key, (name, _) in _FRONTEND_THEMES.items():
+        combo.addItem(name, key)
+    combo.setCurrentIndex(combo.findData(g['_h87_frontend_theme'](panel)))
+    panel.h87_frontend_combo = combo
+    row = widgets.QHBoxLayout()
+    row.addWidget(section)
+    row.addStretch()
+    row.addWidget(combo)
+    layout.insertLayout(2, row)
+    editor = widgets.QFrame(dlg)
+    grid = widgets.QGridLayout(editor)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setSpacing(6)
+    layout.insertWidget(3, editor)
+    layout.insertWidget(4, g['_h77_popup_divider'](dlg))
+    buttons = {}
+
+    def refresh_swatches():
+        for key, button in buttons.items():
+            value = panel._ext_custom_palette[key]
+            button.setText(value)
+            button.setStyleSheet(
+                'QPushButton {background:%s; color:%s; border:1px solid rgba(160,150,175,130);'
+                'border-radius:6px; padding:5px; font-weight:600;}'
+                'QPushButton:hover {border-color:#E3A7B3;}' % (value, _palette_ink(color(value))))
+
+    def resize_popup():
+        editor.setVisible(combo.currentData() == 'custom')
+        layout.activate()
+        dlg.adjustSize()
+        anchor = getattr(getattr(panel, 'window_title_bar', None), 'background_btn', None)
+        if anchor is None:
+            return
+        point = anchor.mapToGlobal(core.QPoint(anchor.width(), anchor.height() + 5))
+        screen = widgets.QApplication.screenAt(point) or widgets.QApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry().adjusted(5, 5, -5, -5)
+        pos = core.QPoint(max(area.left(), min(point.x(), area.right()) - dlg.width()),
+                          max(area.top(), min(point.y(), area.bottom() - dlg.height())))
+        motion = getattr(dlg, '_h76_popup_move_anim', None)
+        if motion is not None and motion.state() == core.QAbstractAnimation.Running:
+            motion.setEndValue(pos)
+        else:
+            dlg.move(pos)
+
+    def commit(palette):
+        panel._ext_custom_palette = _validated_custom_palette(palette)
+        g['_h87_apply_frontend_theme'](panel, 'custom', True)
+        refresh_swatches()
+
+    def choose(key):
+        # A Qt.Popup otherwise closes itself (WA_DeleteOnClose) when the picker takes focus.
+        dlg.hide()
+        picker = widgets.QColorDialog(color(panel._ext_custom_palette[key]), panel)
+        picker.setWindowTitle('自定义配色')
+        picker.setOption(widgets.QColorDialog.DontUseNativeDialog, True)
+        timer = core.QTimer(picker)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: preview(panel, dict(panel._ext_custom_palette,
+                                                          **{key: picker.currentColor().name()})))
+
+        def changed(_color):
+            if not timer.isActive():
+                timer.start(80)
+
+        picker.currentColorChanged.connect(changed)
+        try:
+            accepted = picker.exec_() == widgets.QDialog.Accepted
+            timer.stop()
+            if accepted:
+                commit(dict(panel._ext_custom_palette, **{key: picker.selectedColor().name()}))
+            else:
+                preview(panel, panel._ext_custom_palette)
+        finally:
+            picker.deleteLater()
+            if panel.isVisible():
+                dlg.show()
+                resize_popup()
+
+    for i, (key, label) in enumerate((('bg', '主背景色'), ('surface', '卡片底色'),
+                                      ('accent', '主题强调色'), ('text', '主要文字色'))):
+        r, col = divmod(i, 2)
+        button = widgets.QPushButton(editor)
+        button.setToolTip('选择' + label)
+        button.clicked.connect(lambda checked=False, k=key: choose(k))
+        buttons[key] = button
+        grid.addWidget(widgets.QLabel(label, editor), r, col * 2)
+        grid.addWidget(button, r, col * 2 + 1)
+    reset = widgets.QPushButton('恢复封面默认', editor)
+    reset.clicked.connect(lambda: commit(_STARLIGHT_PALETTE))
+    grid.addWidget(reset, 2, 0, 1, 4)
+    refresh_swatches()
+
+    def switch(_index):
+        g['_h87_apply_frontend_theme'](panel, combo.currentData(), True)
+        resize_popup()
+
+    combo.currentIndexChanged.connect(switch)
+    # Host H95F3 tries to update the tooltip on future layout passes.
+    def forget_combo():
+        if getattr(panel, 'h87_frontend_combo', None) is combo:
+            panel.h87_frontend_combo = None
+
+    dlg.destroyed.connect(forget_combo)
+    resize_popup()
+
+
+def _patch_frontend_theme_and_shell(module_globals):
+    g = module_globals
+    panel_type = g.get('ControlPanel')
+    if panel_type is None or g.get('_ext_frontend_shell_patched'):
+        return
+    native_apply = g.get('_h87_apply_frontend_theme')
+    native_scale = g.get('_r3_apply_scaled_active_theme')
+    base_popup = g.get('_h87_interface_popup_pre')  # H77: scale and background only.
+    g['H87_FRONTEND_DEFAULT'] = 'starlight'
+    g['H95F3_LAYOUT_DEFAULT'] = g['H95F4_FRONTEND_DEFAULT'] = 'studio'
+
+    # Older initializers are captured by reference. Keep their raw two-way theme
+    # assignment from taking effect while the control panel is being constructed.
+    initializing = {}
+
+    def theme_of(panel):
+        if id(panel) in initializing:
+            return initializing[id(panel)]
+        return _frontend_theme_id(getattr(panel, '_h87_frontend_theme', None))
+
+    def read_settings():
+        try:
+            return g['load_all_config']().get('settings') or {}
+        except Exception as exc:
+            log('读取界面配色失败', exc=exc)
+            return {}
+
+    def persist(panel):
+        try:
+            data = g['load_all_config']()
+            settings = data.setdefault('settings', {})
+            values = dict(h87_frontend_theme=theme_of(panel),
+                          ext_custom_palette=_validated_custom_palette(panel._ext_custom_palette),
+                          h95f4_frontend_version='studio', h95f3_frontend_layout='studio')
+            if any(settings.get(k) != v for k, v in values.items()):
+                settings.update(values)
+                g['_write_config_dict_atomic'](data)
+        except Exception as exc:
+            log('保存界面配色失败', exc=exc)
+
+    def modern_shell(panel):
+        panel._h95f3_frontend_layout = panel._h95f4_frontend_version = 'studio'
+        for name in ('h95f3_layout_card', 'h95f4_legacy_header', 'h95f4_frontend_combo'):
+            widget = getattr(panel, name, None)
+            if widget is not None:
+                widget.setProperty('h75SearchIgnore', True)
+                widget.hide()
+        bar = getattr(panel, 'window_title_bar', None)
+        if getattr(bar, 'build', None) is not None:
+            bar.build.setText('v' + PROJECT_RELEASE_VERSION)
+            bar.build.setToolTip(_FRONTEND_THEMES[theme_of(panel)][0])
+        if getattr(bar, 'background_btn', None) is not None:
+            bar.background_btn.setToolTip(_INTERFACE_TOOLTIP)
+        combo = getattr(panel, 'h87_frontend_combo', None)
+        if combo is not None:
+            combo.setToolTip('调整控制面板与唱片区配色，不改变桌面歌词。')
+
+    def studio_only(original):
+        @functools.wraps(original)
+        def apply_studio(panel, mode=None, save=False):
+            result = original(panel, 'studio', save)
+            modern_shell(panel)
+            return result
+        return apply_studio
+
+    for key in ('_h95f3_apply_layout', '_h95f4_apply_frontend'):
+        if callable(g.get(key)):
+            g[key] = studio_only(g[key])
+    g['_h95f4_frontend_value'] = g['_h95f3_layout_value'] = lambda panel: 'studio'
+    g['_h95f3_install_layout_card'] = g['_h95f4_install_legacy_header'] = lambda panel: None
+    g['_h87_frontend_theme'] = theme_of
+    _patch_palette_painters(g)
+
+    def paint_colors(panel, colors):
+        panel._ext_frontend_colors = colors
+        bg = getattr(panel, 'panel_background', None)
+        if bg is not None:
+            bg._ext_frontend_colors = colors
+            bg.update()
+        for key in ('h79_hero_ambient', 'h87_hero_progress'):
+            widget = getattr(panel, key, None)
+            if widget is not None:
+                widget.update()
+
+    def preview(panel, palette):
+        # Build from the unscaled baseline on every pass, never from the last scaled QSS.
+        base = getattr(panel, '_h87_base_stylesheet', None)
+        if base is None:
+            base = getattr(panel, '_default_stylesheet', '') or ''
+        layers = ('STUDIO_QSS', 'H88_STUDIO_QSS', 'H89_STUDIO_QSS', 'H95F3_LAYOUT_QSS',
+                  'H95F4_QSS', 'H95F4F2_QSS', 'H95F4F3_CHROME_QSS', 'H95F6_MODERN_GLASS_QSS',
+                  'H95F7_MODERN_GLASS_QSS', 'R23_QSS')
+        css = base + ''.join(g.get(key) or '' for key in layers) + _build_palette_qss(palette)
+        panel._r3_unscaled_theme_stylesheet = css
+        scale = g.get('_r3_scale_stylesheet')
+        if callable(scale):
+            css = scale(css, float(getattr(panel, '_h12_ui_scale_pct', 100) or 100) / 100.)
+        paint_colors(panel, _frontend_colors(palette))
+        if panel.styleSheet() != css:
+            panel.setStyleSheet(css)
+
+    def apply(panel, theme=None, save=False):
+        selected = initializing.get(id(panel)) or _frontend_theme_id(theme if theme is not None else theme_of(panel))
+        if not hasattr(panel, '_ext_custom_palette'):
+            panel._ext_custom_palette = _validated_custom_palette(read_settings().get('ext_custom_palette'))
+        panel._h87_frontend_theme = selected
+        if selected in ('custom', 'starlight'):
+            preview(panel, panel._ext_custom_palette if selected == 'custom' else _STARLIGHT_PALETTE)
+            if hasattr(panel, 'main_tabs') and callable(g.get('_h78_move_nav_indicator')):
+                g['QTimer'].singleShot(0, lambda: g['_h78_move_nav_indicator'](panel, panel.main_tabs.currentIndex(), False))
+            if callable(g.get('_h87_refresh_page_snapshot')):
+                g['_h87_refresh_page_snapshot'](panel)
+        else:
+            paint_colors(panel, None)
+            if callable(native_apply):
+                native_apply(panel, selected, False)
+        modern_shell(panel)
+        if save:
+            persist(panel)
+        return selected
+
+    def restore(panel):
+        settings = read_settings()
+        panel._ext_custom_palette = _validated_custom_palette(settings.get('ext_custom_palette'))
+        apply(panel, _frontend_theme_id(settings.get('h87_frontend_theme')))
+        return True
+
+    def scaled_theme(panel):
+        if not hasattr(panel, '_h87_frontend_theme'):
+            return
+        if theme_of(panel) in ('studio', 'classic') and callable(native_scale):
+            result = native_scale(panel)
+            modern_shell(panel)
+            return result
+        apply(panel, theme_of(panel))
+
+    g['_h87_apply_frontend_theme'] = apply
+    g['_h93_restore_persisted_frontend_theme'] = restore
+    g['_r3_apply_scaled_active_theme'] = scaled_theme
+
+    # H88 saved H87's initializer by reference. Intercept its one hard-coded initial
+    # theme selection, retaining the host artwork workers, progress widget and timers.
+    old_h87 = g.get('_h87_control_init')
+    if callable(old_h87):
+        @functools.wraps(old_h87)
+        def init_h87(panel, *args, **kwargs):
+            initializing[id(panel)] = _frontend_theme_id(read_settings().get('h87_frontend_theme'))
+            try:
+                return old_h87(panel, *args, **kwargs)
+            finally:
+                initializing.pop(id(panel), None)
+
+        if g.get('_h88_control_init_pre') is old_h87:
+            g['_h88_control_init_pre'] = init_h87
+        g['_h87_control_init'] = init_h87
+
+    original_save = g.get('save_all_config')
+    if callable(original_save):
+        @functools.wraps(original_save)
+        def save_all_config(panel, *args, **kwargs):
+            result = original_save(panel, *args, **kwargs)
+            if hasattr(panel, '_ext_custom_palette'):
+                persist(panel)
+            return result
+        g['save_all_config'] = save_all_config
+
+    def show_popup(panel):
+        try:
+            base_popup(panel)
+            dlg = getattr(panel, '_h73_background_popup', None)
+            if dlg is not None and not dlg.property('extPaletteInstalled'):
+                dlg.setProperty('extPaletteInstalled', True)
+                _install_palette_editor(panel, dlg, g, preview)
+        except Exception as exc:
+            log('界面配色面板安装失败', exc=exc)
+
+    if callable(base_popup):
+        for name in ('_h77_show_interface_popup', '_h87_show_interface_popup',
+                     '_h95f3_show_interface_popup', '_h95f4_show_interface_popup'):
+            g[name] = show_popup
+        panel_type._h73_show_background_popup = show_popup
+
+    original_init = panel_type.__init__
+
+    @functools.wraps(original_init)
+    def init(panel, *args, **kwargs):
+        # Migrate before H95F3 reads the legacy flag and changes the hero height.
+        try:
+            data = g['load_all_config']()
+            settings = data.get('settings') or {}
+            if any(str(settings.get(k)).lower() == 'legacy'
+                   for k in ('h95f3_frontend_layout', 'h95f4_frontend_version')):
+                settings.update(h95f3_frontend_layout='studio', h95f4_frontend_version='studio')
+                g['_write_config_dict_atomic'](data)
+        except Exception as exc:
+            log('新版布局配置迁移失败', exc=exc)
+        original_init(panel, *args, **kwargs)
+        try:
+            if callable(base_popup):
+                panel._h73_show_background_popup = lambda: show_popup(panel)
+            restore(panel)
+        except Exception as exc:
+            log('启动配色恢复失败', exc=exc)
+
+    panel_type.__init__ = init
+    g['_ext_frontend_shell_patched'] = True
+
+
+# Desktop lyric capture protection. Never change the host's saved output mode.
+def _screenshot_options(raw):
+    value = raw.get('enabled') if isinstance(raw, dict) else None
+    return {'enabled': value if isinstance(value, bool) else True}
+
+
+def screenshot_auto_hide_cfg():
+    return _screenshot_options(_load_raw_settings().get('screenshot_auto_hide'))
+
+
+def save_screenshot_auto_hide_cfg(enabled=True):
+    saved = save_ext_settings({'screenshot_auto_hide': {'enabled': bool(enabled)}})
+    return _screenshot_options(saved['screenshot_auto_hide'])
+
+
+def _screenshot_affinity(window, exclude):
+    if os.name != 'nt' or sys.getwindowsversion().build < 19041:
+        return False
+    try:
+        import ctypes
+        hwnd = int(window.winId())
+        return bool(hwnd and ctypes.windll.user32.SetWindowDisplayAffinity(
+            ctypes.c_void_p(hwnd), 0x11 if exclude else 0))
+    except (AttributeError, OSError, RuntimeError, ValueError):
+        return False
+
+
+_CAPTURE_TOOLS = frozenset((
+    'screenclippinghost.exe', 'snippingtool.exe', 'snipaste.exe', 'pixpin.exe',
+    'sharex.exe', 'fscapture.exe', 'greenshot.exe', 'flameshot.exe', 'lightshot.exe',
+    'picpick.exe', 'qqscreenshot.exe', 'wechatscreenshot.exe',
+))
+_CAPTURE_CHAT = frozenset((
+    'qq.exe', 'tim.exe', 'wechat.exe', 'weixin.exe', 'wxwork.exe', 'wecom.exe',
+    'dingtalk.exe', 'feishu.exe', 'lark.exe',
+))
+_CAPTURE_CLASS = re.compile(
+    r'screenshot|screencapture|screenclip|screengrab|snippingoverlay|'
+    r'captureoverlay|capturemask|regioncapture|snapshotwnd|snapperwindow', re.I)
+
+
+def _is_screenshot_overlay(process, cls, fullscreen, titled, style, ex_style, foreground):
+    """A process name or a fullscreen window on its own is insufficient."""
+    name = process.casefold()
+    if name not in _CAPTURE_TOOLS and name not in _CAPTURE_CHAT:
+        return False
+    topmost = bool(ex_style & 0x00000008)
+    if not foreground and not topmost:
+        return False
+    if (style & 0x00C00000) == 0x00C00000:  # WS_CAPTION, including maximized editors
+        return False
+    explicit = bool(_CAPTURE_CLASS.search(cls))
+    if name in _CAPTURE_CHAT:
+        # Chat, calls and video players can also be fullscreen. Only accept a
+        # capture-specific class or an untitled topmost tool overlay.
+        return explicit or (fullscreen and not titled and topmost
+                            and bool(ex_style & 0x00000080)  # WS_EX_TOOLWINDOW
+                            and not re.search(r'video|player|call|meeting|chat|chrome_widget', cls, re.I))
+    if name == 'snippingtool.exe':
+        return fullscreen and (not titled or explicit)
+    if name in ('screenclippinghost.exe', 'qqscreenshot.exe', 'wechatscreenshot.exe'):
+        return fullscreen or explicit or (foreground and not titled)
+    return fullscreen and (not titled or explicit or topmost)
+
+
+@functools.lru_cache(maxsize=64)
+def _screenshot_process(pid, time_bucket):
+    """Bound the lifetime of cached identities in case Windows reuses the PID."""
+    import ctypes
+    from ctypes import wintypes as w
+    kernel = ctypes.windll.kernel32
+    # Indexing creates a private function object, leaving the host's ctypes signatures alone.
+    open_process = kernel['OpenProcess']
+    open_process.restype = w.HANDLE
+    handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ''
+    try:
+        path = ctypes.create_unicode_buffer(1024)
+        size = w.DWORD(len(path))
+        if kernel.QueryFullProcessImageNameW(w.HANDLE(handle), 0, path, ctypes.byref(size)):
+            return os.path.basename(path.value).casefold()
+        return ''
+    finally:
+        kernel.CloseHandle(w.HANDLE(handle))
+
+
+class _ScreenshotDetector:
+    """Poll only the foreground and a bounded prefix of topmost windows."""
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes as w
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [('size', w.DWORD), ('monitor', w.RECT), ('work', w.RECT), ('flags', w.DWORD)]
+
+        self.api = _splayer_ai_load_win32()
+        self.user = ctypes.windll.user32
+        self.foreground = self.user['GetForegroundWindow']
+        self.first = self.user['GetTopWindow']
+        self.monitor = self.user['MonitorFromWindow']
+        self.foreground.restype = self.first.restype = self.monitor.restype = w.HANDLE
+        self.info = MonitorInfo()
+        self.info.size = ctypes.sizeof(self.info)
+        self.pid = w.DWORD()
+        self.rect = w.RECT()
+        self.cls = ctypes.create_unicode_buffer(256)
+        self.cloaked = w.DWORD()
+
+    def _matches(self, hwnd, foreground, bucket):
+        import ctypes
+        api = self.api
+        if not hwnd or not api.visible(hwnd) or api.iconic(hwnd):
+            return False
+        if not api.get_pid(hwnd, ctypes.byref(self.pid)) or self.pid.value == os.getpid():
+            return False
+        process = _screenshot_process(self.pid.value, bucket)
+        if process not in _CAPTURE_TOOLS and process not in _CAPTURE_CHAT:
+            return False
+        if api.dwm_get and api.dwm_get(hwnd, 14, ctypes.byref(self.cloaked), 4) == 0 and self.cloaked.value:
+            return False  # DWMWA_CLOAKED
+        if not api.get_class(hwnd, self.cls, len(self.cls)) or not api.get_rect(hwnd, ctypes.byref(self.rect)):
+            return False
+        handle = ctypes.c_void_p(hwnd)
+        mon = self.monitor(handle, 2)
+        if not mon or not self.user.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(self.info)):
+            return False
+        rect, screen = self.rect, self.info.monitor
+        full = (rect.left <= screen.left + 3 and rect.top <= screen.top + 3
+                and rect.right >= screen.right - 3 and rect.bottom >= screen.bottom - 3)
+        return _is_screenshot_overlay(process, self.cls.value, full,
+                                      self.user.GetWindowTextLengthW(handle) > 0,
+                                      api.get_style(hwnd, -16), api.get_style(hwnd, -20), foreground)
+
+    def overlay(self, now):
+        if not self.api:
+            return False
+        bucket = int(now // 5)
+        foreground = self.foreground()
+        if self._matches(foreground, True, bucket):
+            return True
+        # Some tools intentionally create a non-activating selection overlay.
+        hwnd = self.first(None)
+        for _ in range(8):
+            if not hwnd or not self.api.get_style(hwnd, -20) & 8:
+                break
+            if hwnd != foreground and self._matches(hwnd, False, bucket):
+                return True
+            hwnd = self.api.get_window(hwnd, 2)  # GW_HWNDNEXT
+        return False
+
+
+class _ScreenshotGuard:
+    """All state transitions, including deferred shows, run on the panel's Qt thread."""
+    def __init__(self, panel, host):
+        self.panel = _weak(panel)
+        self.host = host
+        self.enabled = self.active = self.closed = False
+        self.hidden = self.pending = self.cancelled = False
+        self.until = 0.0
+        self.timer = self.detector = None
+        self.affinity_ok = None
+
+    def apply_affinity(self):
+        panel = _deref(self.panel)
+        if panel is not None and self.enabled and not self.closed:
+            ok = _screenshot_affinity(panel.lyric_window, True)
+            if not ok and self.affinity_ok is not False:
+                log('截屏捕获排除不可用，保留截屏临时隐藏')
+            self.affinity_ok = ok
+
+    def enable(self, enabled):
+        panel = _deref(self.panel)
+        if self.closed or panel is None or self.enabled == enabled:
+            return
+        self.enabled = enabled
+        if not enabled:
+            if self.timer is not None:
+                self.timer.stop()
+            self.finish()
+            if getattr(panel, '_h13_window_mode', 'normal') != 'exclude':
+                _screenshot_affinity(panel.lyric_window, False)
+            self.affinity_ok = None
+            return
+        self.apply_affinity()
+        if os.name != 'nt':
+            return
+        if self.timer is None:
+            self.detector = _ScreenshotDetector()
+            self.timer = self.host['QTimer'](panel)
+            self.timer.setInterval(125)
+            self.timer.timeout.connect(_safe_slot(self.poll))
+        self.timer.start()
+        self.poll()
+
+    def shutdown(self):
+        self.closed = True
+        self.enabled = self.active = self.hidden = self.pending = False
+        if self.timer is not None:
+            self.timer.stop()
+
+    def poll(self):
+        if not self.enabled or self.closed:
+            return
+        now = time.monotonic()
+        key = bool(self.detector.user.GetAsyncKeyState(0x2C) & 0x8001)
+        try:
+            overlay = self.detector.overlay(now)
+        except (OSError, AttributeError, ValueError):
+            overlay = False
+        self.observe(now, overlay, key)
+
+    def observe(self, now, overlay, print_screen=False):
+        panel = _deref(self.panel)
+        if panel is None or getattr(panel, '_quitting', False):
+            self.shutdown()
+            return
+        if not self.enabled or self.closed:
+            return
+        if print_screen:
+            self.until = max(self.until, now + 0.70)
+        if overlay:
+            self.until = max(self.until, now + 0.25)
+        if now >= self.until:
+            self.finish()
+            return
+        self.active = True
+        window = panel.lyric_window
+        if window.isVisible():
+            self.hidden = not self.cancelled
+            window.hide()
+
+    def cancel(self):
+        # The original stop can itself cause a refresh. Ignore those shows too.
+        self.cancelled = self.active
+        self.hidden = self.pending = False
+
+    def defer_show(self):
+        if not self.active:
+            return False
+        if not self.cancelled:
+            self.pending = True
+        return True
+
+    def finish(self):
+        panel = _deref(self.panel)
+        restore = (self.active and not self.cancelled and not self.closed and panel is not None
+                   and not getattr(panel, '_quitting', False)
+                   and (self.pending or (self.hidden and getattr(panel, '_is_started', False))))
+        self.active = self.hidden = self.pending = self.cancelled = False
+        self.until = 0.0
+        if restore:
+            window = panel.lyric_window
+            window.show()
+            self.apply_affinity()
+            topmost = self.host.get('_h85_set_topmost')
+            if callable(topmost):
+                _SPLAYER_TOPMOST_COOLDOWN.pop(int(window.winId()), None)
+                topmost(window, 'screenshot-end')
+
+
+def _install_screenshot_checkbox(panel, guard):
+    for name in ('h75_output_mode_combo', 'h12_capture_combo'):
+        combo = getattr(panel, name, None)
+        if combo is None:
+            continue
+        card = combo.parentWidget()
+        layout = card.layout() if card is not None else None
+        if layout is None or not hasattr(layout, 'insertWidget'):
+            continue
+        # H75 uses a nested horizontal field row inside the vertical settings card.
+        row, index = _layout_slot(combo)
+        if row is not layout:
+            index = next((i for i in range(layout.count()) if layout.itemAt(i).layout() is row), -1)
+        if index < 0:
+            continue
+        check = _qt()['QtWidgets'].QCheckBox('截屏自动关词', card)
+        check.setToolTip('截屏时自动临时隐藏桌面歌词并排除截图画面，截屏结束后自动恢复。')
+        check.setChecked(guard.enabled)
+        layout.insertWidget(index + 1, check)
+        panel._ext_screenshot_auto_hide_check = check
+        cache = getattr(panel, '_h85_search_text_cache', None)
+        if isinstance(cache, dict):
+            cache.pop(id(card), None)
+
+        def toggled(enabled):
+            try:
+                save_screenshot_auto_hide_cfg(enabled=enabled)
+            except Exception as exc:
+                blocked = check.blockSignals(True)
+                try:
+                    check.setChecked(guard.enabled)
+                finally:
+                    check.blockSignals(blocked)
+                _settings_save_failed(panel, '截屏自动关词', exc)
+                return
+            guard.enable(bool(enabled))
+
+        check.toggled.connect(_safe_slot(toggled))
+        return True
+    return False
+
+
+def _patch_screenshot_auto_hide(module_globals):
+    panel_cls = module_globals.get('ControlPanel')
+    window_cls = module_globals.get('LyricWindow')
+    if panel_cls is None or window_cls is None:
+        return False
+    if getattr(panel_cls, '_ext_screenshot_patched', False):
+        return True
+
+    init = panel_cls.__init__
+    show = window_cls.show
+    show_event = window_cls.showEvent
+    stop = panel_cls.stop
+    close = panel_cls.closeEvent
+
+    @functools.wraps(init)
+    def panel_init(panel, *args, **kwargs):
+        init(panel, *args, **kwargs)
+        try:
+            guard = _ScreenshotGuard(panel, module_globals)
+            panel._ext_screenshot_guard = panel.lyric_window._ext_screenshot_guard = guard
+            panel.destroyed.connect(_safe_slot(guard.shutdown))
+            guard.enable(screenshot_auto_hide_cfg()['enabled'])
+            if not _install_screenshot_checkbox(panel, guard):
+                log('未找到截屏自动关词设置位置')
+        except Exception as exc:
+            log('截屏自动关词初始化失败', exc=exc)
+
+    @functools.wraps(show)
+    def show_window(window, *args, **kwargs):
+        guard = getattr(window, '_ext_screenshot_guard', None)
+        if guard is not None and guard.defer_show():
+            return
+        return show(window, *args, **kwargs)
+
+    @functools.wraps(show_event)
+    def shown(window, event):
+        result = show_event(window, event)
+        guard = getattr(window, '_ext_screenshot_guard', None)
+        if guard is not None:
+            guard.apply_affinity()
+            if guard.defer_show():  # Native visibility changes can bypass Python show().
+                window.hide()
+        return result
+
+    @functools.wraps(stop)
+    def stopped(panel, checked=False):
+        guard = getattr(panel, '_ext_screenshot_guard', None)
+        if guard is not None:
+            guard.cancel()
+        # QAction.triggered(bool) may supply a checked flag. The host takes no arguments.
+        return stop(panel)
+
+    @functools.wraps(close)
+    def closed(panel, event):
+        result = close(panel, event)
+        guard = getattr(panel, '_ext_screenshot_guard', None)
+        # A close-to-tray event is ignored and lyrics keep running.
+        if guard is not None and (getattr(panel, '_quitting', False) or event.isAccepted()):
+            guard.shutdown()
+        return result
+
+    exit_app = getattr(panel_cls, '_exit_app', None)
+    if callable(exit_app):
+        @functools.wraps(exit_app)
+        def quitting(panel, checked=False):
+            guard = getattr(panel, '_ext_screenshot_guard', None)
+            if guard is not None:
+                guard.shutdown()
+            return exit_app(panel)
+
+        panel_cls._exit_app = quitting
+
+    def wrap_host(name, topmost=False):
+        original = module_globals.get(name)
+        if not callable(original):
+            return
+
+        @functools.wraps(original)
+        def wrapped(*args, **kwargs):
+            target = args[0] if args else kwargs.get('panel', kwargs.get('window'))
+            guard = getattr(target, '_ext_screenshot_guard', None)
+            if topmost and guard is not None and guard.active:
+                return False
+            result = original(*args, **kwargs)
+            if not topmost and guard is not None:
+                guard.apply_affinity()
+            return result
+
+        module_globals[name] = wrapped
+
+    panel_cls.__init__, panel_cls.stop, panel_cls.closeEvent = panel_init, stopped, closed
+    window_cls.show, window_cls.showEvent = show_window, shown
+    wrap_host('_h12_set_capture')
+    wrap_host('_h13_set_window_mode')
+    wrap_host('_h85_set_topmost', topmost=True)
+    wrap_host('_h85_topmost_tick', topmost=True)
+    panel_cls._ext_screenshot_patched = True
+    return True
+
+
+PROJECT_RELEASE_VERSION = '1.9.3-beta2'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'
@@ -17803,6 +18776,18 @@ def _project_version_key(value):
         return base + (1, 0)
     # Release candidates sort after betas and before the final release.
     return base + (0, number + (1_000_000 if stage.lower() == 'rc' else 0))
+
+
+def _project_same_line_stable(remote_version, current_version):
+    remote, current = map(_project_version_key, (remote_version, current_version))
+    return (any(current) and current[4] == 0 and remote[4] == 1
+            and remote[:4] == current[:4])
+
+
+def _project_is_newer_release(remote_version, current_version):
+    # Keep the existing total ordering for installer cleanup and stable clients.
+    return (not _project_same_line_stable(remote_version, current_version)
+            and _project_version_key(remote_version) > _project_version_key(current_version))
 
 
 _PROJECT_UPDATE_IO_LOCK = threading.Lock()
@@ -18007,12 +18992,31 @@ def _patch_project_updater(module_globals):
         @functools.wraps(original)
         def release_candidate(*args, **kwargs):
             result = original(*args, **kwargs)
-            if isinstance(result, dict) and not str(result.get('page_url') or '').strip():
-                result['page_url'] = PROJECT_RELEASES_PAGE_URL
+            if isinstance(result, dict):
+                version = result.get('version')
+                result['same_line_stable'] = _project_same_line_stable(version, PROJECT_RELEASE_VERSION)
+                result['newer'] = _project_is_newer_release(version, PROJECT_RELEASE_VERSION)
+                if not str(result.get('page_url') or '').strip():
+                    result['page_url'] = PROJECT_RELEASES_PAGE_URL
             return result
 
         release_candidate._ext_project_update = True
         module_globals['_h15_release_candidate'] = release_candidate
+
+    original_status = module_globals.get('_h15_update_status')
+    if callable(original_status) and not getattr(original_status, '_ext_project_update', False):
+        @functools.wraps(original_status)
+        def update_status(candidate):
+            if isinstance(candidate, dict) and candidate.get('same_line_stable') and not candidate.get('newer'):
+                version = str(candidate.get('version') or '').strip().lstrip('vV')
+                notes = str(candidate.get('notes') or '').strip()
+                message = (f'当前版本：{PROJECT_RELEASE_VERSION}\n'
+                           f'当前为抢先体验版，已包含同版本正式版（v{version}）更新及体验功能，无需回退安装正式版。')
+                return message + ('\n\n更新内容：\n' + notes if notes else '')
+            return original_status(candidate)
+
+        update_status._ext_project_update = True
+        module_globals['_h15_update_status'] = update_status
 
     panel_cls = module_globals.get('ControlPanel')
     if panel_cls is None:
@@ -18214,6 +19218,15 @@ def install(module_globals):
             _patch_project_updater(module_globals)
         except Exception as exc:
             log('项目更新接口安装失败', exc=exc)
+        try:
+            _patch_frontend_theme_and_shell(module_globals)
+        except Exception as exc:
+            log('前端配色与界面安装失败', exc=exc)
+        try:
+            _STATE['screenshot_patch'] = bool(_patch_screenshot_auto_hide(module_globals))
+        except Exception as exc:
+            _STATE['screenshot_patch'] = False
+            log('截屏自动关词安装失败', exc=exc)
         engine = module_globals.get('LyricSearchEngine')
         if engine is not None:
             try:
@@ -18259,4 +19272,5 @@ def status():
                               'parser': bool(_STATE.get('vocalizations_parser')),
                               'ui': bool(_STATE.get('vocalizations_ui'))},
             'climax_fx': climax_fx_status(),
+            'screenshot_auto_hide': screenshot_auto_hide_cfg(),
             'named_fonts': named_fonts_path(), 'log': log_path()}
