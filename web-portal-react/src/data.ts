@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.2'
+export const pcVersion = '1.9.3'
 export const pcBetaVersion = '1.9.3-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
@@ -35,13 +35,22 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.2.zip', size: '204.1 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.2_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.3.zip', size: '204.1 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.3_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-16', title: '软件内更新进度、版本显示与自动清理旧安装包',
+    version: pcVersion, date: '2026-12-19', title: '稳定性、配置安全与多源/AI 联动修复',
+    notes: [
+      'AI 歌词回传保护：遇到用户手动编辑或未登记的同名 TTML 文件会自动另存，保留原件不被覆盖。',
+      '配置与整合包安全升级：兼容 UTF-8 BOM 配置，文件损坏时拒绝覆写并提示；保留较新版、手改版或自定义文件名的 SPlayer 插件与原有歌词目录。',
+      '多源搜词与 L1 缓存修复：按曲目 ID / 逐字 / 双语 / 混合顺序隔离缓存并在跨线程命中时恢复元数据；修复网易云混合词源命中 QQ 音乐或酷狗被拒收、QQ 时长容差与纯音乐标记丢失及 SPlayer 直连同名异曲误配问题。',
+      'AI 助手 v1.5.1 与双语 TTML 导入优化：乐评、翻译与氛围过滤缓存按平台隔离，修复启动竞态丢首首歌词；双语 TTML 清晰分隔原文、译文、罗马音及嵌套和声译文，保留纯和声行；修复退出时 AI 悬浮入口重复清理异常。',
+    ],
+  },
+  {
+    version: '1.9.2', date: '2026-12-16', title: '软件内更新进度、版本显示与自动清理旧安装包',
     notes: [
       '修正设置页「更新」卡片静态版本号显示，与当前发布版本保持同步。',
       '在软件内下载安装包时实时展示已下载体积（MB）与百分比进度，完成后自动校验 SHA-256 并拉起安装向导。',

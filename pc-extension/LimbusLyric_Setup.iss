@@ -1,16 +1,16 @@
-; LimbusLyric installer - fast-glyph + H96 extension (named fonts / same-title guard / source failover)
+﻿; LimbusLyric installer - fast-glyph + H96 extension (named fonts / same-title guard / source failover)
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.18.1"
-#define MyReleaseVersion "1.9.1"
-#define MyAiVersion "1.5.0"
+#define MyExtVersion "1.18.2"
+#define MyReleaseVersion "1.9.3"
+#define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
 #define MyAppExeName "LimbusLyric.exe"
-#define PayloadDir "D:\巴士提词器\LimbusLyric_src_opt\build\payload\LimbusLyric"
-#define OutDir "D:\巴士提词器\LimbusLyric_src_opt\build\release"
-#define SetupIcon "D:\巴士提词器\LimbusLyric_src_opt\src137\xiaofen.ico"
+#define PayloadDir SourcePath + "..\payload\LimbusLyric"
+#define OutDir SourcePath + "..\..\release"
+#define SetupIcon SourcePath + "..\..\src137\xiaofen.ico"
 
 [Setup]
 AppId={{44D0F2D8-2C7B-4B24-91E6-911CBA2CB4C7}
@@ -25,7 +25,7 @@ DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=LimbusLyric_Setup_{#MyAppVersion}_{#MyBuildTag}_{#MyExtVersion}_AI_{#MyReleaseVersion}
+OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.3
 SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
@@ -42,7 +42,7 @@ VersionInfoVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=LimbusLyric 安装程序（H96 扩展 {#MyExtVersion}）
-VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyReleaseVersion}
 
 [Languages]
 ; Inno Setup ships no Simplified Chinese .isl; keep the previous release workaround and

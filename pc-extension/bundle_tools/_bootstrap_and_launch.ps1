@@ -23,6 +23,15 @@ function Write-Warn([string]$msg) {
     Write-Host "[!] $msg" -ForegroundColor Yellow
 }
 
+function Read-JsonObject([string]$Path) {
+    $raw = [IO.File]::ReadAllText($Path, $utf8NoBom)
+    # ConvertFrom-Json may unwrap a single-element array in the pipeline.
+    if (-not $raw.TrimStart().StartsWith('{')) { throw 'JSON 顶层必须是对象。' }
+    $obj = $raw | ConvertFrom-Json -ErrorAction Stop
+    if ($obj -isnot [PSCustomObject]) { throw 'JSON 顶层必须是对象。' }
+    return $obj
+}
+
 function Write-JsonAtomic([string]$Path, $Object) {
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $dir)) {
@@ -31,7 +40,17 @@ function Write-JsonAtomic([string]$Path, $Object) {
     $json = ($Object | ConvertTo-Json -Depth 32)
     $tmp = $Path + ".tmp." + $PID
     [System.IO.File]::WriteAllText($tmp, $json + "`n", $utf8NoBom)
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    try {
+        if ([IO.File]::Exists($Path)) {
+            $backup = $tmp + '.prev'
+            [IO.File]::Replace($tmp, $Path, $backup)
+            try { [IO.File]::Delete($backup) } catch { Write-Warn '保留了上次配置备份。' }
+        } else {
+            [IO.File]::Move($tmp, $Path)
+        }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
 }
 
 function Get-FileSha1Hex([string]$Path) {
@@ -94,7 +113,7 @@ $lmExe = Join-Path $bundleRoot 'LimbusLyric\LimbusLyric.exe'
 $pluginsSrcDir = Join-Path $bundleRoot 'LimbusLyric\plugins'
 
 Write-Host '============================================================' -ForegroundColor Cyan
-Write-Host '  巴士提词器 + SPlayer-Next AI 整合包 · 一键初始化与启动' -ForegroundColor Cyan
+Write-Host '  巴士提词器 + SPlayer-Next AI 整合包 v1.9.3 · 一键初始化与启动' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
 Write-Host ''
 
@@ -128,7 +147,7 @@ foreach ($d in @($limbusDataDir, $splayerLyricsDir, $limbusLogsDir)) {
 }
 Write-Step "已准备本地双语歌词目录：$splayerLyricsDir"
 
-# 2. Install/upgrade both SPlayer-Next plugins cleanly (bridge v1.2.0 + AI assistant v1.5.0)
+# 2. Install/upgrade both SPlayer-Next plugins cleanly (bridge v1.2.0 + AI assistant v1.5.1)
 $spAppData = Join-Path $appData 'SPlayer-Next\app-data'
 $spPluginsDir = Join-Path $spAppData 'plugins'
 $spScriptsDir = Join-Path $spPluginsDir 'scripts'
@@ -140,11 +159,14 @@ $manifestPath = Join-Path $spPluginsDir 'manifest.json'
 $manifestObj = $null
 if (Test-Path -LiteralPath $manifestPath) {
     try {
-        $manifestObj = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom) | ConvertFrom-Json
+        $manifestObj = Read-JsonObject $manifestPath
     } catch {
-        Copy-Item -LiteralPath $manifestPath -Destination ($manifestPath + '.corrupt.bak') -Force
-        $manifestObj = $null
+        throw '现有插件清单无法读取。已保留清单及插件，请检查 manifest.json 后重试。'
     }
+}
+if ((Test-Path -LiteralPath $manifestPath) -and ($manifestObj -isnot [PSCustomObject] -or
+    ($null -ne $manifestObj.plugins -and $manifestObj.plugins -isnot [PSCustomObject]))) {
+    throw '插件清单格式异常，未修改插件。'
 }
 if ($null -eq $manifestObj) {
     $manifestObj = [PSCustomObject]@{ version = 1; plugins = [PSCustomObject]@{} }
@@ -160,26 +182,71 @@ $pluginSpecs = @(
     @{ Src = 'limbus-lyric-bridge.js'; Dest = 'limbus.lyric.bridge.js' },
     @{ Src = 'limbus-ai-assistant.js'; Dest = 'limbus.ai.assistant.js' }
 )
-foreach ($spec in $pluginSpecs) {
-    $srcPath = Join-Path $pluginsSrcDir $spec.Src
-    if (-not (Test-Path -LiteralPath $srcPath)) {
-        Write-Warn "未找到内置插件文件：$srcPath"
-        continue
-    }
-    $dstPath = Join-Path $spScriptsDir $spec.Dest
-    Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
-    $entry = Parse-PluginHeader -SourcePath $srcPath -DestFileName $spec.Dest
-    $pidKey = $entry.id
-    if ($null -ne $pluginsMap.PSObject.Properties[$pidKey]) {
-        $existingEntry = $pluginsMap.$pidKey
-        if ($null -ne $existingEntry.PSObject.Properties['installedAt'] -and $existingEntry.installedAt) {
-            $entry.installedAt = $existingEntry.installedAt
+$rollback = @()
+try {
+    foreach ($spec in $pluginSpecs) {
+        $srcPath = Join-Path $pluginsSrcDir $spec.Src
+        $dstPath = Join-Path $spScriptsDir $spec.Dest
+        $entry = Parse-PluginHeader -SourcePath $srcPath -DestFileName $spec.Dest
+        $pidKey = $entry.id
+        if (($pidKey + '.js') -ne $spec.Dest) { throw '插件标识与文件名不符。' }
+        $existing = $pluginsMap.$pidKey
+        if ($null -ne $existing) {
+            try {
+                $newer = [version]$existing.version -gt [version]$entry.version
+            } catch {
+                Write-Warn "保留未识别版本的插件 $pidKey"
+                continue
+            }
+            if ($newer -or ($existing.fileName -and $existing.fileName -ne $spec.Dest)) {
+                Write-Info "保留现有插件 $pidKey v$($existing.version)"
+                continue
+            }
         }
+        $old = $null
+        if ([IO.File]::Exists($dstPath)) {
+            $hash = Get-FileSha1Hex $dstPath
+            if ($hash -ne $entry.hash -and $hash -ne $existing.hash) {
+                Write-Warn "保留本地修改的插件 $pidKey"
+                continue
+            }
+            if ($hash -eq $entry.hash -and $existing.hash -eq $hash -and $existing.version -eq $entry.version) {
+                continue
+            }
+            $old = [IO.File]::ReadAllBytes($dstPath)
+        }
+        if ($null -ne $existing) {
+            if ($existing.installedAt) { $entry.installedAt = $existing.installedAt }
+            foreach ($prop in $existing.PSObject.Properties) {
+                if (-not $entry.Contains($prop.Name)) { $entry[$prop.Name] = $prop.Value }
+            }
+        }
+        $tmp = $dstPath + '.tmp.' + [guid]::NewGuid().ToString('N')
+        try {
+            [IO.File]::Copy($srcPath, $tmp)
+            if ($null -eq $old) {
+                [IO.File]::Move($tmp, $dstPath)
+            } else {
+                $backup = $tmp + '.prev'
+                [IO.File]::Replace($tmp, $dstPath, $backup)
+                try { [IO.File]::Delete($backup) } catch { Write-Warn '保留了插件备份。' }
+            }
+        } finally {
+            if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+        }
+        $rollback += @{ path = $dstPath; bytes = $old; hash = $entry.hash }
+        $pluginsMap | Add-Member -MemberType NoteProperty -Name $pidKey -Value ([PSCustomObject]$entry) -Force
+        Write-Step "已安装/更新 SPlayer 插件：$($entry.name) v$($entry.version)"
     }
-    $pluginsMap | Add-Member -MemberType NoteProperty -Name $pidKey -Value ([PSCustomObject]$entry) -Force
-    Write-Step "已安装/更新 SPlayer 插件：$($entry.name) v$($entry.version)"
+    if ($rollback.Count) { Write-JsonAtomic -Path $manifestPath -Object $manifestObj }
+} catch {
+    foreach ($file in $rollback) {
+        if ((Get-FileSha1Hex $file.path) -ne $file.hash) { continue }
+        if ($null -eq $file.bytes) { [IO.File]::Delete($file.path) }
+        else { [IO.File]::WriteAllBytes($file.path, $file.bytes) }
+    }
+    throw
 }
-Write-JsonAtomic -Path $manifestPath -Object $manifestObj
 
 # 3. Safely enable SPlayer-Next External API (14558) + Local Lyric Repo (splayer_lyrics)
 $spConfigDir = Join-Path $spAppData 'config'
@@ -188,13 +255,20 @@ $spSettings = $null
 $spSettingsExisted = Test-Path -LiteralPath $spSettingsPath
 if ($spSettingsExisted) {
     try {
-        $spSettings = [System.IO.File]::ReadAllText($spSettingsPath, $utf8NoBom) | ConvertFrom-Json
+        $spSettings = Read-JsonObject $spSettingsPath
+        foreach ($section in @('externalApi', 'localLyric')) {
+            if ($null -ne $spSettings.PSObject.Properties[$section] -and
+                $spSettings.$section -isnot [PSCustomObject]) {
+                throw "settings.json 中的 $section 必须是对象。"
+            }
+        }
         $bakPath = $spSettingsPath + '.bak_before_limbus'
         if (-not (Test-Path -LiteralPath $bakPath)) {
             Copy-Item -LiteralPath $spSettingsPath -Destination $bakPath -Force
         }
     } catch {
-        Write-Warn "现有 SPlayer settings.json 解析失败，已保留原文件不覆盖。"
+        $spSettings = $null
+        Write-Warn "现有 SPlayer settings.json 格式异常或备份失败，已保留原文件不覆盖。"
     }
 } else {
     $spSettings = [PSCustomObject]@{ __configVersion = 3 }
@@ -223,14 +297,17 @@ if ($null -ne $spSettings) {
     $existingDirs = @()
     if ($null -ne $localLyric.PSObject.Properties['repoDirs'] -and $null -ne $localLyric.repoDirs) {
         foreach ($item in @($localLyric.repoDirs)) {
-            if ($item -is [string] -and $item.Trim() -ne '') {
-                $existingDirs += $item
-            }
+            $existingDirs += ,$item
         }
     }
     $normTarget = [System.IO.Path]::GetFullPath($splayerLyricsDir).TrimEnd('\').ToLowerInvariant()
     $hasDir = $false
-    foreach ($d in $existingDirs) {
+    foreach ($item in $existingDirs) {
+        $d = $item
+        if ($item -isnot [string]) {
+            $d = @($item.path, $item.dir, $item.root, $item.value) | Where-Object { $_ -is [string] -and $_.Trim() } | Select-Object -First 1
+        }
+        if (-not $d) { continue }
         try {
             if ([System.IO.Path]::GetFullPath($d).TrimEnd('\').ToLowerInvariant() -eq $normTarget) {
                 $hasDir = $true
@@ -244,7 +321,7 @@ if ($null -ne $spSettings) {
     $localLyric | Add-Member -MemberType NoteProperty -Name 'repoDirs' -Value ([object[]]@($existingDirs)) -Force
 
     Write-JsonAtomic -Path $spSettingsPath -Object $spSettings
-    Write-Step '已配置 SPlayer-Next：开启外部 API（14558）与本地双语歌词库'
+    Write-Step "已配置 SPlayer-Next：开启外部 API（$($extApi.port)）与本地双语歌词库"
 }
 
 # 4. Create clean starter LimbusLyric configs ONLY if user does not already have them
@@ -268,7 +345,7 @@ if (-not (Test-Path -LiteralPath $extCfgPath)) {
         splayer_direct = [PSCustomObject]@{
             enabled       = $true
             host          = '127.0.0.1'
-            port          = 14558
+            port          = $(if ($extApi.port) { $extApi.port } else { 14558 })
             auto_discover = $true
             bridge_port   = 14568
         }

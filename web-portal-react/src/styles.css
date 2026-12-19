@@ -357,6 +357,8 @@ thead th:last-child { color: var(--violet) }
   display: grid; place-items: center; width: 21px; height: 21px; font-size: 12px
 }
 .community, .notices, .minecraft { margin-top: var(--space) }
+.release-notice { margin-bottom: var(--space) }
+.release-notice .actions { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px }
 .community article { display: flex; flex-direction: column; gap: 15px }
 .community .actions { margin-top: auto; gap: 9px }
 .community .btn { padding: 10px 13px; min-height: 42px; font-size: 14px; gap: 6px }

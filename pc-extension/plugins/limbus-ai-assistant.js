@@ -1,7 +1,7 @@
 /**
  * @name LimbusLyric AI 音乐助手
  * @id limbus.ai.assistant
- * @version 1.5.0
+ * @version 1.5.1
  * @description 接入自定义 AI 模型（OpenAI 兼容 / Anthropic / 本地 Ollama），支持长篇乐评与桌面历史、相似歌曲推荐、自动电台、双语歌词翻译与提词器同步、氛围过滤。
  * @author LimbusLyric
  * @apiLevel 5
@@ -398,6 +398,13 @@ function trackKey(track) {
   return "";
 }
 
+// Keep bridge protocol IDs stable. Cache entries and running jobs must also distinguish providers.
+function songKey(track) {
+  const raw = trackKey(track);
+  if (!raw || raw.startsWith("path:")) return raw;
+  return "src:" + encodeURIComponent(String(track?.source ?? "").trim().toLowerCase()) + "|" + raw;
+}
+
 function musicInfo(track) {
   const artists = Array.isArray(track?.artists)
     ? track.artists.map((artist) => text(artist?.name ?? artist)).filter(Boolean)
@@ -518,9 +525,9 @@ function createCache(storageKey, capacity) {
   };
 }
 
-const lyricCache = createCache("ai_lyric_cache_v1", 60);
-const insightCache = createCache("ai_insight_cache_v1", 100);
-const moodCache = createCache("ai_mood_cache_v1", 150);
+const lyricCache = createCache("ai_lyric_cache_v2", 60);
+const insightCache = createCache("ai_insight_cache_v2", 100);
+const moodCache = createCache("ai_mood_cache_v2", 150);
 const queueAutoInsight = latestTask("AI 歌曲评价");
 
 const history = [];
@@ -652,11 +659,16 @@ function lyricText(line) {
 
 async function captureLyrics(payload, generation, sequence) {
   let track = payload.track ?? currentTrack;
-  const eventKey = trackKey(payload.track) || (text(String(payload.trackId ?? ""))
-    ? "id:" + String(payload.trackId).trim() : "");
-  const expected = trackKey(track);
+  // Startup may deliver only a trackId before the first trackChange.
+  // A bare ID can validate nowPlaying, but cannot serve as a provider-scoped key.
+  const eventId = trackKey({id: payload.trackId});
+  const source = text(payload.source) || track?.source;
+  const eventKey = songKey(payload.track) || (eventId && source
+    ? songKey({id: payload.trackId, source}) : "");
+  const expected = songKey(track);
+  if (!eventKey && eventId && expected && trackKey(track) !== eventId) return null;
   if (eventKey && expected && eventKey !== expected) return null;
-  if (eventKey && trackKey(currentTrack) && eventKey !== trackKey(currentTrack)) return null;
+  if (eventKey && songKey(currentTrack) && eventKey !== songKey(currentTrack)) return null;
   if (!payload.lines?.length) {
     currentLyrics = null;
     return null;
@@ -665,14 +677,15 @@ async function captureLyrics(payload, generation, sequence) {
   let offset = payload.lyricOffsetMs;
   if (!expected || !Number.isFinite(offset)) {
     const now = await splayer.player.getNowPlaying().catch(() => null);
-    const nowKey = trackKey(now?.track);
+    const nowKey = songKey(now?.track);
+    if (!eventKey && eventId && trackKey(now?.track) !== eventId) return null;
     if (nowKey && (eventKey || expected) && nowKey !== (eventKey || expected)) return null;
     if (!expected) track = now?.track;
     if (!Number.isFinite(offset)) offset = now?.lyricOffsetMs;
   }
-  const key = trackKey(track);
+  const key = songKey(track);
   if (!key || (eventKey && key !== eventKey) || generation !== trackGeneration || sequence !== lyricSequence) return null;
-  const playingKey = trackKey(currentTrack);
+  const playingKey = songKey(currentTrack);
   if (playingKey && key !== playingKey) return null;
   currentLyrics = {
     track, key, generation,
@@ -897,7 +910,7 @@ async function relayModelRequest(config, headers, body, isStillValid) {
 
 function translatedPayload(snapshot, entry) {
   return {
-    trackKey: snapshot.key, track: snapshot.track, lyricOffsetMs: snapshot.lyricOffsetMs,
+    trackKey: trackKey(snapshot.track), track: snapshot.track, lyricOffsetMs: snapshot.lyricOffsetMs,
     lines: snapshot.lines.map((line, index) => ({
       ...line, translatedLyric: entry.lines[index]?.translatedLyric || text(line.translatedLyric),
     })),
@@ -921,7 +934,7 @@ async function pushTranslation(snapshot, entry, isStillValid) {
       const sequence = lyricSequence;
       const now = await splayer.player.getNowPlaying();
       const latest = currentLyrics;
-      if (!canPush() || trackKey(now?.track) !== snapshot.key || sequence !== lyricSequence ||
+      if (!canPush() || songKey(now?.track) !== snapshot.key || sequence !== lyricSequence ||
           entry.lang !== targetLanguage() || !sameLyricText(entry.lines, latest.lines) ||
           !bridgeIsCurrent(session)) return;
       const { status, body } = await postToBridge(session, "/push-ai-lyrics", token, translatedPayload(latest, entry));
@@ -1086,7 +1099,7 @@ function handleLyricChange(payload) {
 async function manualTranslation(track, config, { command, isStillValid = () => true } = {}) {
   await lyricCapture;
   const snapshot = currentLyrics;
-  const selected = trackKey(track);
+  const selected = songKey(track);
   if (!snapshot || (selected && snapshot.key !== selected) || !snapshot.lines.some((line) => text(line.text))) {
     throw new AssistantError("请先播放要翻译的歌曲并等待原始歌词加载");
   }
@@ -1149,7 +1162,13 @@ async function searchCachedLyrics({ source, keyword, page = 1, limit = 20 }) {
 async function readCachedLyrics({ source, musicInfo }) {
   if (source !== LYRIC_SOURCE) return { lyric: "" };
   const id = String(musicInfo?.id ?? musicInfo?.songmid ?? "").trim();
-  const key = /^(id|path):/.test(id) ? id : trackKey(musicInfo);
+  let key = /^(src|path):/.test(id) ? id : songKey(musicInfo);
+  if (id.startsWith("id:")) {
+    // Legacy callers may only provide the wire ID. Never guess between two providers.
+    const matches = (await lyricCache.values()).filter(e => e.key?.endsWith("|" + id));
+    if (matches.length !== 1) return { lyric: "" };
+    key = matches[0].key;
+  }
   const lang = targetLanguage();
   const entry = key && await lyricCache.get(key, (value) => value.lang === lang);
   if (!entry) return { lyric: "" };
@@ -1182,7 +1201,7 @@ async function filterMood(track, key, generation, rule) {
   });
   if (!decision || !isStillValid()) return;
   const now = await splayer.player.getNowPlaying();
-  if (!isStillValid() || trackKey(now?.track) !== key) return;
+  if (!isStillValid() || songKey(now?.track) !== key) return;
   if (!decision.skip) {
     consecutiveSkips = 0;
     return;
@@ -1202,8 +1221,8 @@ async function filterMood(track, key, generation, rule) {
 }
 
 function handleTrackChange({ track }) {
-  const key = trackKey(track);
-  const previous = trackKey(currentTrack);
+  const key = songKey(track);
+  const previous = songKey(currentTrack);
   const firstSnapshot = currentTrack === undefined;
   currentTrack = track;
   if (key === previous) return;
@@ -1241,7 +1260,7 @@ const activeReviews = new Map();
 let reviewSequence = 0;
 
 async function songInsight(track, config, isStillValid, { forceRefresh = false, command } = {}) {
-  const key = trackKey(track);
+  const key = songKey(track);
   const info = musicInfo(track);
   if (!key || !info.title) throw new AssistantError("没有可评价的歌曲");
   let group = activeReviews.get(key);
@@ -1278,8 +1297,8 @@ async function produceSongInsight(track, config, info, key, canPresent, { forceR
   if (insight === undefined || !canPresent()) return;
   const title = Array.from(info.title).slice(0, 40).join("");
   const sent = await pushReview({
-    trackKey: key,
-    track: { id: track.id ?? null, title: info.title, artists: track.artists ?? [], album: track.album ?? null },
+    trackKey: trackKey(track),
+    track: { id: track.id ?? null, source: track.source, title: info.title, artists: track.artists ?? [], album: track.album ?? null },
     ...info, review: insight, model: config.model, createdAt: Date.now(), autoShow: true,
     reviewProducer, reviewSequence: sequence, requestId: command?.id, claimToken: command?.claimToken,
   }, canPresent);
@@ -1528,5 +1547,5 @@ splayer.onSettingChange("testConnectionTrigger", () => { void startConnectionTes
 splayer.onSettingChange("insightNowTrigger", () => { void reportResult("AI 歌曲评价", insightForNowPlaying); });
 splayer.onSettingChange("limbusBridgePort", restartDesktopPoll);
 scheduleDesktopPoll(1000, commandPollGeneration);
-splayer.log.info("LimbusLyric AI 音乐助手 v1.5.0 已初始化 · 模型配置" +
+splayer.log.info("LimbusLyric AI 音乐助手 v1.5.1 已初始化 · 模型配置" +
   (modelConfig()?.endpoint ? "已就绪" : "未就绪"));

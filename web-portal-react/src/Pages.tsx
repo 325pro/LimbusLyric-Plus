@@ -6,7 +6,7 @@ import {
   Palette, Pickaxe, ShieldCheck, SlidersHorizontal, Smartphone, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
-import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcBetaPackages, pcBetaVersion, pcLog, repo, submitFeedback,
+import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcBetaPackages, pcBetaVersion, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release } from './data'
 
 export function Beta() {
@@ -106,9 +106,23 @@ const permissions: [LucideIcon, string, string][] = [
 ]
 
 export function Notice() {
+  const latestPc = pcLog[0]
   return (
     <>
-      <PageTitle title="公告与权限" tag="Notice">了解 Android 权限用途、平台支持情况和社区消息。</PageTitle>
+      <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
+      <section className="glass card pc release-notice" id="latest-release">
+        <h2><Megaphone />最新更新公告 · Windows PC v{pcVersion} 正式版已发布</h2>
+        <span className="release-tag">发布日期 {latestPc.date} · H96 扩展 1.18.2 · AI 音乐助手 1.5.1（基于 v1.9.2 纯稳定性与缺陷修复）</span>
+        <ul className="feature-list">
+          {latestPc.notes.map((note, i) => (
+            <li key={i}><Check /><span>{note}</span></li>
+          ))}
+        </ul>
+        <div className="actions">
+          <a href="#/#pc" className="btn solid">前往下载 Windows v{pcVersion}<ArrowRight /></a>
+          <a href="#/changelog" className="text-link">查看全部版本更新日志<ArrowRight /></a>
+        </div>
+      </section>
       <section className="glass card permissions android" id="permissions">
         <h2><LockKeyhole />Android 手机端权限用途透明说明</h2>
         <div className="permission-grid">
@@ -228,7 +242,7 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
                 </select>
               </label>
               <label>软件版本
-                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.2" />
+                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.3" />
               </label>
               <label><span>系统与播放器环境 <small>选填</small></span>
                 <input name="env" maxLength={80} placeholder={platform === 'pc' ? 'Win11 + SPlayer-Next' : '小米 14 + 网易云'} />
