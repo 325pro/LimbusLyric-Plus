@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.4'
+export const pcVersion = '1.9.5'
 export const pcBetaVersion = '1.9.4-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
@@ -35,13 +35,22 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.4.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.4_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.5.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.5_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-19', title: '内置零基础新手教程与提词器内直传反馈',
+    version: pcVersion, date: '2026-12-20', title: '体验版全量合流、静默原位更新与 QQ 全屏截图适配',
+    notes: [
+      '静默原位自动更新与自动重启：软件内检查更新在 SHA-256 校验通过且原目录可写时，自动在旧安装目录静默升级并重启新版（安装脚本同步升级支持记忆旧目录与等待退出）。',
+      '新增「截屏自动关词」并专项加固 QQ 全屏截图适配：Win10 19041+ 自动排除截图画面中的桌面歌词，系统截图、QQ 截图、微信、Snipaste、PixPin 等截屏时自动临时隐藏歌词并在结束后恢复，不影响 OBS 独立输出。',
+      '抢先体验版视觉大升级正式并入正式版：启用「八芒星 · 暗夜封面」默认配色与「自定义配色」4 色实时取色面板，统一现代界面。',
+      '延续 5 页内置零基础「新手教程」与第 ⑤ 页提词器内自动扫描环境直传官网「提交反馈」。',
+    ],
+  },
+  {
+    version: '1.9.4', date: '2026-12-19', title: '内置零基础新手教程与提词器内直传反馈',
     notes: [
       '新增提词器内置「新手教程」（底部常驻栏与「播放」页模式卡片双入口，按需打开、不打扰日常使用），分四页手把手介绍普通模式 3 步上手、外观与歌词快慢微调、常见问题排查，以及超级模式两类插件的安装、重启生效与更新核对（含一键复制本地歌词库路径）。',
       '教程内新增第 ⑤ 页「提交反馈」：无需打开官网浏览器，自动扫描并透明展示系统、屏幕、当前模式与运行中的音乐播放器（不含任何个人隐私），直接写下描述即可后台上传至官网反馈系统并返回编号。',

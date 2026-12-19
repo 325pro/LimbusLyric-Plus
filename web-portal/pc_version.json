@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.9.4",
-  "version": "1.9.4",
-  "name": "巴士提词器 LimbusLyric PC v1.9.4 正式版",
+  "tag_name": "v1.9.5",
+  "version": "1.9.5",
+  "name": "巴士提词器 LimbusLyric PC v1.9.5 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.4_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.4_Setup.exe",
-  "installer_sha256": "08d57510967727e81f677c67c9a2cf44087c8f29801311b4c7913c54cf6a345a",
-  "installer_size": 40865288,
-  "body": "正式版 v1.9.4（H96 扩展 1.18.2 / AI 音乐助手 1.5.1，内置新手教程与直传反馈版）：\n- 新增提词器内置「新手教程」（底部常驻栏与「播放」页模式卡片双入口，按需点开、不启动弹窗）：\n  ① 普通模式 · 3步上手（专为使用网易云/QQ音乐/酷狗等播放器的用户编写）；\n  ② 调外观与歌词快慢（同步毫秒微调、字体导入、随机范围、双语与录屏输出）；\n  ③ 常见问题急救箱（搜错歌、切歌不换词、系统托盘退出、换屏防裁切、覆盖更新）；\n  ④ 超级模式插件 · 安装与更新（手把手演示联动桥接插件与 AI 音乐助手的安装、重启生效与更新核对，附一键复制本地歌词库路径）；\n- 新增第 ⑤ 页「提交反馈」：免开官网浏览器，自动扫描并透明展示当前设备与音乐播放器状态（不含个人隐私），直接写几句描述即可提交至官网后台并返回反馈编号；\n- 本版本仅新增内置教程与直传反馈，不改动原有歌词、同步、渲染与缓存核心逻辑。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.5_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.5_Setup.exe",
+  "installer_sha256": "7bc051889989b1c01cc823c01ae88652c4b6049f1d1eee33a6e0a0abba4727bd",
+  "installer_size": 40881339,
+  "body": "正式版 v1.9.5（H96 扩展 1.18.3 / AI 音乐助手 1.5.1，体验版全量合流与反馈改进版）：\n- 静默原位自动更新与自动重启：后续在软件内点「下载并安装」后，SHA-256 校验通过将自动在原安装目录静默覆盖升级并在完成后自动重新启动，无需反复手动选择路径和点下一步；\n- 截屏自动关词与 QQ 全屏截图适配（位于「同步与输出 → 歌词输出」下方，默认开启）：Win10 19041+ 自动排除截图画面中的桌面歌词，使用系统截图、QQ 截图（含全屏截图）、微信、Snipaste、PixPin 等工具时自动临时隐藏歌词、结束后自动恢复，不影响 OBS 独立输出；\n- 体验版视觉与配色正式并入：「八芒星 · 暗夜封面」默认主题与「自定义配色」4 色实时取色面板（背景 / 卡片 / 强调 / 文字），统一现代界面；\n- 延续 5 页内置零基础「新手教程」与第 ⑤ 页自动扫描设备/播放器、免开浏览器直传官网的「提交反馈」。"
 }

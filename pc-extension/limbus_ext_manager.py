@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.18.2'
+EXT_VERSION = '1.18.3'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -7827,7 +7827,7 @@ _BEGINNER_TUTORIAL_TABS = (
          ('4', '换了屏幕，歌词被切掉一半或挡住任务栏？',
           '先在电脑上接好要用的屏幕。回提词器，搜索「一键校准」，点「读取设备屏幕设置（一键校准）」，保持「边缘防裁切保护」勾选。任务栏就是屏幕上放开始菜单和时间的那一条。'),
          ('5', '怎么更新，原来调好的设置会丢吗？',
-          '在「设置」（或「高级」）找到「更新」卡片，点「检查更新」。看到新版后点「下载并安装」，按提示覆盖安装即可。个人设置和歌词库单独保存，正常覆盖安装会保留它们。'),
+          '在「设置」（或「高级」）找到「更新」卡片，点「检查更新」。看到新版后点「下载并安装」。确认窗口会告诉你接下来是自动更新还是打开安装向导。自动更新会在原目录安装，完成后重新打开提词器。个人设置和歌词库单独保存，正常覆盖安装会保留它们。'),
          ('反馈', '还需要帮助吗？',
           '如果以上步骤还没解决问题，可以点窗口底部的「提交反馈」，或切到第 ⑤ 页。写下你遇到的情况，看看下方识别的设备信息，再点「直接提交到官网」就能发给作者。'),
      )),
@@ -18968,10 +18968,14 @@ def _screenshot_affinity(window, exclude):
         return False
 
 
-_CAPTURE_TOOLS = frozenset((
-    'screenclippinghost.exe', 'snippingtool.exe', 'snipaste.exe', 'pixpin.exe',
+_CAPTURE_ONLY = frozenset((
+    'screenclippinghost.exe', 'qqscreenshot.exe', 'qqscreencapture.exe',
+    'wechatscreenshot.exe', 'screencapture.exe', 'screenshot.exe',
+))
+_CAPTURE_TOOLS = _CAPTURE_ONLY | frozenset((
+    'snippingtool.exe', 'snipaste.exe', 'pixpin.exe',
     'sharex.exe', 'fscapture.exe', 'greenshot.exe', 'flameshot.exe', 'lightshot.exe',
-    'picpick.exe', 'qqscreenshot.exe', 'wechatscreenshot.exe',
+    'picpick.exe',
 ))
 _CAPTURE_CHAT = frozenset((
     'qq.exe', 'tim.exe', 'wechat.exe', 'weixin.exe', 'wxwork.exe', 'wecom.exe',
@@ -18990,9 +18994,12 @@ def _is_screenshot_overlay(process, cls, fullscreen, titled, style, ex_style, fo
     topmost = bool(ex_style & 0x00000008)
     if not foreground and not topmost:
         return False
+    explicit = bool(_CAPTURE_CLASS.search(cls))
+    # QQNT's DirectUI/Qt selection overlay can retain WS_CAPTION.
+    if name in _CAPTURE_ONLY:
+        return fullscreen or explicit or (foreground and not titled)
     if (style & 0x00C00000) == 0x00C00000:  # WS_CAPTION, including maximized editors
         return False
-    explicit = bool(_CAPTURE_CLASS.search(cls))
     if name in _CAPTURE_CHAT:
         # Chat, calls and video players can also be fullscreen. Only accept a
         # capture-specific class or an untitled topmost tool overlay.
@@ -19001,8 +19008,6 @@ def _is_screenshot_overlay(process, cls, fullscreen, titled, style, ex_style, fo
                             and not re.search(r'video|player|call|meeting|chat|chrome_widget', cls, re.I))
     if name == 'snippingtool.exe':
         return fullscreen and (not titled or explicit)
-    if name in ('screenclippinghost.exe', 'qqscreenshot.exe', 'wechatscreenshot.exe'):
-        return fullscreen or explicit or (foreground and not titled)
     return fullscreen and (not titled or explicit or topmost)
 
 
@@ -19084,7 +19089,7 @@ class _ScreenshotDetector:
             return True
         # Some tools intentionally create a non-activating selection overlay.
         hwnd = self.first(None)
-        for _ in range(8):
+        for _ in range(24):
             if not hwnd or not self.api.get_style(hwnd, -20) & 8:
                 break
             if hwnd != foreground and self._matches(hwnd, False, bucket):
@@ -19344,7 +19349,7 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.4-beta1'
+PROJECT_RELEASE_VERSION = '1.9.5'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
@@ -19413,8 +19418,66 @@ def _cleanup_stale_update_installers(updates_dir, current_version=PROJECT_RELEAS
     return removed
 
 
+def _project_silent_update_dir():
+    """Only update a writable, frozen Windows onedir installation in place."""
+    if os.name != 'nt' or not getattr(sys, 'frozen', False) or not sys.executable:
+        return ''
+    import tempfile
+    try:
+        directory = os.path.dirname(os.path.abspath(sys.executable))
+        if not (os.path.isfile(os.path.join(directory, 'LimbusLyric.exe'))
+                and os.path.isdir(os.path.join(directory, '_internal'))):
+            return ''
+        with tempfile.NamedTemporaryFile(dir=directory, prefix='.limbus-update-', delete=True):
+            pass
+        return directory
+    except (OSError, ValueError):
+        return ''
+
+
+def _project_installer_command(installer_path, install_dir=None):
+    """None probes the current installation. An empty result selects the wizard."""
+    path = os.fspath(installer_path)
+    if install_dir is None:
+        install_dir = _project_silent_update_dir()
+    if not install_dir:
+        return [path]
+    return [path, '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+            f'/DIR={install_dir}', '/LIMBUSAUTOUPDATE=1']
+
+
 def _patch_project_downloads(g):
     from contextlib import contextmanager
+    import subprocess
+
+    original_launch = g.get('_h15_launch_installer')
+    if callable(original_launch) and not getattr(original_launch, '_ext_project_update', False):
+        @functools.wraps(original_launch)
+        def launch_installer(panel, installer_path, candidate):
+            path = os.path.abspath(str(installer_path or ''))
+            if os.name != 'nt' or not path.lower().endswith('.exe') or not os.path.isfile(path):
+                raise RuntimeError('安装器路径无效')
+            cmd = _project_installer_command(path)
+            target = next((arg[5:] for arg in cmd[1:] if arg.startswith('/DIR=')), '')
+            # A write probe can change while the installer is downloading.
+            # Never silently install when the confirmation promised a wizard.
+            if target and candidate.get('_ext_confirmed_update_dir', target) != target:
+                cmd = _project_installer_command(path, '')
+                target = ''
+            subprocess.Popen(cmd, cwd=os.path.dirname(path), close_fds=True)
+            log('H15更新安装器已启动', detail=(
+                f'version={candidate.get("version") or ""} | path={path} | '
+                f'sha256={candidate.get("installer_sha256") or ""} | '
+                f'silent={bool(target)} | target={target or "安装向导"}'))
+            message = ('安装程序已启动，将在原目录静默更新，完成后自动重启提词器…'
+                       if target else '安装程序已启动，LimbusLyric 正在退出…')
+            try:
+                panel.h12_update_status.setPlainText(g['_h15_update_status'](candidate) + '\n\n' + message)
+            finally:
+                g['QTimer'].singleShot(250, panel._exit_app)
+
+        launch_installer._ext_project_update = True
+        g['_h15_launch_installer'] = launch_installer
 
     original_file = g.get('_h15_download_installer_file')
     if not callable(original_file) or getattr(original_file, '_ext_project_update', False):
@@ -19464,11 +19527,17 @@ def _patch_project_downloads(g):
                     or not g['_h15_digest'](c.get('installer_sha256'))):
                 return original_verified(panel, candidate)
             box = g['QMessageBox']
+            c['_ext_confirmed_update_dir'] = _project_silent_update_dir()
+            if c['_ext_confirmed_update_dir']:
+                explanation = ('SHA-256 校验成功后会退出当前 LimbusLyric，'
+                               '自动在原安装目录静默更新，完成后自动重新启动。')
+            else:
+                explanation = ('SHA-256 校验成功后会启动安装程序，并退出当前 LimbusLyric。\n'
+                               '安装过程仍由现有安装向导完成，不会由主程序直接覆盖自身文件。')
             answer = box.question(
                 panel, '下载并安装更新',
                 f'将下载并校验 {c.get("version") or "新版本"} 的安装器。\n\n'
-                'SHA-256 校验成功后会启动安装程序，并退出当前 LimbusLyric。\n'
-                '安装过程仍由现有安装向导完成，不会由主程序直接覆盖自身文件。\n\n继续吗？',
+                f'{explanation}\n\n继续吗？',
                 box.Yes | box.No, box.No)
             if answer != box.Yes or getattr(panel, '_h15_update_download_busy', False):
                 return

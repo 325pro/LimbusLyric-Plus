@@ -6,7 +6,7 @@ import {
   Palette, Pickaxe, ShieldCheck, SlidersHorizontal, Smartphone, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
-import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcBetaPackages, pcBetaVersion, pcLog, pcVersion, repo, submitFeedback,
+import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release } from './data'
 
 export function Beta() {
@@ -38,14 +38,9 @@ export function Beta() {
         </section>
         <section className="glass card pc">
           <h2><Monitor />Windows 电脑版</h2>
-          <span className="release-tag">v{pcBetaVersion} · 抢先体验版</span>
-          <ul className="feature-list">
-            <li><MessageSquare />同步正式版 v1.9.4 内置 5 页「新手教程」与「提交反馈」：免开浏览器，自动扫描设备与播放器并直传官网反馈后台。</li>
-            <li><ShieldCheck />「截屏自动关词」双层防护：截屏时自动临时隐藏桌面歌词并排除截图画面（Win10 2004+），截屏结束后自动恢复，不影响 OBS 独立输出。</li>
-            <li><Palette />延续「八芒星 · 暗夜封面」默认主题、4 色实时自定义配色面板与体验版更新通道防误报保护。</li>
-          </ul>
-          <PackageButton file={pcBetaPackages.setup} primary>独立安装包 · EXE</PackageButton>
-          <PackageButton file={pcBetaPackages.bundle}>SPlayer AI 整合包 · ZIP</PackageButton>
+          <span className="release-tag">v{pcVersion} · 正式版</span>
+          <p>本期电脑端体验功能（八芒星暗夜封面、4 色自定义配色、截屏自动关词与 QQ 全屏截图适配、静默原位自动更新与内置新手教程/反馈）已全部并入正式版 v{pcVersion}，前往下载中心即可直接获取。</p>
+          <a className="btn secondary" href="#/#pc">前往 Windows 下载区<ArrowRight /></a>
           <div className="feedback-note">
             <h3>试用时遇到问题？</h3>
             <p>请附上系统版本、提词器版本和复现步骤。上传截图前记得遮住个人信息。</p>

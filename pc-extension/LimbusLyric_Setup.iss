@@ -2,8 +2,8 @@
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.18.2"
-#define MyReleaseVersion "1.9.4"
+#define MyExtVersion "1.18.3"
+#define MyReleaseVersion "1.9.5"
 #define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
@@ -20,12 +20,12 @@ AppVerName={#MyAppName} {#MyAppVersion}（H96 扩展 {#MyExtVersion} / 发布版
 AppPublisher={#MyAppPublisher}
 AppComments=巴士提词器：多平台歌词同步 + SPlayer-Next 零操作直连 + AI 乐评与双语歌词回传工作台
 DefaultDirName={localappdata}\Programs\LimbusLyric
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
 DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.4
+OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.5
 SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
@@ -134,6 +134,7 @@ Name: "{autoprograms}\LimbusLyric\扩展说明（字体/同名消歧/换源）";
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 LimbusLyric"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: IsAutoUpdateRelaunch
 
 [UninstallDelete]
 ; Only remove runtime caches. Never delete the whole _internal tree: it may
@@ -152,6 +153,21 @@ const
 function IsLimbusLyricRunning: Boolean;
 begin
   Result := CheckForMutexes(AppInstanceMutex);
+end;
+
+function IsAutoUpdateRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:LIMBUSAUTOUPDATE|0}') = '1');
+end;
+
+function WaitForLimbusLyricExit(MaxWaitMs: Integer): Boolean;
+begin
+  while (MaxWaitMs > 0) and IsLimbusLyricRunning do
+  begin
+    Sleep(250);
+    MaxWaitMs := MaxWaitMs - 250;
+  end;
+  Result := not IsLimbusLyricRunning;
 end;
 
 { Prompt until the user has exited the tray app, or cancel the installation. }
@@ -180,13 +196,10 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  if IsLimbusLyricRunning then
-  begin
-    if WizardSilent then
-      Result := False
-    else
-      Result := AskUserToExitLimbusLyric;
-  end
+  if WizardSilent then
+    Result := WaitForLimbusLyricExit(12000)
+  else if IsLimbusLyricRunning then
+    Result := AskUserToExitLimbusLyric
   else
     Result := True;
 end;
@@ -199,7 +212,10 @@ begin
   if IsLimbusLyricRunning then
   begin
     if WizardSilent then
-      Result := 'LimbusLyric.exe 仍在运行，无法继续安装。请先从系统托盘退出后重试。'
+    begin
+      if not WaitForLimbusLyricExit(6000) then
+        Result := 'LimbusLyric.exe 仍在运行，无法继续安装。请先从系统托盘退出后重试。';
+    end
     else if not AskUserToExitLimbusLyric then
       Result := '安装已取消：LimbusLyric.exe 仍在运行。请先从系统托盘退出后重新安装。';
   end;
@@ -214,6 +230,8 @@ var
   DriveCode: Integer;
   Candidate: String;
 begin
+  if ExpandConstant('{param:DIR|}') <> '' then Exit;
+  if FileExists(WizardForm.DirEdit.Text + '\{#MyAppExeName}') then Exit;
   for DriveCode := Ord('C') to Ord('Z') do
   begin
     Candidate := Chr(DriveCode) + ':\巴士提词器\LimbusLyric';
