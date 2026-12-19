@@ -15592,86 +15592,117 @@ def _splayer_direct_cover_info(song, artist=''):
         return None
 
 
+_SPLAYER_COVER_FAKE_IP = (_splayer_relay_ip.ip_network('198.18.0.0/15'),
+                          _splayer_relay_ip.ip_network('2001:2::/48'))
+
+
 def _splayer_cover_target(url):
-    """Return the parsed URL and a checked connection address, or None."""
+    """Validate each hop without replacing the hostname needed by proxies and TLS."""
     import ipaddress
     import socket
     from urllib.parse import urlsplit
 
     if not url or len(url) > 4096 or re.search(r'[\x00-\x20\x7f\\]', url):
         return None
-    parts = urlsplit(url)
-    host = parts.hostname
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
     if (parts.scheme not in ('http', 'https') or not host or parts.username is not None
-            or parts.port == 0 or '%' in host or not host.isascii()):
+            or port == 0 or '%' in host or not host.isascii()):
         return None
     if host == '127.0.0.1':
         with _SPLAYER['lock']:
             bridge = _SPLAYER.get('bridge')
-        port = getattr(bridge, '_bridge_port', None)
-        return (parts, host) if parts.port and parts.port == port else None
+        player_port = getattr(bridge, '_port', None)
+        if not player_port:
+            player_port = urlsplit(getattr(bridge, '_base_url', '')).port
+        return (parts, host) if port and port == player_port else None
+
+    # Fake-IP exceptions apply to DNS answers only, never to literal addresses.
     try:
-        addresses = [ipaddress.ip_address(host)]
+        literal = ipaddress.ip_address(host)
     except ValueError:
         if not _splayer_relay_public_hostname(host):
             return None
-        port = parts.port or (443 if parts.scheme == 'https' else 80)
-        addresses = [ipaddress.ip_address(row[4][0]) for row in
-                     socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
-    if not addresses or not all(_splayer_relay_public_ip(ip) for ip in addresses):
-        return None
-    return parts, str(addresses[0])
+    else:
+        if any(literal in net for net in _SPLAYER_COVER_FAKE_IP):
+            return None
+        return (parts, host) if _splayer_relay_public_ip(literal) else None
+
+    try:
+        rows = socket.getaddrinfo(host, port or (443 if parts.scheme == 'https' else 80),
+                                  type=socket.SOCK_STREAM)
+    except OSError:
+        rows = []
+    if not rows:
+        # Permit remote DNS only when requests will actually use a proxy for this URL.
+        from requests.utils import get_environ_proxies, select_proxy
+        if not select_proxy(url, get_environ_proxies(url)):
+            return None
+    for row in rows:
+        ip = ipaddress.ip_address(row[4][0])
+        if not _splayer_relay_public_ip(ip) and not any(ip in net for net in _SPLAYER_COVER_FAKE_IP):
+            return None
+    return parts, host
 
 
 def _splayer_fetch_direct_cover(http, song, artist, headers, out_path, *, info=None, save_art=None):
     """Fetch in the existing art worker. All failures fall through to host search."""
-    from contextlib import ExitStack
+    from urllib.parse import urljoin
 
     limit = 8 * 1024 * 1024
-    miss = ('', '')
+    info = info or _splayer_direct_cover_info(song, artist)
+    if not info:
+        return '', ''
+    track_id = str(info.get('track_id') or '')
+
+    def finish(reason, path=''):
+        log('SPlayer直连封面', detail=f'splayer-direct | id={track_id if track_id.isdecimal() else "-"} | {reason}')
+        return (path, 'splayer-direct:' + track_id) if path else ('', '')
+
     try:
-        info = info or _splayer_direct_cover_info(song, artist)
-        if not info or not info['cover_url']:
-            return miss
         url = info['cover_url']
-        target = _splayer_cover_target(url)
-        if not target:
-            return miss
-        parts, address = target
-        with ExitStack() as stack:
-            # R9.2 supplies the requests module. Pin the checked IP in a private
-            # session, retaining the CDN's Host, TLS SNI and certificate name.
-            if getattr(http, '__name__', '') == 'requests':
-                http = stack.enter_context(http.Session())
-                http.trust_env = False
-                if parts.hostname != address:
-                    authority = f'[{address}]' if ':' in address else address
-                    if parts.port:
-                        authority += f':{parts.port}'
-                    url = parts._replace(netloc=authority).geturl()
-                    headers = dict(headers, Host=parts.netloc)
-                    if parts.scheme == 'https':
-                        adapter = http.get_adapter(url)
-                        adapter.poolmanager.connection_pool_kw.update(
-                            server_hostname=parts.hostname, assert_hostname=parts.hostname)
+        if not url:
+            return finish('无封面地址')
+        for hop in range(3):
+            if not _splayer_cover_target(url):
+                return finish(f'目标未通过校验或解析失败 | hop={hop}')
             response = http.get(url, headers=headers, timeout=4, stream=True, allow_redirects=False)
-            if callable(getattr(response, 'close', None)):
-                stack.callback(response.close)
-            if response.status_code != 200 or int(response.headers.get('Content-Length') or 0) > limit:
-                return miss
-            data = bytearray()
-            for chunk in response.iter_content(chunk_size=64 * 1024):
-                if chunk:
-                    if len(data) + len(chunk) > limit:
-                        return miss
-                    data.extend(chunk)
-        if not data or _splayer_direct_cover_info(song, artist) != info:
-            return miss
+            try:
+                status = response.status_code
+                if status in (301, 302, 303, 307, 308):
+                    location = response.headers.get('Location')
+                    if hop == 2 or not location:
+                        return finish(f'重定向超限或缺少地址 | HTTP {status}')
+                    url = urljoin(url, location)
+                    continue
+                if status != 200:
+                    return finish(f'HTTP {status}')
+                if int(response.headers.get('Content-Length') or 0) > limit:
+                    return finish('声明大小超过 8 MiB')
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if chunk:
+                        if len(data) + len(chunk) > limit:
+                            return finish('读取大小超过 8 MiB')
+                        data.extend(chunk)
+                break
+            finally:
+                if callable(getattr(response, 'close', None)):
+                    response.close()
+        if not data:
+            return finish('空响应')
+        if _splayer_direct_cover_info(song, artist) != info:
+            return finish('曲目已变更')
         save = save_art or _G.get('_h88_save_art_bytes')
         path = save(bytes(data), out_path)
-        return (path, 'splayer-direct:' + info['track_id']) if path else miss
-    except Exception:
-        return miss
+        if not path:
+            return finish('图片保存失败')
+        return finish(f'命中 | bytes={len(data)} | redirects={hop}', path)
+    except Exception as exc:
+        return finish('请求失败 | ' + type(exc).__name__)
 
 
 def _patch_splayer_cover_art(module_globals):
