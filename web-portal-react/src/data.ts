@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.5'
+export const pcVersion = '1.9.6'
 export const pcBetaVersion = '1.9.4-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
@@ -35,13 +35,20 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.5.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.5_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.6.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.6_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-20', title: '体验版全量合流、静默原位更新与 QQ 全屏截图适配',
+    version: pcVersion, date: '2026-12-22', title: '零黑框原位更新与双语重复翻译修复',
+    notes: [
+      '彻底消除更新命令行黑框并强制原位替换当前文件夹：以无控制台原生 GUI 方式拉起安装器，进度窗清晰标识「巴士提词器 LimbusLyric 安装与更新」；修复注册表历史路径覆盖 /DIR= 导致新建文件夹的问题，并记忆真实运行目录（兼容整合包与自定义路径），禁止套娃追加子目录，更新弹窗直接展示原位覆盖路径。',
+      '修复双语模式下偶发两遍中文翻译重叠：自动合并 SPlayer 同时间戳外文+中文拆行、抑制主唱/和声/单行重复译文、补齐混合词源双语缓存回落键、新增对齐与显示层重复中文守门，并在超长主行自动折行时动态下移副行翻译偏移。',
+    ],
+  },
+  {
+    version: '1.9.5', date: '2026-12-20', title: '体验版全量合流、静默原位更新与 QQ 全屏截图适配',
     notes: [
       '静默原位自动更新与自动重启：软件内检查更新在 SHA-256 校验通过且原目录可写时，自动在旧安装目录静默升级并重启新版（安装脚本同步升级支持记忆旧目录与等待退出）。',
       '新增「截屏自动关词」并专项加固 QQ 全屏截图适配：Win10 19041+ 自动排除截图画面中的桌面歌词，系统截图、QQ 截图、微信、Snipaste、PixPin 等截屏时自动临时隐藏歌词并在结束后恢复，不影响 OBS 独立输出。',

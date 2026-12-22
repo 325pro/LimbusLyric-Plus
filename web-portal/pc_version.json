@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.9.5",
-  "version": "1.9.5",
-  "name": "巴士提词器 LimbusLyric PC v1.9.5 正式版",
+  "tag_name": "v1.9.6",
+  "version": "1.9.6",
+  "name": "巴士提词器 LimbusLyric PC v1.9.6 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.5_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.5_Setup.exe",
-  "installer_sha256": "d66f0b70f9147331f191c998f8a93817f85853f7243fa1df3f47cce1bcfbfa44",
-  "installer_size": 40876864,
-  "body": "正式版 v1.9.5（H96 扩展 1.18.3 / AI 音乐助手 1.5.1，体验版全量合流与反馈改进版）：\n- 静默原位自动更新与自动重启：后续在软件内点「下载并安装」后，SHA-256 校验通过将自动在原安装目录静默覆盖升级并在完成后自动重新启动，无需反复手动选择路径和点下一步；\n- 截屏自动关词与 QQ 全屏截图适配（位于「同步与输出 → 歌词输出」下方，默认开启）：Win10 19041+ 自动排除截图画面中的桌面歌词，使用系统截图、QQ 截图（含全屏截图）、微信、Snipaste、PixPin 等工具时自动临时隐藏歌词、结束后自动恢复，不影响 OBS 独立输出；\n- 修复 SPlayer-Next 超级模式下封面空白问题：优先直通 SPlayer 提供的权威专辑封面（完整兼容 TUN / Fake-IP 与系统代理环境）并补传专辑名与曲目 ID，解决多发行版与俄文/外语曲目封面偶发空白问题；\n- 体验版视觉与配色正式并入：「八芒星 · 暗夜封面」默认主题与「自定义配色」4 色实时取色面板（背景 / 卡片 / 强调 / 文字），统一现代界面；\n- 延续 5 页内置零基础「新手教程」与第 ⑤ 页自动扫描设备/播放器、免开浏览器直传官网的「提交反馈」。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.6_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.6_Setup.exe",
+  "installer_sha256": "0ae567f202c70829a90331f34402577471f4de413ebe04082441f3a8ef28cbca",
+  "installer_size": 40884689,
+  "body": "正式版 v1.9.6（H96 扩展 1.18.4 / AI 音乐助手 1.5.1，零黑框原位更新与双语防重叠修复版）：\n- 彻底消除自动更新黑框并强制原位替换当前文件夹：直接拉起原生 GUI 安装程序（零 cmd / PowerShell 命令行窗口），标题与图标明确标识「巴士提词器 LimbusLyric 安装与更新」；修复历史安装路径覆盖 `/DIR=` 导致新建文件夹的问题，并自动记忆真实运行目录（兼容整合包与自定义目录），禁止自动追加子目录，更新确认弹窗直接展示原地覆盖路径；\n- 修复双语模式下偶发出现两遍中文翻译重叠的问题：自动合并 SPlayer 同时间戳的外文与中文拆行，抑制主唱/和声/单行中的重复中文译文；打通混合词源双语配对缓存；增强双语对齐与显示层同文去重守门，并在超长主行自动折行时动态下移翻译行避免纵向压叠；\n- 保留 v1.9.5 全部能力：SPlayer 超级模式封面直通（兼容 TUN / Fake-IP 代理）、截屏自动关词与 QQ 全屏截图适配、「八芒星 · 暗夜封面」默认主题与 4 色自定义配色、5 页零基础新手教程与提词器内直传反馈。"
 }

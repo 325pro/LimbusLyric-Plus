@@ -2,8 +2,8 @@
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.18.3"
-#define MyReleaseVersion "1.9.5"
+#define MyExtVersion "1.18.4"
+#define MyReleaseVersion "1.9.6"
 #define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
@@ -21,11 +21,12 @@ AppPublisher={#MyAppPublisher}
 AppComments=巴士提词器：多平台歌词同步 + SPlayer-Next 零操作直连 + AI 乐评与双语歌词回传工作台
 DefaultDirName={localappdata}\Programs\LimbusLyric
 UsePreviousAppDir=yes
+AppendDefaultDirName=no
 DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.5
+OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.6
 SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
@@ -55,8 +56,8 @@ LanguageID=$0804
 LanguageCodePage=936
 
 [Messages]
-SetupAppTitle=安装
-SetupWindowTitle=安装 - %1
+SetupAppTitle=巴士提词器 LimbusLyric
+SetupWindowTitle=巴士提词器 LimbusLyric 安装与更新
 UninstallAppTitle=卸载
 UninstallAppFullTitle=%1 卸载
 InformationTitle=信息
@@ -221,16 +222,42 @@ begin
   end;
 end;
 
-{ Prefer an existing user install of this build so the wizard upgrades it in
-  place; otherwise keep the standard per-user default. Every fixed disk letter
-  from C: to Z: is probed, and the candidate only wins when LimbusLyric.exe is
-  actually present in that directory. }
+function CleanInstallDir(Value: String): String;
+var
+  Previous: String;
+begin
+  Result := Trim(RemoveQuotes(Trim(Value)));
+  repeat
+    Previous := Result;
+    Result := RemoveBackslashUnlessRoot(Previous);
+  until Result = Previous;
+end;
+
+{ Explicit /DIR wins over the last running copy, the registered install and
+  legacy locations, in that order. The app writes UTF-8 without a BOM. }
 procedure InitializeWizard();
 var
   DriveCode: Integer;
-  Candidate: String;
+  CustomDir, Candidate: String;
+  LastDirBytes: AnsiString;
 begin
-  if ExpandConstant('{param:DIR|}') <> '' then Exit;
+  CustomDir := Trim(ExpandConstant('{param:DIR|}'));
+  CustomDir := CleanInstallDir(CustomDir);
+  if CustomDir <> '' then
+  begin
+    WizardForm.DirEdit.Text := CustomDir;
+    Exit;
+  end;
+  if LoadStringFromFile(ExpandConstant('{localappdata}\LimbusLyric\last_install_dir.txt'), LastDirBytes) then
+  begin
+    Candidate := CleanInstallDir(Utf8Decode(LastDirBytes));
+    if (Candidate <> '') and (ExtractFileDrive(Candidate) <> '') and
+       FileExists(AddBackslash(Candidate) + '{#MyAppExeName}') then
+    begin
+      WizardForm.DirEdit.Text := Candidate;
+      Exit;
+    end;
+  end;
   if FileExists(WizardForm.DirEdit.Text + '\{#MyAppExeName}') then Exit;
   for DriveCode := Ord('C') to Ord('Z') do
   begin

@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.18.3'
+EXT_VERSION = '1.18.4'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -3842,6 +3842,79 @@ def _splayer_row_is_bg(row):
     return False
 
 
+@functools.lru_cache(maxsize=2048)
+def _bilingual_dedup_norm(text):
+    """Comparison only. Keep the original spelling, punctuation and word clocks for display."""
+    text = unicodedata.normalize('NFKC', str(text or '')).casefold()
+    return ''.join(ch for ch in text if ch.isalnum())
+
+
+_BILINGUAL_HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f]')
+
+
+def _is_mostly_han(text):
+    value = _bilingual_dedup_norm(text)
+    return bool(value) and len(_BILINGUAL_HAN.findall(value)) * 2 > len(value)
+
+
+def _bilingual_contains(main, trans):
+    """Arguments are normalized. Don't swallow a single character inside a longer line."""
+    return bool(trans) and (main == trans or (len(trans) >= 2 and trans in main))
+
+
+def _bilingual_same_translation(left, right):
+    return _bilingual_contains(left, right) or _bilingual_contains(right, left)
+
+
+@functools.lru_cache(maxsize=1024)
+def _bilingual_duplicate(original, translated):
+    main = _bilingual_dedup_norm(original)
+    trans = _bilingual_dedup_norm(translated)
+    if _bilingual_contains(main, trans):
+        return True
+    if not (_is_mostly_han(main) and _is_mostly_han(trans)):
+        return False
+    if _bilingual_contains(trans, main):
+        return True
+    # Require ordered overlap, not just the same vocabulary in a different order.
+    longest = max(len(main), len(trans))
+    if longest > 512 or min(len(main), len(trans)) * 4 < longest * 3:
+        return False
+    from difflib import SequenceMatcher
+    blocks = SequenceMatcher(None, main, trans, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in blocks) * 4 >= longest * 3
+
+
+def _splayer_dedup_bilingual_rows(parsed):
+    """Resolve split translations while the provider's original timestamps are intact."""
+    kept = []
+    previous_trans = ''
+    for row in parsed:
+        text = _bilingual_dedup_norm(row['text'])
+        trans = _bilingual_dedup_norm(row['translated'])
+        previous = kept[-1] if kept else None
+        if previous and abs(row['start'] - previous['start']) < _VOCAL_MIN_GAP_MS:
+            if ((not trans or text == trans) and _is_mostly_han(text)
+                    and not _vocal_is_production_credit(row['text'])):
+                lead = _bilingual_dedup_norm(previous['text'])
+                if (any(ch.isalpha() and not _BILINGUAL_HAN.fullmatch(ch) for ch in lead)
+                        and not _vocal_is_production_credit(previous['text'])
+                        and (not previous_trans or _bilingual_same_translation(previous_trans, text))):
+                    if not previous_trans and not _bilingual_contains(lead, text):
+                        previous['translated'] = row['text']
+                        previous_trans = text
+                    continue
+            if _bilingual_same_translation(previous_trans, trans):
+                row['translated'] = ''
+        if _bilingual_contains(text, trans):
+            row['translated'] = ''
+            trans = ''
+        # Retain the comparison value across consecutive backing voices.
+        previous_trans = trans
+        kept.append(row)
+    return kept
+
+
 def splayer_format_lyrics(payload):
     """Convert an SPlayer-Next ``/api/lyrics`` payload into renderable text.
 
@@ -3933,6 +4006,7 @@ def splayer_format_lyrics(payload):
                            'text': text, 'translated': translated,
                            'is_bg': bool(is_bg)})
 
+        parsed = _splayer_dedup_bilingual_rows(parsed)
         if show_vocalizations:
             # Keep same-start / sub-85 ms backing rows readable through the LRC
             # parser's ``by_time`` overwrite and its <80 ms microburst merge.
@@ -6577,16 +6651,22 @@ def splayer_merge_translation_only(main_lyric, trans_lyric):
         parsed = _splayer_lrc_entries(line)
         if not parsed:
             continue
-        at_ms, time_tag, _body = parsed[0]
+        at_ms, time_tag, body = parsed[0]
         matched = _pick_trans(at_ms)
         if matched is not None:
-            merged_rows.append((at_ms, '%s%s' % (time_tag, matched[2])))
-        else:
-            merged_rows.append((at_ms, line))
+            body = matched[2]
+            line = time_tag + body
+        merged_rows.append((at_ms, line, _bilingual_dedup_norm(body)))
 
     for idx, (tms, ttag, tbody) in enumerate(trans_rows):
         if idx not in used_trans and str(tbody or '').strip():
-            merged_rows.append((tms, '%s%s' % (ttag, tbody)))
+            norm = _bilingual_dedup_norm(tbody)
+            if _is_mostly_han(norm) and any(
+                    abs(tms - ms) <= 420 and _is_mostly_han(other)
+                    and _bilingual_same_translation(other, norm)
+                    for ms, _, other in merged_rows):
+                continue
+            merged_rows.append((tms, ttag + tbody, norm))
 
     merged_rows.sort(key=lambda item: item[0])
     return '\n'.join(row[1] for row in merged_rows)
@@ -6644,8 +6724,9 @@ def _splayer_search_override(song_name, artist, trans_only=False, source='网易
                 engine = _G.get('LyricSearchEngine')
                 remember = getattr(engine, '_remember_bilingual_pair', None)
                 if callable(remember):
-                    remember(song_name, artist, str(source or '网易云'),
-                             duration_ms, str(rendered_main), str(trans_lyric))
+                    # H95F5 maps the SPlayer-Next payload label back to 网易云.
+                    for key in dict.fromkeys((str(source or '网易云'), '网易云')):
+                        remember(song_name, artist, key, duration_ms, str(rendered_main), str(trans_lyric))
             except Exception as exc:
                 log('SPlayer直连双语缓存失败', detail='song=%s' % song_name, exc=exc)
         return (rendered_main, duration_ms)
@@ -13217,7 +13298,8 @@ def _install_splayer_direct_ui(panel):
             written = str(result.get('path') or '')
             try:
                 import subprocess
-                subprocess.Popen(['explorer.exe', '/select,' + os.path.normpath(written)])
+                subprocess.Popen(['explorer.exe', '/select,' + os.path.normpath(written)],
+                                 close_fds=True, creationflags=_project_creation_flags())
             except Exception:
                 pass
             try:
@@ -16806,6 +16888,109 @@ def _ext_font_height(font, g=None):
     return _ext_text_metrics(font, '', g)[0]
 
 
+def _bilingual_wrap_extra(length, height, screen_width):
+    """Use the same lane pitch as src137's device-space staggered wrap."""
+    if screen_width <= 1 or length <= screen_width or height <= 0:
+        return 0.0
+    return (math.ceil(length / screen_width) - 1) * max(height * 1.15, height + 8.0)
+
+
+def _patch_bilingual_dedup(module_globals):
+    g = module_globals
+
+    def guarded_lookup(original):
+        @functools.wraps(original)
+        def lookup(window, index=None):
+            if getattr(window, '_h95f10f9_suppress_legacy_translation', False):
+                return ''
+            trans = original(window, index)
+            if not trans or getattr(window, '_h95f5_bilingual_mode', 'bilingual') != 'bilingual':
+                return trans
+            try:
+                current = getattr(window, 'displayed_line_index', -1)
+                idx = int(current if index is None else index)
+                lines = (getattr(window, '_h95_unified_track', None) or {}).get('lines') or []
+                if 0 <= idx < len(lines):
+                    main = lines[idx].get('text')
+                elif index is None or idx == current:
+                    main = getattr(window, 'full_text', '')
+                else:
+                    return trans
+                if _bilingual_duplicate(str(main or ''), str(trans)):
+                    return ''
+            except (AttributeError, TypeError, ValueError, IndexError):
+                pass
+            return trans
+
+        lookup._ext_bilingual_dedup = True
+        return lookup
+
+    # The mature active paint path also calls the saved lookup directly.
+    for name in ('_h95f5_translation_for_line', '_H95F10F9_TRANSLATION_LOOKUP_PRE'):
+        original = g.get(name)
+        if callable(original) and not getattr(original, '_ext_bilingual_dedup', False):
+            g[name] = guarded_lookup(original)
+
+    align = g.get('_h95f5_align_translation_lines')
+    if callable(align) and not getattr(align, '_ext_bilingual_dedup', False):
+        @functools.wraps(align)
+        def align_lines(main_lines, translation_timeline, *args, **kwargs):
+            lines = list(main_lines or ())
+            result = list(align(lines, translation_timeline, *args, **kwargs))
+            previous_ms, previous_norm = None, ''
+            for i, (line, trans) in enumerate(zip(lines, result)):
+                try:
+                    at = int(line['start_ms'])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    at = None
+                norm = _bilingual_dedup_norm(str(trans or ''))
+                repeated = (norm and norm == previous_norm and at is not None
+                            and previous_ms is not None and abs(at - previous_ms) <= 150)
+                if repeated or (trans and isinstance(line, dict)
+                                and _bilingual_duplicate(str(line.get('text') or ''), str(trans))):
+                    result[i] = ''
+                previous_ms, previous_norm = at, norm
+            return result
+
+        align_lines._ext_bilingual_dedup = True
+        g['_h95f5_align_translation_lines'] = align_lines
+
+    layout = g.get('_h95f10f4_translation_layout')
+    if callable(layout) and not getattr(layout, '_ext_bilingual_dedup', False):
+        @functools.wraps(layout)
+        def translation_layout(owner, text, history=False):
+            base = layout(owner, text, history)
+            if not base or not getattr(owner, 'horizontal_wrap', False):
+                return base
+            try:
+                main = getattr(owner, 'text' if history else 'full_text', '')
+                screen_width = getattr(owner, 'screen_width', 0) or owner.width()
+                if not main or screen_width <= 1:
+                    return base
+                spacing = float(getattr(owner, 'spacing', 5.0) or 5.0)
+                measure = getattr(owner, '_placement_metrics', None)
+                if callable(measure):
+                    length, height, _ = measure(main, owner.font, spacing)
+                else:
+                    advances = getattr(owner, '_glyph_cache_advances', ())
+                    height = getattr(owner, '_glyph_cache_height', 0)
+                    if not height or len(advances) != len(main):
+                        fm = g['QFontMetrics'](owner.font)
+                        height = fm.height()
+                        advances = [fm.horizontalAdvance(ch) for ch in main]
+                    length = sum(advances) + (len(main) - 1) * spacing
+                extra = _bilingual_wrap_extra(length * abs(base[3]), height, screen_width)
+                if extra:
+                    # Never mutate the host's cached tuple or invalidate its style key.
+                    return base[:2] + (base[2] + extra,) + base[3:]
+            except (AttributeError, KeyError, IndexError, TypeError, ValueError, RuntimeError):
+                pass
+            return base
+
+        translation_layout._ext_bilingual_dedup = True
+        g['_h95f10f4_translation_layout'] = translation_layout
+
+
 def _ext_exit_worker_below_normal():
     if os.name != 'nt':
         return
@@ -18192,6 +18377,8 @@ def _screen_guard_correct_active(window):
             offset = glyph_height + max(2.0, float(gap)) + translated_height * 0.10
             ax, ay = direction
             ox, oy = ax * shift - ay * offset, ay * shift + ax * offset
+            if getattr(window, 'horizontal_wrap', False) or options.get('strict_edge_clamp', True):
+                oy += _bilingual_wrap_extra(main_len * abs(ax), glyph_height, width)
             boxes.extend(glyph_boxes(translation, translated_height, widths, bounds, tsp, (ox, oy), direction))
         elif callable(translation_layout):
             layout = translation_layout(window, translation, False)
@@ -19558,7 +19745,7 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.5'
+PROJECT_RELEASE_VERSION = '1.9.6'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
@@ -19627,16 +19814,50 @@ def _cleanup_stale_update_installers(updates_dir, current_version=PROJECT_RELEAS
     return removed
 
 
-def _project_silent_update_dir():
-    """Only update a writable, frozen Windows onedir installation in place."""
+def _project_creation_flags():
+    """Launch the GUI executable directly, detached from any parent console."""
+    if os.name != 'nt':
+        return 0
+    import subprocess
+    return (getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            | getattr(subprocess, 'DETACHED_PROCESS', 0)
+            | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+
+
+def _project_current_install_dir():
+    """Identify the running onedir copy independently of write permissions."""
     if os.name != 'nt' or not getattr(sys, 'frozen', False) or not sys.executable:
+        return ''
+    try:
+        directory = os.path.dirname(os.path.abspath(sys.executable))
+        if (os.path.isfile(os.path.join(directory, 'LimbusLyric.exe'))
+                and os.path.isdir(os.path.join(directory, '_internal'))):
+            return directory
+    except (OSError, ValueError):
+        pass
+    return ''
+
+
+def _project_remember_install_dir():
+    """Record the last launched copy for manual upgrades, including portable bundles."""
+    directory = _project_current_install_dir()
+    local = os.environ.get('LOCALAPPDATA')
+    if not directory or not local:
+        return
+    path = os.path.join(local, 'LimbusLyric', 'last_install_dir.txt')
+    try:
+        _write_text_atomic(path, directory)
+    except (OSError, ValueError) as exc:
+        log('更新目录记录失败', exc=exc)
+
+
+def _project_silent_update_dir():
+    """Only update silently if the running installation is writable."""
+    directory = _project_current_install_dir()
+    if not directory:
         return ''
     import tempfile
     try:
-        directory = os.path.dirname(os.path.abspath(sys.executable))
-        if not (os.path.isfile(os.path.join(directory, 'LimbusLyric.exe'))
-                and os.path.isdir(os.path.join(directory, '_internal'))):
-            return ''
         with tempfile.NamedTemporaryFile(dir=directory, prefix='.limbus-update-', delete=True):
             pass
         return directory
@@ -19644,11 +19865,18 @@ def _project_silent_update_dir():
         return ''
 
 
+def _project_wizard_command(path):
+    directory = _project_current_install_dir()
+    return [path, f'/DIR={directory}'] if directory else [path]
+
+
 def _project_installer_command(installer_path, install_dir=None):
-    """None probes the current installation. An empty result selects the wizard."""
+    """Auto-detect by default. An explicit empty directory requests a bare wizard."""
     path = os.fspath(installer_path)
     if install_dir is None:
         install_dir = _project_silent_update_dir()
+        if not install_dir:
+            return _project_wizard_command(path)
     if not install_dir:
         return [path]
     return [path, '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
@@ -19667,19 +19895,21 @@ def _patch_project_downloads(g):
             if os.name != 'nt' or not path.lower().endswith('.exe') or not os.path.isfile(path):
                 raise RuntimeError('安装器路径无效')
             cmd = _project_installer_command(path)
-            target = next((arg[5:] for arg in cmd[1:] if arg.startswith('/DIR=')), '')
             # A write probe can change while the installer is downloading.
             # Never silently install when the confirmation promised a wizard.
-            if target and candidate.get('_ext_confirmed_update_dir', target) != target:
-                cmd = _project_installer_command(path, '')
-                target = ''
-            subprocess.Popen(cmd, cwd=os.path.dirname(path), close_fds=True)
+            confirmed = candidate.get('_ext_confirmed_update_dir')
+            if '/SILENT' in cmd and confirmed is not None and f'/DIR={confirmed}' not in cmd:
+                cmd = _project_wizard_command(path)
+            silent = '/SILENT' in cmd
+            target = next((arg[5:] for arg in cmd[1:] if arg.startswith('/DIR=')), '')
+            subprocess.Popen(cmd, cwd=os.path.dirname(path), close_fds=True,
+                             creationflags=_project_creation_flags())
             log('H15更新安装器已启动', detail=(
                 f'version={candidate.get("version") or ""} | path={path} | '
                 f'sha256={candidate.get("installer_sha256") or ""} | '
-                f'silent={bool(target)} | target={target or "安装向导"}'))
+                f'silent={silent} | target={target or "安装向导"}'))
             message = ('安装程序已启动，将在原目录静默更新，完成后自动重启提词器…'
-                       if target else '安装程序已启动，LimbusLyric 正在退出…')
+                       if silent else '安装向导已启动，LimbusLyric 正在退出…')
             try:
                 panel.h12_update_status.setPlainText(g['_h15_update_status'](candidate) + '\n\n' + message)
             finally:
@@ -19736,13 +19966,18 @@ def _patch_project_downloads(g):
                     or not g['_h15_digest'](c.get('installer_sha256'))):
                 return original_verified(panel, candidate)
             box = g['QMessageBox']
-            c['_ext_confirmed_update_dir'] = _project_silent_update_dir()
-            if c['_ext_confirmed_update_dir']:
-                explanation = ('SHA-256 校验成功后会退出当前 LimbusLyric，'
-                               '自动在原安装目录静默更新，完成后自动重新启动。')
+            target_dir = _project_silent_update_dir()
+            c['_ext_confirmed_update_dir'] = target_dir
+            if target_dir:
+                explanation = (f'SHA-256 校验成功后，将原地覆盖更新到当前文件夹：\n{target_dir}\n\n'
+                               '不会新建文件夹，也不会弹出黑色命令窗口。更新期间主窗口会短暂关闭，'
+                               '并显示带巴士图标的安装进度条，完成后自动重新启动提词器。')
             else:
-                explanation = ('SHA-256 校验成功后会启动安装程序，并退出当前 LimbusLyric。\n'
-                               '安装过程仍由现有安装向导完成，不会由主程序直接覆盖自身文件。')
+                current_dir = _project_current_install_dir()
+                explanation = ('SHA-256 校验成功后，提词器会关闭并打开安装向导，不会弹出黑色命令窗口。'
+                               '请在向导中确认安装位置。')
+                if current_dir:
+                    explanation += f'\n\n建议使用当前文件夹（已预填）：\n{current_dir}'
             answer = box.question(
                 panel, '下载并安装更新',
                 f'将下载并校验 {c.get("version") or "新版本"} 的安装器。\n\n'
@@ -19822,6 +20057,7 @@ def _patch_project_downloads(g):
 
 
 def _patch_project_updater(module_globals):
+    _project_remember_install_dir()
     module_globals['DEFAULT_UPDATE_API_URL'] = PROJECT_UPDATE_API_URL
     module_globals['DEFAULT_RELEASES_PAGE_URL'] = PROJECT_RELEASES_PAGE_URL
     module_globals['_h15_current_version_label'] = lambda: PROJECT_RELEASE_VERSION
@@ -19976,6 +20212,10 @@ def install(module_globals):
             pass
         for key in _STATE:
             _STATE[key] = False
+        try:
+            _patch_bilingual_dedup(module_globals)
+        except Exception as exc:
+            log('双语译文去重安装失败', exc=exc)
         # 1.18.0: SPlayer-Next is a native player-combo entry and its direct
         # snapshots must survive the host's process-hint matching.  This runs
         # after the state reset so the flag survives.
