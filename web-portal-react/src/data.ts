@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.7'
+export const pcVersion = '1.9.8'
 export const pcBetaVersion = '1.9.4-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
@@ -35,13 +35,21 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.7.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.7_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.8.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.8_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-23', title: '彻底根治双语双重绘制与反倾角重叠',
+    version: pcVersion, date: '2026-12-23', title: '内置反馈自动附带今日脱敏日志与主界面直达入口',
+    notes: [
+      '内置反馈默认自动附带今日排障日志：自动采集主程序与扩展当日运行日志，智能折叠高频诊断噪声并完整保留启动头、崩溃堆栈与近期现场，自动脱敏用户目录与常见凭据后压缩上传；提供「查看今日日志」全文预览、复制、重新扫描及随时取消勾选。',
+      '主界面显眼直达入口：在主面板底部常驻栏与首页顶部模式卡片均新增暖色高亮「💬 提交反馈」按钮，点击一步直达反馈页并动态切换窗口标题，让遇到问题的用户一眼就能找到。',
+      '官网反馈服务端同步升级：独立落盘存储压缩日志（50 MB 防爆仓配额 + 删除自动清理），后台支持在线查看与一键下载排障日志，完全向后兼容旧版客户端。',
+    ],
+  },
+  {
+    version: '1.9.7', date: '2026-12-23', title: '彻底根治双语双重绘制与反倾角重叠',
     notes: [
       '彻底根治双语模式下同时画出两遍中文翻译并交叉重叠的渲染层根因：在窗口与面板初始化时幂等重挂抑制与去重钩子（抵御主程序晚期覆盖），并对旧版翻译绘制入口增加纵深拦截，确保每帧严格只绘制一次翻译。',
       '修复双语翻译布局缓存未随倾角、主行文本、字间距或折行状态变化刷新的问题，彻底消除主行与翻译反倾角交叉错位。',

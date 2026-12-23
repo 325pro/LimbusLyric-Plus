@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.9.7",
-  "version": "1.9.7",
-  "name": "巴士提词器 LimbusLyric PC v1.9.7 正式版",
+  "tag_name": "v1.9.8",
+  "version": "1.9.8",
+  "name": "巴士提词器 LimbusLyric PC v1.9.8 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.7_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.7_Setup.exe",
-  "installer_sha256": "421c3d0828008ed14652800ff04b6cd4f6b2fe32bb42e3b75f7e60f1d8c6387f",
-  "installer_size": 40886660,
-  "body": "正式版 v1.9.7（H96 扩展 1.18.5 / AI 音乐助手 1.5.1，彻底根治双语双重绘制与反倾角重叠）：\n- 根治双语模式下同时画出两遍中文翻译并交叉重叠的渲染层根因：在歌词窗口与控制面板初始化时幂等重挂抑制与去重钩子（抵御冻结主程序晚期覆盖），并对旧版翻译绘制入口增加纵深拦截，确保每帧严格只绘制一次翻译；\n- 修复双语倾角缓存未随倾角/主行/字间距变化刷新的问题：切换倾角（如 +6° ↔ -6°）时立即刷新翻译排版轴线，消除两遍翻译反倾角交叉错位；\n- 延续 v1.9.6 零黑框原位更新机制（强制当前文件夹原位替换、不新建子目录、原生巴士图标进度窗）及双语数据层去重、截屏自动关词与 SPlayer 封面直通等全部特性。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.8_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.8_Setup.exe",
+  "installer_sha256": "97ac3238575cd1edd70d475d3ccf716dffafd936a905971852d0ff52061c6202",
+  "installer_size": 40889127,
+  "body": "正式版 v1.9.8（H96 扩展 1.18.6 / AI 音乐助手 1.5.1，内置反馈自动附带今日脱敏日志 + 主界面显眼直达入口）：\n- 内置反馈自动附带今日排障日志：默认收集当日主日志与扩展日志，智能折叠高频诊断噪声并保留崩溃堆栈与近期现场，自动脱敏用户路径与凭据后压缩上传，支持「查看今日日志」全文预览、复制或取消勾选；\n- 主界面显眼反馈入口：主面板底部常驻栏与首页顶部模式卡片新增高亮「💬 提交反馈」直达按钮，弹窗内按钮与标题同步优化，一眼可找到；\n- 延续 v1.9.7 双语单遍绘制与倾角轴线同步修复、零黑框原位静默更新及截屏自动关词等全部特性。"
 }

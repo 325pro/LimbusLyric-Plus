@@ -1,14 +1,17 @@
 ﻿#!/usr/bin/env python3
 """Lightweight zero-dependency feedback collector + visual admin dashboard + live download stats for LimbusLyric."""
+import base64
 import hashlib
 import html
 import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import urllib.request
+import zlib
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 DATA_DIR = Path("/opt/1panel/www/sites/aiwuxian.cc/feedback_data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE_FILE = DATA_DIR / "feedback.jsonl"
+LOGS_DIR = DATA_DIR / "logs"
 STATS_FILE = DATA_DIR / "download_stats.json"
 TOKEN_FILE = DATA_DIR / "admin_token.txt"
 ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
@@ -30,6 +34,10 @@ DL_RETENTION_SECONDS = 7200
 
 # Storage & anti-flood hard caps (prevents disk or memory exhaustion)
 MAX_FEEDBACK_ITEMS = 500
+MAX_FEEDBACK_BODY_BYTES = 256 * 1024
+MAX_LOG_B64 = 200 * 1024
+MAX_LOG_BYTES = 512 * 1024
+MAX_LOGS_TOTAL_BYTES = 50 * 1024 * 1024
 MAX_STORE_BYTES = 2 * 1024 * 1024  # 2 MB hard cap
 RATE_LIMIT_PER_HOUR = 6
 DUP_WINDOW_SECONDS = 600
@@ -246,7 +254,7 @@ def _load_rows():
     if not STORE_FILE.exists():
         return []
     rows = []
-    for line in STORE_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in STORE_FILE.read_text(encoding="utf-8", errors="ignore").split("\n"):
         line = line.strip()
         if not line:
             continue
@@ -257,10 +265,90 @@ def _load_rows():
     return rows
 
 
+def _unpack_log(packed):
+    # Accept one complete gzip member, including its checksum, with a hard
+    # output bound. Never flush unconsumed input into an unbounded buffer.
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    raw = inflater.decompress(packed, MAX_LOG_BYTES + 1)
+    if not raw or len(raw) > MAX_LOG_BYTES or not inflater.eof or inflater.unused_data:
+        raise ValueError("invalid or oversized gzip")
+    raw.decode("utf-8")
+    return raw
+
+
+def _parse_log(data):
+    summary = data.get("log_summary", "")
+    if not isinstance(summary, str):
+        raise ValueError("invalid log summary")
+    if "log_gzip_b64" not in data:
+        return None
+    encoded = data["log_gzip_b64"]
+    if not isinstance(encoded, str) or not 0 < len(encoded) <= MAX_LOG_B64:
+        raise ValueError("invalid log attachment")
+    packed = base64.b64decode(encoded, validate=True)
+    raw = _unpack_log(packed)
+    summary = summary[:160]
+    summary.encode("utf-8")
+    return packed, len(raw), summary
+
+
+def _write_log(name, packed):
+    LOGS_DIR.mkdir(mode=0o700, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(dir=LOGS_DIR, suffix=".tmp", delete=False)
+    temp_path = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(packed)
+        os.replace(temp_path, LOGS_DIR / name)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _log_sizes():
+    sizes = {}
+    for path in LOGS_DIR.glob("fb_*.log.gz"):
+        if re.fullmatch(r"fb_[0-9]+\.log\.gz", path.name) and not path.is_symlink() and path.is_file():
+            try:
+                sizes[path.name] = path.stat().st_size
+            except FileNotFoundError:
+                continue
+    return sizes
+
+
+def _remove_log(name):
+    try:
+        (LOGS_DIR / name).unlink(missing_ok=True)
+    except OSError:
+        # A later save retries orphan cleanup.
+        pass
+
+
 def _save_rows(rows):
+    # All writers hold LOCK. Commit metadata before removing old files, so a
+    # failed write never destroys attachments referenced by the previous JSONL.
+    sizes = _log_sizes()
+    retained = {}
+    for row in rows:
+        name = f"fb_{row.get('id')}.log.gz"
+        if row.get("log_file") == name and name in sizes:
+            retained[name] = row
+    total = sum(sizes[name] for name in retained)
+    if total > MAX_LOGS_TOTAL_BYTES:
+        oldest = sorted(retained, key=lambda n: (retained[n].get("status") != "done", int(retained[n]["id"])))
+        for name in oldest:
+            del retained[name]
+            total -= sizes[name]
+            if total <= MAX_LOGS_TOTAL_BYTES:
+                break
+    for row in rows:
+        if row.get("log_file") and retained.get(row["log_file"]) is not row:
+            for key in ("log_file", "log_bytes", "log_gz_bytes", "log_summary"):
+                row.pop(key, None)
     tmp = STORE_FILE.with_suffix(".jsonl.tmp")
     tmp.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""), encoding="utf-8")
     os.replace(tmp, STORE_FILE)
+    for name in sizes.keys() - retained.keys():
+        _remove_log(name)
 
 
 def _store_bytes():
@@ -276,6 +364,7 @@ def _render_admin_html(rows, token):
     done_cnt = total - open_cnt
     used_bytes = _store_bytes()
     used_kb = used_bytes / 1024.0
+    logs_kb = sum(_log_sizes().values()) / 1024.0
     cap_pct = min(100, int(round((total / MAX_FEEDBACK_ITEMS) * 100))) if MAX_FEEDBACK_ITEMS else 0
     rows_json = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
     tok_js = json.dumps(token)
@@ -396,6 +485,7 @@ def _render_admin_html(rows, token):
     <div class="stat cap">
       <div class="k">防爆仓配额（上限 {MAX_FEEDBACK_ITEMS} 条 / 2 MB）</div>
       <div class="v">{total} / {MAX_FEEDBACK_ITEMS} · {used_kb:.1f} KB</div>
+      <div class="k">日志附件 {logs_kb:.1f} KB / {MAX_LOGS_TOTAL_BYTES // (1024 * 1024)} MB</div>
       <div class="bar"><i></i></div>
     </div>
   </div>
@@ -526,6 +616,7 @@ function render() {{
   box.innerHTML = items.map(function(r) {{
     var isDone = r.status === "done";
     var checked = SELECTED.has(r.id) ? "checked" : "";
+    var logUrl = '/app/api/feedback/log?id=' + encodeURIComponent(r.id) + '&token=' + encodeURIComponent(TOKEN);
     return '<div class="item ' + (isDone ? 'done' : '') + '">'
       + '<div class="item-top">'
       + '<input class="chk" type="checkbox" ' + checked + ' onchange="toggleId(' + r.id + ', this.checked)">'
@@ -539,9 +630,12 @@ function render() {{
       + '<span>📱 环境：' + esc(r.env || '未填写') + '</span>'
       + '<span>📮 联系：' + esc(r.contact || '未填写') + '</span>'
       + '<span>🌐 来源 IP：' + esc(r.ip || '-') + '</span>'
+      + (r.log_file ? '<span class="pill">📄 日志 ' + (r.log_gz_bytes / 1024).toFixed(1) + ' KB · ' + esc(r.log_summary || '') + '</span>' : '')
       + '</div>'
       + '<pre>' + esc(r.content || '') + '</pre>'
       + '<div class="acts">'
+      + (r.log_file ? '<a class="btn" target="_blank" rel="noopener noreferrer" href="' + logUrl + '">📄 查看日志</a>'
+        + '<a class="btn" referrerpolicy="no-referrer" href="' + logUrl + '&download=1">⬇️ 下载日志</a>' : '')
       + '<button class="mint" onclick="act(' + r.id + ', \\'' + (isDone ? 'open' : 'done') + '\\')">' + (isDone ? '↩️ 标为待处理' : '✅ 标为已处理') + '</button>'
       + '<button onclick="copyText(' + r.id + ')">📋 复制文本</button>'
       + '<button class="del" onclick="act(' + r.id + ', \\'delete\\')">🗑️ 删除</button>'
@@ -585,12 +679,20 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 return self._json(400, {"ok": False, "error": "无效请求"})
-            if length <= 0 or length > 8192:
+            if length <= 0 or length > MAX_FEEDBACK_BODY_BYTES:
                 return self._json(400, {"ok": False, "error": "反馈内容长度不合规"})
             try:
                 data = json.loads(self.rfile.read(length).decode("utf-8"))
             except Exception:
                 return self._json(400, {"ok": False, "error": "JSON 格式错误"})
+            if not isinstance(data, dict):
+                return self._json(400, {"ok": False, "error": "反馈格式错误"})
+            if "log_gzip_b64" not in data and length > 8192:
+                return self._json(400, {"ok": False, "error": "反馈内容长度不合规"})
+            try:
+                attachment = _parse_log(data)
+            except (ValueError, zlib.error):
+                return self._json(400, {"ok": False, "error": "日志格式错误或超过大小限制，请重新扫描或取消附带日志。"})
             content = str(data.get("content") or "").strip()[:2000]
             if len(content) < 4:
                 return self._json(400, {"ok": False, "error": "请至少填写 4 个字的描述"})
@@ -601,6 +703,7 @@ class Handler(BaseHTTPRequestHandler):
 
             with LOCK:
                 rows = _load_rows()
+                next_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
                 if len(rows) >= MAX_FEEDBACK_ITEMS or _store_bytes() >= MAX_STORE_BYTES:
                     # Auto-prune oldest 'done' items first to keep service healthy without losing open bugs
                     pruned = False
@@ -611,7 +714,6 @@ class Handler(BaseHTTPRequestHandler):
                             break
                     if not pruned:
                         return self._json(503, {"ok": False, "error": "当前站内反馈箱已满，请稍后再试或使用 GitHub Issues 提交。"})
-                next_id = (max((int(r.get("id", 0)) for r in rows), default=0) + 1)
                 entry = {
                     "id": next_id,
                     "time": datetime.now(TZ_CN).strftime("%Y-%m-%d %H:%M:%S"),
@@ -624,8 +726,18 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "open",
                     "ip": ip,
                 }
-                rows.append(entry)
-                _save_rows(rows)
+                try:
+                    if attachment:
+                        packed, raw_size, summary = attachment
+                        name = f"fb_{next_id}.log.gz"
+                        _write_log(name, packed)
+                        entry.update(log_file=name, log_bytes=raw_size, log_gz_bytes=len(packed), log_summary=summary)
+                    rows.append(entry)
+                    _save_rows(rows)
+                except (OSError, UnicodeError):
+                    if "log_file" in entry:
+                        _remove_log(entry["log_file"])
+                    return self._json(503, {"ok": False, "error": "暂时无法保存反馈，请稍后再试。"})
             return self._json(200, {"ok": True, "id": next_id})
 
         if parsed.path == "/app/api/feedback/action":
@@ -662,12 +774,45 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._json(404, {"ok": False, "error": "not found"})
 
+    def _serve_log(self, qs, token):
+        if not token or not token.isascii() or not secrets.compare_digest(token, ADMIN_TOKEN):
+            return self._json(403, {"ok": False, "error": "forbidden"})
+        fid = (qs.get("id") or [""])[0]
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", fid):
+            return self._json(400, {"ok": False, "error": "无效反馈编号"})
+        name = f"fb_{fid}.log.gz"
+        path = LOGS_DIR / name
+        try:
+            with LOCK:
+                exists = any(r.get("id") == int(fid) and r.get("log_file") == name for r in _load_rows())
+                if not exists or path.is_symlink() or not path.is_file():
+                    return self._json(404, {"ok": False, "error": "未找到日志"})
+                with path.open("rb") as stream:
+                    packed = stream.read(MAX_LOG_B64 * 3 // 4 + 1)
+            if len(packed) > MAX_LOG_B64 * 3 // 4:
+                raise ValueError("oversized attachment")
+            body = _unpack_log(packed)
+        except (OSError, ValueError, zlib.error):
+            return self._json(500, {"ok": False, "error": "日志暂时无法读取"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if qs.get("download") == ["1"]:
+            self.send_header("Content-Disposition", f'attachment; filename="LimbusLyric_feedback_{fid}.log"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         parsed = urlsplit(self.path)
         if parsed.path == "/app/api/stats":
             return self._json(200, _get_download_stats())
         qs = parse_qs(parsed.query)
         token = (qs.get("token") or [""])[0]
+        if parsed.path == "/app/api/feedback/log":
+            return self._serve_log(qs, token)
         if parsed.path == "/app/api/feedback/admin":
             if not secrets.compare_digest(token, ADMIN_TOKEN):
                 return self._html(403, "<h3>403 Forbidden</h3>")

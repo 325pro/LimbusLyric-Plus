@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.18.5'
+EXT_VERSION = '1.18.6'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -7950,6 +7950,27 @@ _BEGINNER_TUTORIAL_TABS = (
 )
 
 
+def _feedback_button_qss(*selectors):
+    def targets(state):
+        return ', '.join(selector + ':enabled' + state for selector in selectors)
+
+    return f"""
+    {targets('')} {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #d96b43, stop:1 #c84b6b);
+        color: #fffaf5; border: 1px solid #f7c59f; border-radius: 7px;
+        font-size: 13px; font-weight: bold; padding: 5px 11px;
+    }}
+    {targets(':hover')} {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ee8050, stop:1 #df5c79);
+        border-color: #ffe0b9;
+    }}
+    {targets(':pressed')} {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #b55232, stop:1 #a23c58);
+        border-color: #e7a481;
+    }}
+    """
+
+
 _BEGINNER_GUIDE_QSS = (_SYNC_COMPARE_QSS.replace('extSyncModeCompareDialog', 'extBeginnerGuideDialog')
                        .replace('compareViewport', 'guideViewport').replace('compareBody', 'guideBody')) + """
 QDialog#extBeginnerGuideDialog QTabWidget::pane { border: none; background: transparent; }
@@ -7971,6 +7992,8 @@ QDialog#extBeginnerGuideDialog QLabel#guideNumber {
 }
 QDialog#extBeginnerGuideDialog QLabel#guideHeading { font-size: 16px; color: #f9c8ce; font-weight: bold; }
 QDialog#extBeginnerGuideDialog QLabel#guideText,
+QDialog#extBeginnerGuideDialog QCheckBox#guideFeedbackAttachLog,
+QDialog#extBeginnerGuideDialog QLabel#guideFeedbackLogSummary,
 QDialog#extBeginnerGuideDialog QLabel#guideFeedbackStatus { font-size: 15px; color: #eee7e6; }
 QDialog#extBeginnerGuideDialog QLabel#guideHint { color: #d6b3bc; font-size: 13px; }
 QDialog#extBeginnerGuideDialog QPlainTextEdit, QDialog#extBeginnerGuideDialog QLineEdit,
@@ -7979,11 +8002,10 @@ QDialog#extBeginnerGuideDialog QComboBox {
     border: 1px solid #66505d; border-radius: 7px; selection-background-color: #885467;
 }
 QDialog#extBeginnerGuideDialog QPlainTextEdit#guideFeedbackPreview { color: #dfcbd2; font-size: 13px; }
-QDialog#extBeginnerGuideDialog QPushButton#guideFeedbackSubmit:enabled {
-    background: #93596a; color: #fff8f6; border-color: #cb8999; font-weight: bold;
-}
 QDialog#extBeginnerGuideDialog QPushButton:disabled { color: #999097; }
-"""
+""" + _feedback_button_qss(
+    'QDialog#extBeginnerGuideDialog QPushButton#beginnerGuideFeedbackBtn',
+    'QDialog#extBeginnerGuideDialog QPushButton#guideFeedbackSubmit')
 
 
 # Feedback uses only the public display names below. Never serialize process
@@ -8104,11 +8126,209 @@ def _collect_feedback_environment(panel):
     return {'env_short': summary, 'detail_text': details}
 
 
+_FEEDBACK_LOG_LIMIT = 160 * 1024
+_FEEDBACK_ATTACHMENT_LIMIT = 240 * 1024
+_FEEDBACK_LOG_FIELDS = {'log_gzip_b64': 190000, 'log_summary': 160}
+_FEEDBACK_NOISE = re.compile(
+    r'媒体同步诊断|音频响应字符诊断|H51分行字体与字号|字幕位置诊断|H59中央走廊约束|'
+    r'H61稳定出生布局|歌词行节奏诊断|H95F10F17材质颜色诊断|桌面渲染性能|H95F5字幕活动区域约束|对齐诊断')
+_FEEDBACK_ERROR = re.compile(
+    r'Windows fatal exception|Traceback|File\s+"|error|exception|warn(?:ing)?\b|critical|失败|异常|崩溃|超时|拒绝|回退|空白', re.I)
+_FEEDBACK_EVENT = re.compile(r'更新|升级|安装|SPlayer\s*(?:直连|直推)', re.I)
+_FEEDBACK_SECRET = re.compile(
+    r'''(?ix)((?:authorization|(?:set-)?cookie|(?:x[-_])?api[-_]?key|'''
+    r'''(?:access[-_]?|refresh[-_]?|auth[-_]?)?token|password|passwd|secret)["']?[ \t]*[:=][ \t]*)'''
+    r'''[^\r\n]*''')
+_FEEDBACK_USER_DIR = re.compile(r'''(?i)(?:[a-z]:)?[\\/]+Users[\\/]+[^\\/\r\n"':|,;<>]+''')
+
+
+def _redact_feedback_log_text(text):
+    """Mask before trimming so a cut cannot expose the end of a secret."""
+    home = os.path.expanduser('~').rstrip('\\/')
+    if home and home != '~':
+        pattern = r'[\\/]+'.join(re.escape(part) for part in re.split(r'[\\/]+', home))
+        text = re.sub(pattern + r'(?=[\\/\s"\x27|,;)]|$)', lambda _: r'C:\Users\<USER>', text, flags=re.I)
+    text = _FEEDBACK_USER_DIR.sub(lambda _: r'C:\Users\<USER>', text)
+    text = _FEEDBACK_SECRET.sub(r'\1<REDACTED>', text)
+    text = re.sub(r'(?i)\bBearer[ \t]+[^\s|,;"\x27]+', 'Bearer <REDACTED>', text)
+    return re.sub(r'(?i)(?<![a-z0-9])sk-[a-z0-9_.-]+', '<REDACTED>', text)
+
+
+def _feedback_log_lines(path, *, glyph=False):
+    """Bound disk reads and discard partial lines on either side of a skipped region."""
+    head, tail = 64 * 1024, 8 * 1024 * 1024
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        with path.open('rb') as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if glyph:
+                stream.seek(max(0, size - head))
+                raw = stream.read(head)
+                if size > head:
+                    raw = raw.partition(b'\n')[2]
+            elif size > head + tail:
+                start = stream.read(head).rpartition(b'\n')[0]
+                stream.seek(size - tail)
+                raw = start + '\n[... 大文件中段已省略 ...]\n'.encode() + stream.read(tail).partition(b'\n')[2]
+            else:
+                raw = stream.read(size)
+        return raw.decode('utf-8-sig', errors='replace').splitlines()
+    except (OSError, ValueError):
+        return []
+
+
+def _feedback_fold_lines(lines):
+    """Collapse diagnostic bursts, keeping their first and last samples."""
+    count, last = 0, ''
+    for line in lines:
+        if _FEEDBACK_NOISE.search(line) and not (_FEEDBACK_ERROR.search(line) or _FEEDBACK_EVENT.search(line)):
+            if not count:
+                yield line
+            count += 1
+            last = line
+            continue
+        if count > 2:
+            yield f'[... 已折叠 {count - 2} 条高频诊断日志 ...]'
+        if count > 1:
+            yield last
+        count = 0
+        yield line
+    if count > 2:
+        yield f'[... 已折叠 {count - 2} 条高频诊断日志 ...]'
+    if count > 1:
+        yield last
+
+
+def _feedback_log_excerpt(raw, limit):
+    if len(raw) <= limit:
+        return raw
+    marker = '\n[... 中段已省略 ...]\n'.encode()
+    available = limit - len(marker)
+    if available < 3:
+        return b''
+    front = available // 3
+    return (raw[:front].decode('utf-8', 'ignore').encode() + marker
+            + raw[-(available - front):].decode('utf-8', 'ignore').encode())
+
+
+def _collect_feedback_daily_logs(today=None, config_root=None):
+    """Return a local snapshot. No Qt, network, or writes to the original logs."""
+    import gzip
+    from datetime import date
+    from pathlib import Path
+
+    day = today or date.today()
+    stamp = day.strftime('%Y-%m-%d') if hasattr(day, 'strftime') else date.fromisoformat(str(day)).isoformat()
+    root = Path(config_root or _config_root())
+    files, sections = [], []
+
+    def section(kind, name, lines):
+        if not lines:
+            return
+        text = _redact_feedback_log_text(f'\n=== {name} ===\n' + '\n'.join(lines) + '\n')
+        sections.append((kind, text.encode('utf-8', 'replace')))
+
+    try:
+        folder = root / 'logs'
+        paths = [] if folder.is_symlink() else sorted(folder.glob('LimbusLyric_' + stamp.replace('-', '') + '-*.log'))
+    except OSError:
+        paths = []
+    latest = None
+    # Find the newest readable session; an empty file must not steal its tail.
+    while paths:
+        path = paths.pop()
+        lines = _feedback_log_lines(path)
+        if lines:
+            latest = (path, lines)
+            break
+    if latest:
+        for path in paths + [latest[0]]:
+            lines = latest[1] if path == latest[0] else _feedback_log_lines(path)
+            if not lines:
+                continue
+            files.append(path.name)
+            split = max(25, len(lines) - 120) if path == latest[0] else len(lines)
+            section('head', path.name, lines[:25])
+            section('body', path.name + ' · 运行', list(_feedback_fold_lines(lines[25:split])))
+            section('tail', path.name + ' · 最近', lines[split:])
+
+    for name in ('ext_manager.log.1', 'ext_manager.log'):
+        lines = [line for line in _feedback_log_lines(root / name) if line.startswith(stamp + ' ')]
+        if lines:
+            files.append(name)
+            section('body', name, list(_feedback_fold_lines(lines[:-60])))
+            section('ext', name + ' · 最近', lines[-60:])
+    glyph = root / 'fast_glyph.log'
+    try:
+        if not glyph.is_symlink() and date.fromtimestamp(glyph.stat().st_mtime).isoformat() == stamp:
+            lines = _feedback_log_lines(glyph, glyph=True)[-15:]
+            if lines:
+                files.append(glyph.name)
+                section('glyph', glyph.name, lines)
+    except (OSError, OverflowError, ValueError):
+        pass
+
+    result = dict(date=stamp, files=files, text='', gzip_b64='', raw_bytes=0, gz_bytes=0,
+                  summary='今天还没有可附带的排障日志，可以直接提交反馈。', has_log=False)
+    if not sections:
+        return result
+
+    def fit(limit):
+        if sum(len(data) for _, data in sections) <= limit:
+            return b''.join(data for _, data in sections)
+        marker = '[... 日志较长，部分内容已省略 ...]\n'.encode()
+        # Reserve space for the newest context and each session's startup. Use
+        # remaining space for errors before routine events, in original order.
+        room = limit - len(marker)
+        kept = [b''] * len(sections)
+        for kind, percent in (('tail', 45), ('head', 12), ('ext', 23), ('glyph', 3)):
+            indices = [i for i, (key, _) in enumerate(sections) if key == kind]
+            quota = limit * percent // 100 // max(1, len(indices))
+            for i in indices:
+                kept[i] = _feedback_log_excerpt(sections[i][1], quota)
+                room -= len(kept[i])
+        bodies = [(i, data) for i, (kind, data) in enumerate(sections) if kind == 'body']
+        if sum(len(data) for _, data in bodies) > room:
+            # Filter across all sessions before sharing the remaining space.
+            # A long diagnostic burst in one session mustn't crowd out a crash in another.
+            for pattern in (_FEEDBACK_EVENT, None):
+                filtered = []
+                for i, data in bodies:
+                    lines = data.decode().splitlines()
+                    selected = [line for line in lines[2:] if _FEEDBACK_ERROR.search(line)
+                                or (pattern and pattern.search(line))]
+                    if selected:
+                        filtered.append((i, '\n'.join(lines[:2] + selected + ['']).encode()))
+                if filtered:
+                    bodies = filtered
+                if sum(len(data) for _, data in bodies) <= room:
+                    break
+        for remaining, (i, data) in enumerate(sorted(bodies, key=lambda pair: len(pair[1]))):
+            kept[i] = _feedback_log_excerpt(data, room // (len(bodies) - remaining))
+            room -= len(kept[i])
+        return marker + b''.join(kept)
+
+    budget = _FEEDBACK_LOG_LIMIT
+    while True:
+        raw = fit(budget)
+        compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+        encoded = base64.b64encode(compressed).decode('ascii')
+        if len(encoded) <= 180 * 1024:
+            break
+        budget = budget * 4 // 5
+    summary = (f'{stamp} · {len(files)} 个文件 · 精简后 {len(raw) / 1024:.1f} KB'
+               f' · 压缩后 {len(compressed) / 1024:.1f} KB')
+    result.update(text=raw.decode(), gzip_b64=encoded, raw_bytes=len(raw), gz_bytes=len(compressed),
+                  summary=summary, has_log=True)
+    return result
+
+
 def _feedback_bytes(payload):
     return json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 
 
-def _build_feedback_payload(user_content, category, contact, environment):
+def _build_feedback_payload(user_content, category, contact, environment, log_bundle=None):
     text = user_content.strip()
     if len(text) < 4:
         raise ValueError('请再写一点，反馈内容至少需要 4 个字。')
@@ -8116,16 +8336,24 @@ def _build_feedback_payload(user_content, category, contact, environment):
                'version': ('v' + PROJECT_RELEASE_VERSION)[:32],
                'env': environment['env_short'][:80], 'contact': contact.strip()[:80],
                'content': ''}
+    attachment = (log_bundle or {}).get('gzip_b64')
+    if attachment:
+        if not isinstance(attachment, str) or len(attachment) > _FEEDBACK_LOG_FIELDS['log_gzip_b64']:
+            raise ValueError('日志附件过大或格式不正确，请重新扫描或取消勾选后再提交。')
+        payload.update(log_gzip_b64=attachment, log_summary=str(log_bundle.get('summary') or '')[:160])
+    limit = _FEEDBACK_ATTACHMENT_LIMIT if attachment else 8192
     # Bound the exact UTF-8 JSON we send, including escaping. Diagnostics are
     # the suffix, so they always give way to the user's message first.
     combined = (text[:2000] + '\n\n' + environment['detail_text'])[:2000]
     payload['content'] = combined.rstrip()
-    if len(_feedback_bytes(payload)) > 8192:
+    if len(_feedback_bytes(payload)) > limit:
+        if attachment:
+            raise ValueError('反馈附件过大，请重新扫描或取消勾选后再提交。')
         low, high = 0, len(combined)
         while low < high:
             mid = (low + high + 1) // 2
             payload['content'] = combined[:mid]
-            if len(_feedback_bytes(payload)) <= 8192:
+            if len(_feedback_bytes(payload)) <= limit:
                 low = mid
             else:
                 high = mid - 1
@@ -8135,14 +8363,15 @@ def _build_feedback_payload(user_content, category, contact, environment):
 
 def _submit_builtin_feedback(payload, request_post=None):
     """Send one prevalidated snapshot. No Qt objects or retries in this worker."""
-    if (set(payload) != set(_FEEDBACK_FIELDS) or
-            any(not isinstance(payload[k], str) or len(payload[k]) > limit
-                for k, limit in _FEEDBACK_FIELDS.items())):
+    attached = bool(payload.get('log_gzip_b64'))
+    limits = {**_FEEDBACK_FIELDS, **_FEEDBACK_LOG_FIELDS} if attached else _FEEDBACK_FIELDS
+    if (not _FEEDBACK_FIELDS.keys() <= payload.keys() <= limits.keys() or
+            any(not isinstance(v, str) or len(v) > limits[k] for k, v in payload.items())):
         return {'ok': False, 'error': '反馈字段格式或长度不合要求，请检查后再试。'}
     if len(payload['content'].strip()) < 4:
         return {'ok': False, 'error': '反馈内容至少需要 4 个字。'}
     data = _feedback_bytes(payload)
-    if len(data) > 8192:
+    if len(data) > (_FEEDBACK_ATTACHMENT_LIMIT if attached else 8192):
         return {'ok': False, 'error': '反馈内容较长，请精简后再提交。'}
     try:
         if request_post is None:
@@ -8151,7 +8380,7 @@ def _submit_builtin_feedback(payload, request_post=None):
         response = request_post(PROJECT_FEEDBACK_API_URL, data=data,
                                 headers={'User-Agent': 'LimbusLyric-' + PROJECT_RELEASE_VERSION,
                                          'Content-Type': 'application/json; charset=utf-8'},
-                                timeout=(5, 10), allow_redirects=False)
+                                timeout=(5, 18), allow_redirects=False)
         result = response.json()
         if isinstance(result, dict):
             if response.status_code == 200 and result.get('ok') is True and type(result.get('id')) is int:
@@ -8167,9 +8396,18 @@ def _submit_builtin_feedback(payload, request_post=None):
 def _feedback_worker(payload, replies):
     try:
         result = _submit_builtin_feedback(payload)
+        result = dict(result, attached=bool(payload.get('log_gzip_b64')))
     except Exception:
         result = {'ok': False, 'error': '暂时无法提交，内容已保留，请稍后再试。'}
     replies.put(result)
+
+
+def _feedback_scan_worker(replies):
+    try:
+        bundle = _collect_feedback_daily_logs()
+    except Exception:
+        bundle = {'has_log': False, 'summary': '暂时无法读取日志，可以重新扫描或直接提交反馈。'}
+    replies.put(bundle)
 
 
 def _add_feedback_tab(panel, dialog, tabs, label):
@@ -8187,7 +8425,8 @@ def _add_feedback_tab(panel, dialog, tabs, label):
     column.setContentsMargins(0, 10, 8, 4)
     column.setSpacing(8)
     column.addWidget(label('guideIntro',
-        '不用打开浏览器，在这里写下遇到的问题或建议，就能直接提交给作者。下方已自动识别设备和播放器信息，不含用户名、文件路径或歌名。只有点击「直接提交到官网」后才会发送。'))
+        '这里会自动识别设备和播放器，默认附带今日排障日志。日志会隐藏用户目录中的系统用户名、个人主目录路径和常见密钥，仍可能包含歌名或文件名。'
+        '你可以先查看日志，也可以取消勾选。只有点击「直接提交到官网」后才会发送。'))
     row = W.QHBoxLayout()
     row.addWidget(label('guideHeading', '随反馈发送的设备信息'), 1)
     scan = W.QPushButton('重新扫描')
@@ -8199,6 +8438,20 @@ def _add_feedback_tab(panel, dialog, tabs, label):
     preview.setReadOnly(True)
     preview.setMinimumHeight(158)
     column.addWidget(preview)
+    attach = W.QCheckBox('自动附带今日排障日志（已脱敏，方便作者定位问题）')
+    attach.setObjectName('guideFeedbackAttachLog')
+    attach.setChecked(True)
+    column.addWidget(attach)
+    log_row = W.QHBoxLayout()
+    summary = label('guideText', '')
+    summary.setObjectName('guideFeedbackLogSummary')
+    log_row.addWidget(summary, 1)
+    view = W.QPushButton('查看今日日志')
+    view.setObjectName('guideFeedbackViewLog')
+    view.setAutoDefault(False)
+    view.setEnabled(False)
+    log_row.addWidget(view)
+    column.addLayout(log_row)
     fields = W.QHBoxLayout()
     fields.addWidget(label('guideText', '分类'))
     category = W.QComboBox()
@@ -8243,9 +8496,69 @@ def _add_feedback_tab(panel, dialog, tabs, label):
     timer.setInterval(80)
     dialog.finished.connect(timer.stop)
 
+    log_bundle = {}
+    scans = queue.SimpleQueue()
+    scan_timer = q['QtCore'].QTimer(dialog)
+    scan_timer.setObjectName('guideFeedbackLogPoll')
+    scan_timer.setInterval(80)
+    dialog.finished.connect(scan_timer.stop)
+
+    def scan_ready():
+        try:
+            bundle = scans.get_nowait()
+        except queue.Empty:
+            return
+        scan_timer.stop()
+        log_bundle.update(bundle)
+        summary.setText(bundle['summary'])
+        view.setEnabled(bool(bundle.get('has_log')))
+        scan.setEnabled(True)
+        send.setEnabled(True)
+
     def rescan():
+        if scan_timer.isActive() or timer.isActive():
+            return
         environment.update(_collect_feedback_environment(panel))
         preview.setPlainText(environment['detail_text'])
+        log_bundle.clear()
+        summary.setText('正在本机整理今日排障日志…')
+        for control in (view, scan, send):
+            control.setEnabled(False)
+        try:
+            threading.Thread(target=_feedback_scan_worker, args=(scans,),
+                             name='LimbusLyric-FeedbackLogs', daemon=True).start()
+            scan_timer.start()
+        except RuntimeError:
+            scans.put({'summary': '暂时无法读取日志，可以直接提交反馈。'})
+            scan_ready()
+
+    def view_log():
+        text = log_bundle.get('text')
+        if not text:
+            return
+        viewer = W.QDialog(dialog)
+        viewer.setObjectName('guideFeedbackLogDialog')
+        viewer.setWindowTitle('今日排障日志（已脱敏）')
+        viewer.resize(720, 500)
+        layout = W.QVBoxLayout(viewer)
+        contents = W.QPlainTextEdit()
+        contents.setObjectName('guideFeedbackLogText')
+        contents.setReadOnly(True)
+        contents.setLineWrapMode(W.QPlainTextEdit.NoWrap)
+        contents.setPlainText(text)
+        layout.addWidget(contents)
+        buttons = W.QHBoxLayout()
+        buttons.addStretch()
+        copy = W.QPushButton('复制日志')
+        copy.setObjectName('guideFeedbackCopyLog')
+        copy.clicked.connect(_safe_slot(lambda: W.QApplication.clipboard().setText(text)))
+        buttons.addWidget(copy)
+        close = W.QPushButton('关闭')
+        close.clicked.connect(viewer.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        viewer.exec_()
+        viewer.deleteLater()
 
     def activate():
         if not environment:
@@ -8262,8 +8575,9 @@ def _add_feedback_tab(panel, dialog, tabs, label):
         page.ensureWidgetVisible(status)
 
     def busy(value):
-        for control in (send, category, contact, scan):
+        for control in (send, category, contact, scan, attach):
             control.setEnabled(not value)
+        view.setEnabled(not value and bool(log_bundle.get('has_log')))
         editor.setReadOnly(value)
 
     def poll():
@@ -8275,16 +8589,22 @@ def _add_feedback_tab(panel, dialog, tabs, label):
         busy(False)
         if result['ok']:
             editor.clear()
-            notify(f"谢谢你的反馈！已提交成功，反馈编号 #{result['id']}。")
+            note = '已附带今日脱敏日志' if result['attached'] else '未附带日志'
+            notify(f"谢谢你的反馈！已提交成功（{note}），反馈编号 #{result['id']}。")
         else:
             notify(result['error'])
 
     def submit():
-        if timer.isActive():
+        if timer.isActive() or scan_timer.isActive():
             return
         user_content = editor.toPlainText().strip()
         try:
-            payload = _build_feedback_payload(user_content, category.currentText(), contact.text(), environment)
+            if (attach.isChecked() and log_bundle.get('has_log') and
+                    log_bundle.get('date') != time.strftime('%Y-%m-%d')):
+                notify('日期已变化，请点「重新扫描」查看今天的日志，或取消勾选后提交。')
+                return
+            payload = _build_feedback_payload(user_content, category.currentText(), contact.text(), environment,
+                                              log_bundle if attach.isChecked() else None)
         except ValueError as exc:
             notify(str(exc))
             return
@@ -8307,6 +8627,8 @@ def _add_feedback_tab(panel, dialog, tabs, label):
             notify('未能打开浏览器，可以复制网址访问：\n' + PROJECT_FEEDBACK_PAGE_URL)
 
     scan.clicked.connect(_safe_slot(rescan))
+    scan_timer.timeout.connect(_safe_slot(scan_ready))
+    view.clicked.connect(_safe_slot(view_log))
     send.clicked.connect(_safe_slot(submit))
     website.clicked.connect(_safe_slot(open_page))
     timer.timeout.connect(_safe_slot(poll))
@@ -8320,7 +8642,6 @@ def _show_beginner_tutorial(panel, initial_tab=0):
     W, Qt = q['QtWidgets'], q['Qt']
     dialog = W.QDialog(panel)
     dialog.setObjectName('extBeginnerGuideDialog')
-    dialog.setWindowTitle('新手教程 · 第一次使用巴士提词器')
     dialog.setStyleSheet(_BEGINNER_GUIDE_QSS)
     dialog.setMinimumSize(560, 420)
     dialog.resize(760, 580)
@@ -8338,7 +8659,8 @@ def _show_beginner_tutorial(panel, initial_tab=0):
     root.setContentsMargins(18, 17, 18, 14)
     root.setSpacing(12)
     header = W.QHBoxLayout()
-    header.addWidget(label('compareTitle', '新手教程'), 1)
+    page_title = label('compareTitle', '')
+    header.addWidget(page_title, 1)
     header.addWidget(label('guideHint', '拖选文字，按 Ctrl + C 复制'))
     root.addLayout(header)
     tabs = W.QTabWidget()
@@ -8406,8 +8728,11 @@ def _show_beginner_tutorial(panel, initial_tab=0):
             tabs.setCurrentIndex(feedback_index)
 
     def change_page(index):
+        is_feedback = index == feedback_index
+        dialog.setWindowTitle('提交反馈 · 自动附带设备信息与今日日志' if is_feedback else '新手教程 · 第一次使用巴士提词器')
+        page_title.setText('提交反馈' if is_feedback else '新手教程')
         copy_btn.setVisible(index == 3)
-        if index == feedback_index:
+        if is_feedback:
             activate_feedback()
         hint.clear()
 
@@ -8425,6 +8750,18 @@ def _show_beginner_tutorial(panel, initial_tab=0):
         dialog.exec_()
     finally:
         dialog.deleteLater()
+
+
+def _feedback_entry_button(panel, parent, name):
+    q = _qt()
+    button = q['QtWidgets'].QPushButton('💬 提交反馈', parent)
+    button.setObjectName(name)
+    button.setAutoDefault(False)
+    button.setCursor(q['Qt'].PointingHandCursor)
+    button.setToolTip('直接反馈问题或建议：自动识别设备信息并默认附带今日脱敏日志，无需打开浏览器')
+    button.setStyleSheet(_feedback_button_qss('QPushButton#' + name))
+    button.clicked.connect(_safe_slot(lambda: _show_beginner_tutorial(panel, initial_tab=len(_BEGINNER_TUTORIAL_TABS))))
+    return button
 
 
 def _beginner_guide_button(panel, parent, name):
@@ -8561,6 +8898,9 @@ def _splayer_compare_modes(panel):
 
 
 def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin):
+    existing = getattr(panel, '_ext_sync_card_refresh', None)
+    if callable(existing):
+        return existing
     q = _qt()
     W, Qt = q['QtWidgets'], q['Qt']
     combo = getattr(panel, 'player_combo', None)
@@ -8633,6 +8973,8 @@ def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin
     for button in (review, upload, plugin):
         actions.addWidget(button)
     actions.addStretch(1)
+    feedback_entry = _feedback_entry_button(panel, card, 'extSyncModeFeedbackBtn')
+    actions.addWidget(feedback_entry)
     compare = W.QPushButton('模式区别', card)
     compare.setObjectName('extSyncModeCompareBtn')
     compare.setStyleSheet("""
@@ -8659,6 +9001,7 @@ def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin
     if player_layout is None or not _insert_widgets_near(combo, [pill]):
         pill.hide()
     panel._ext_sync_mode_card = card
+    panel._ext_sync_mode_feedback_btn = feedback_entry
     panel._ext_sync_mode_guide_btn = guide_btn
     panel._ext_player_mode_pill = pill
 
@@ -8725,6 +9068,7 @@ def _splayer_build_mode_card(panel, anchor, check, label, review, upload, plugin
         if changed or status_changed:
             card.fit_header()
 
+    panel._ext_sync_card_refresh = refresh
     return refresh
 
 
@@ -16476,11 +16820,14 @@ def _cleanup_legacy_author_footer(panel):
         q['QtGui'].QDesktopServices.openUrl(q['QtCore'].QUrl('https://aiwuxian.cc/app/'))
 
     hub.clicked.connect(_safe_slot(open_official_page))
-    footer_row.insertWidget(0, note, 1)
+    feedback_entry = _feedback_entry_button(panel, panel, 'extFeedbackEntryBtn')
     guide_btn = _beginner_guide_button(panel, panel, 'extBeginnerGuideBtn')
-    footer_row.addWidget(guide_btn)
+    footer_row.insertWidget(0, note, 1)
+    footer_row.insertWidget(1, feedback_entry)
+    footer_row.insertWidget(2, guide_btn)
+    footer_row.insertWidget(3, hub)
+    panel._ext_feedback_btn = feedback_entry
     panel._ext_beginner_guide_btn = guide_btn
-    footer_row.addWidget(hub)
     panel._ext_official_hub_btn = hub
 
 
@@ -19798,7 +20145,7 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.7'
+PROJECT_RELEASE_VERSION = '1.9.8'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
