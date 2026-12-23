@@ -53,6 +53,18 @@ class MediaSessionTracker(context: Context) {
         if (connected) replace(list.orEmpty())
     }
     private var connected = false
+    private var selected: MediaController? = null
+
+    fun skipPrevious() { runCatching { selected?.transportControls?.skipToPrevious() } }
+    fun skipNext() { runCatching { selected?.transportControls?.skipToNext() } }
+
+    fun togglePlayPause() {
+        val current = selected ?: return
+        runCatching {
+            if (current.playbackState?.state == PlaybackState.STATE_PLAYING) current.transportControls.pause()
+            else current.transportControls.play()
+        }
+    }
 
     fun connect() {
         val sessions = manager ?: return
@@ -119,10 +131,14 @@ class MediaSessionTracker(context: Context) {
     private fun publish() {
         val now = SystemClock.elapsedRealtime()
         val old = mutable.value
-        val best = controllers.values.mapNotNull { (c, _) -> runCatching { read(c, now) }.getOrNull() }
-            .maxWithOrNull(compareBy<PlaybackSnapshot> { it.isPlaying }
-                .thenBy { it.packageName in players }.thenBy { it.updatedAtElapsedMs })
-            ?: PlaybackSnapshot()
+        // Keep the exact session, including when one app owns multiple controllers.
+        val priority = compareBy<PlaybackSnapshot> { it.isPlaying }
+            .thenBy { it.packageName in players }.thenBy { it.updatedAtElapsedMs }
+        val choice = controllers.values.mapNotNull { (controller, _) ->
+            runCatching { read(controller, now) }.getOrNull()?.let { controller to it }
+        }.maxWithOrNull { a, b -> priority.compare(a.second, b.second) }
+        selected = choice?.first
+        val best = choice?.second ?: PlaybackSnapshot()
         val jumped = best.songKey != old.songKey || best.packageName != old.packageName ||
             abs(best.currentPositionMs(now) - old.currentPositionMs(now)) > 700
         mutable.value = best.copy(discontinuity = old.discontinuity + if (jumped) 1L else 0L)

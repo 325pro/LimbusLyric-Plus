@@ -31,6 +31,51 @@ body {
     radial-gradient(ellipse 720px 680px at 95% 46%, #21624e22, transparent 80%),
     radial-gradient(ellipse 700px 580px at 0% 53%, #48246823, transparent 85%);
 }
+#root { isolation: isolate }
+/* All ambient layers sit behind the page, outside the scrollable content. */
+.night-sky {
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse 43% 55% at 0% 75%, #74489a2b, transparent),
+    radial-gradient(ellipse 36% 58% at 100% 25%, #724cbc30, transparent);
+}
+.night-sky::before, .night-sky::after, .night-sky i { content: ""; position: absolute }
+.night-sky::before {
+  inset: -6%;
+  background:
+    radial-gradient(ellipse 30% 48% at 4% 23%, #bd577f41, transparent 91%),
+    radial-gradient(ellipse 36% 24% at 15% 77%, #8453c42e, transparent),
+    radial-gradient(ellipse 26% 52% at 96% 75%, #409b8d38, transparent),
+    radial-gradient(ellipse 29% 42% at 85% 6%, #a96cc839, transparent);
+}
+.night-sky::after {
+  inset: 0;
+  background:
+    radial-gradient(circle, #e6daff36 0.8px, transparent 1.15px) 0 0 / 32px 32px,
+    linear-gradient(#dcc5ff08 1px, transparent 1px) 15px 15px / 160px 160px,
+    linear-gradient(90deg, #dcc5ff08 1px, transparent 1px) 15px 15px / 160px 160px;
+  mask-image: linear-gradient(90deg, transparent, #000 6%, #0006 23%, transparent 42% 58%, #0006 77%, #000 94%, transparent);
+}
+.night-sky i {
+  width: 3px; height: 3px; border-radius: 50%; background: currentColor; color: #ffd1dcbb;
+  box-shadow: 0 0 9px 2px currentColor, 7vw 18vh #cfbbff91, -3vw 29vh #ffc6ef77,
+    4vw 53vh #cccbff9c, 9vw 68vh 3px #fff8, -2vw 76vh #96ebc7aa;
+}
+.night-sky i:nth-child(1) { top: 14%; left: 5% }
+.night-sky i:nth-child(2) { top: 7%; right: 11%; color: #d0b2ffbf; animation-delay: -3s }
+.night-sky i:nth-child(3) { top: 58%; right: 3%; color: #acf3cfb8; animation-delay: -6s }
+@media (min-width: 961px) and (prefers-reduced-motion: no-preference) {
+  .night-sky::before { animation: sky-drift 28s ease-in-out infinite alternate }
+  .night-sky i { animation: sky-light 8s ease-in-out infinite alternate }
+  @keyframes sky-drift {
+    from { opacity: .78; transform: translate3d(-2%,-2%,0) }
+    to { opacity: 1; transform: translate3d(2%,3%,0) scale(1.045) }
+  }
+  @keyframes sky-light { from { opacity: .42 } to { opacity: .94 } }
+}
+@media (max-width: 960px) {
+  .night-sky { opacity: .45 }
+  .night-sky i { display: none }
+}
 a { text-decoration: none; color: inherit }
 button, input { color: inherit; font: inherit }
 button { background: none; border: 0; padding: 0; cursor: pointer }
@@ -401,7 +446,7 @@ thead th:last-child { color: var(--violet) }
 .feature-list { list-style: none; margin: 22px 0 26px; padding: 0; color: var(--muted); font-size: 15px }
 .feature-list li { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 }
 .feature-list .lucide { margin-top: 4px; color: var(--mint) }
-.beta-cards .pc .btn { margin-top: 16px; color: var(--violet) }
+.beta-cards .btn { margin-top: 16px; color: var(--accent) }
 .feedback-note { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 22px }
 .feedback-note h3 { margin-bottom: 8px }
 .switcher { display: none }

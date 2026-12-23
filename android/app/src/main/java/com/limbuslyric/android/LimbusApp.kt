@@ -233,6 +233,12 @@ class LimbusApp : Application() {
         put("primarySource", s.primarySource.name)
         put("sourcePriority", JSONArray(LyricSource.normalize(s.sourcePriority).map { it.name }))
         put("stroke", s.stroke); put("glow", s.glow); put("display", s.display.name)
+        put("overlayMode", s.overlayMode.name)
+        put("desktopBarLocked", s.desktopBarLocked)
+        put("desktopBarYFraction", s.desktopBarYFraction.coerceIn(0.04f, 0.88f).toDouble())
+        put("desktopBarFontSp", s.desktopBarFontSp.coerceIn(14, 34))
+        put("desktopBarHighlightColor", s.desktopBarHighlightColor)
+        put("desktopBarDualLine", s.desktopBarDualLine)
     }
 
     private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, fallback: T): T =
@@ -245,6 +251,13 @@ class LimbusApp : Application() {
             LyricSource.entries.firstOrNull { it.name == priority.optString(index) }
         }
         LyricStyle(
+            overlayMode = choice("overlayMode", d.overlayMode),
+            desktopBarLocked = optBoolean("desktopBarLocked", d.desktopBarLocked),
+            desktopBarYFraction = optDouble("desktopBarYFraction", d.desktopBarYFraction.toDouble())
+                .toFloat().takeIf { it.isFinite() }?.coerceIn(0.04f, 0.88f) ?: d.desktopBarYFraction,
+            desktopBarFontSp = optInt("desktopBarFontSp", d.desktopBarFontSp).coerceIn(14, 34),
+            desktopBarHighlightColor = optInt("desktopBarHighlightColor", d.desktopBarHighlightColor) or 0xFF000000.toInt(),
+            desktopBarDualLine = optBoolean("desktopBarDualLine", d.desktopBarDualLine),
             mixedSource = optBoolean("mixedSource", d.mixedSource),
             primarySource = choice("primarySource", d.primarySource),
             sourcePriority = LyricSource.normalize(sources),

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight, ArrowUpRight, BatteryCharging, Bell, Box, Check, CircleAlert, FileType2,
   Github, LoaderCircle, Megaphone, MessageSquare, Send,
-  FlaskConical, Globe2, ImagePlus, Layers3, LockKeyhole, Monitor, PackageCheck,
-  Palette, Pickaxe, ShieldCheck, SlidersHorizontal, Smartphone, type LucideIcon,
+  FlaskConical, Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
+  Pickaxe, ShieldCheck, Smartphone, type LucideIcon,
 } from 'lucide-react'
-import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
-import { allIssues, betaPackages, betaVersion, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
+import { CopyButton, External, Feedback, Logo, PageTitle } from './components'
+import { allIssues, androidFallback, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release } from './data'
 
 export function Beta() {
@@ -17,24 +17,19 @@ export function Beta() {
         <div>
           <span className="eyebrow"><FlaskConical />LimbusLyric Beta</span>
           <h1>抢先体验</h1>
-          <p>双端外观与配色大升级，第一时间尝鲜尚未并入正式版的新功能。</p>
+          <p>本期两端的体验功能都已进入正式版，欢迎前往下载中心体验。</p>
         </div>
       </section>
       <div className="advisory">
         <CircleAlert />
-        <p><strong>尝鲜须知</strong>　测试版可能存在兼容性问题，请先备份重要设置；Android 请选择与当前版本签名一致的安装包，Windows 可直接覆盖安装体验。</p>
+        <p><strong>更新提示</strong>　Android 用户可在应用内「支持」页检查更新，自动匹配当前版本的签名。</p>
       </div>
       <div className="columns beta-cards">
         <section className="glass card android">
           <h2><Smartphone />Android 手机版</h2>
-          <span className="release-tag">v{betaVersion} · Build 8</span>
-          <ul className="feature-list">
-            <li><Palette />6 套主题，从暗夜玫瑰到纯黑极简。</li>
-            <li><SlidersHorizontal />RGB 滑块自由调色，实时预览 HEX 色值。</li>
-            <li><ImagePlus />通过系统文件选择器（SAF）导入手机图片，调节背景可见度，无需存储权限。</li>
-          </ul>
-          <PackageButton file={betaPackages.release} primary>新用户安装包 · APK</PackageButton>
-          <PackageButton file={betaPackages.legacy}>旧签名更新包 · APK</PackageButton>
+          <span className="release-tag">v{androidFallback.version} · 正式版</span>
+          <p>本期 Android 体验版的 6 套主题、RGB 滑块调色和自定义底图已与全新「经典桌面歌词」模式一起加入正式版 v{androidFallback.version}。通过系统文件选择器（SAF）即可选用自己的照片。</p>
+          <a className="btn secondary" href="#/#android">前往 Android 下载区<ArrowRight /></a>
         </section>
         <section className="glass card pc">
           <h2><Monitor />Windows 电脑版</h2>
@@ -106,15 +101,17 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
       <section className="glass card pc release-notice" id="latest-release">
-        <h2><Megaphone />最新更新公告 · Windows PC v{pcVersion} 正式版已发布</h2>
-        <span className="release-tag">发布日期 {latestPc.date} · H96 扩展 1.18.2 · AI 音乐助手 1.5.1（基于 v1.9.2 纯稳定性与缺陷修复）</span>
+        <h2><Megaphone />最新更新公告 · Windows 与 Android 正式版</h2>
+        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.18.6）与 Android v{androidFallback.version} 正式版均已上线</span>
         <ul className="feature-list">
+          <li><Smartphone /><span>Android 新增经典桌面歌词，可拖动、切歌、锁定穿透，支持 6 套主题和自定义底图。</span></li>
           {latestPc.notes.map((note, i) => (
             <li key={i}><Check /><span>{note}</span></li>
           ))}
         </ul>
         <div className="actions">
           <a href="#/#pc" className="btn solid">前往下载 Windows v{pcVersion}<ArrowRight /></a>
+          <a href="#/#android" className="btn secondary">下载 Android v{androidFallback.version}<ArrowRight /></a>
           <a href="#/changelog" className="text-link">查看全部版本更新日志<ArrowRight /></a>
         </div>
       </section>
@@ -237,7 +234,7 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
                 </select>
               </label>
               <label>软件版本
-                <input name="version" maxLength={32} placeholder="Android v1.4.0 / Windows v1.9.3" />
+                <input name="version" maxLength={32} placeholder={`Android v${androidFallback.version} / Windows v${pcVersion}`} />
               </label>
               <label><span>系统与播放器环境 <small>选填</small></span>
                 <input name="env" maxLength={80} placeholder={platform === 'pc' ? 'Win11 + SPlayer-Next' : '小米 14 + 网易云'} />

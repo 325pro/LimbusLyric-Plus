@@ -2,9 +2,10 @@ import { useEffect, useRef } from 'react'
 import {
   ArrowDown, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp, Code2, CupSoda,
   Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor, 
-  ShieldCheck, Smartphone, type LucideIcon,
+  CirclePlay, ShieldCheck, Smartphone, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
+import PreviewStage from './PreviewStage'
 import { official, pcPackages, pcVersion, repo, type AndroidInfo, type Platform, type Stats } from './data'
 
 const highlights: [LucideIcon, string, string][] = [
@@ -230,6 +231,7 @@ function Hero({ android, platform, stats }: Props) {
         </div>}
         <div className="actions hero-actions">
           <a href={'#/#' + platform} className="btn solid"><Download />下载 {mobile ? 'Android' : 'Windows'} 版<ArrowDown /></a>
+          <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
           <a href="#/beta" className="btn secondary"><FlaskConical />抢先体验</a>
         </div>
       </div>
@@ -296,7 +298,7 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           <PlatformHead version={android.version} suggested={platform === 'android'} />
           <div className="edition">
             <h4>新用户正式安装包 <span className="pill">首次安装</span></h4>
-            <p>第一次使用请选择正式版。四大词源自由排序，支持自定义字体、时间轴微调与双语歌词。</p>
+            <p>第一次使用请选择正式版。可在 3D 艺术提词和经典桌面歌词之间切换，支持双语、自定义字体和 6 套主题。</p>
             <PackageButton primary file={android.release}>下载正式版 · APK</PackageButton>
           </div>
           <div className="edition">
@@ -349,5 +351,5 @@ function Community() {
 }
 
 export default function Downloads(props: Props) {
-  return <><Hero {...props} /><DownloadChoices android={props.android} platform={props.platform} /><Community /></>
+  return <><Hero {...props} /><PreviewStage /><DownloadChoices android={props.android} platform={props.platform} /><Community /></>
 }

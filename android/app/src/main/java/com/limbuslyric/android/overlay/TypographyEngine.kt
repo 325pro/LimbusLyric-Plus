@@ -7,6 +7,7 @@ enum class SizeMode { RELATIVE, ABSOLUTE }
 enum class Pattern { UNIFORM, WAVE, CENTER, EDGES }
 enum class Palette { WARM, COOL, ALL, FIXED }
 enum class Display { BOTH, ORIGINAL, TRANSLATION }
+enum class OverlayMode { TELEPROMPTER, DESKTOP_BAR }
 
 enum class LyricSource(val label: String) {
     NETEASE("网易云音乐"), QQ("QQ音乐"), KUGOU("酷狗音乐"), LRCLIB("LRCLIB");
@@ -53,7 +54,13 @@ data class LyricStyle(
     val staggerMs: Int = 45,
     val mixedSource: Boolean = true,
     val primarySource: LyricSource = LyricSource.NETEASE,
-    val sourcePriority: List<LyricSource> = LyricSource.entries.toList()
+    val sourcePriority: List<LyricSource> = LyricSource.entries.toList(),
+    val overlayMode: OverlayMode = OverlayMode.TELEPROMPTER,
+    val desktopBarLocked: Boolean = false,
+    val desktopBarYFraction: Float = 0.14f,
+    val desktopBarFontSp: Int = 20,
+    val desktopBarHighlightColor: Int = 0xFFEF6B6B.toInt(),
+    val desktopBarDualLine: Boolean = true
 ) {
     val searchOrder: List<LyricSource>
         get() = if (mixedSource) LyricSource.normalize(sourcePriority) else listOf(primarySource)

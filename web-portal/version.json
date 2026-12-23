@@ -1,23 +1,33 @@
 {
-  "latestVersion": "1.4.0",
-  "latestVersionCode": 7,
-  "releasedAt": "2026-12-15",
+  "latestVersion": "1.5.0",
+  "latestVersionCode": 9,
+  "releasedAt": "2026-12-23",
   "releasePage": "https://aiwuxian.cc/app/",
   "packages": {
     "release": {
       "certSha256": "D8FE3F072E63FBD1F0FEA7583FC25E75A5BDE793C392D4B52CE09C09503E885C",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.4.0_install.apk",
-      "sha256": "5C53E6D54C69C368799BBED46EE32E67664BE7A07218BD5495757FE6FF4A262D",
-      "sizeBytes": 11880081
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.5.0_install.apk",
+      "sha256": "056FFEC6A734C1ED8C21BEC38DB72A01D1F66AA6E34CE733ADD8D8EED4F613F5",
+      "sizeBytes": 11912849
     },
     "legacy": {
       "certSha256": "02FAD9664C88DD8CEF9D2372D53DAFF95F6A1A170186613454975350154A3FF9",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.4.0_update.apk",
-      "sha256": "DAEC207974F7327B4E5E98BCE789706ED6DFFA4EF4DA192F60A9FA8E94F536CC",
-      "sizeBytes": 11880081
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.5.0_update.apk",
+      "sha256": "D497EB0E2AF513CC9A34C2C71E0874F70B3FE1D46885184BF8B8DD4D7C1124CA",
+      "sizeBytes": 11912849
     }
   },
   "changelog": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-23",
+      "title": "全新经典桌面歌词模式与 6 套主题外观正式合流",
+      "notes": [
+        "新增「经典桌面歌词」悬浮形态，可在首页一键与「3D 艺术提词」即时热切换：解锁态提供半透明圆角迷你控制栏（歌名/歌手、上一首/播放暂停/下一首真切歌、设置/锁定/关闭），支持按住上下拖动并记忆位置；",
+        "支持一键锁定桌面歌词进入纯净点击穿透模式（隐藏控制栏与底板，兼容 Android 12+ 触控穿透规则，暂停自动隐藏歌词），可在通知栏或主界面随时一键解锁；支持自定义字体、双行译文/下一句、14~34 sp 字号与 5 款高亮主色快选；",
+        "体验版外观升级正式并入正式版：内置 6 套主题配色（暗夜玫瑰至纯黑极简）、RGB 滑块自由调色（实时预览 HEX 色值）以及免存储权限的 SAF 自定义图片背景与透明度调节。"
+      ]
+    },
     {
       "version": "1.4.0",
       "date": "2026-12-15",

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +24,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +34,8 @@ import com.limbuslyric.android.*
 import com.limbuslyric.android.R
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.LyricSource
+import com.limbuslyric.android.overlay.LyricStyle
+import com.limbuslyric.android.overlay.OverlayMode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -96,7 +102,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                         scope.launch { scrolls[3].scrollTo(0) }
                                     }
                                 }
-                                SyncCoverBanner(running)
+                                SyncCoverBanner(running, style.overlayMode)
                                 SyncPage(app, access, grant, toggle)
                             }
                             1 -> FontPage(app, style)
@@ -121,7 +127,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
 }
 
 @Composable
-private fun SyncCoverBanner(status: OverlayStatus) {
+private fun SyncCoverBanner(status: OverlayStatus, mode: OverlayMode) {
     val shape = RoundedCornerShape(20.dp)
     Box(Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape)
         .border(1.dp, Rose.copy(alpha = 0.32f), shape)) {
@@ -131,7 +137,8 @@ private fun SyncCoverBanner(status: OverlayStatus) {
             listOf(Color.Transparent, Color(0x40121116), Color(0xF7121016)))))
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 17.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("巴士提词器 · 全屏悬浮艺术字", color = Ivory, fontSize = 18.sp,
+            Text(if (mode == OverlayMode.DESKTOP_BAR) "巴士提词器 · 经典桌面歌词" else "巴士提词器 · 全屏悬浮艺术字",
+                color = Ivory, fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold)
             Text(when {
                 !status.running -> "待机 · 启动悬浮提词，或开启屏幕演示"
@@ -207,7 +214,12 @@ private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, tog
     val status by app.status.collectAsState()
     val song by app.tracker.playback.collectAsState()
     val demo by app.demo.collectAsState()
+    val style by app.style.collectAsState()
     Glass("播放控制", true) {
+        Caption("悬浮形态")
+        Choices(listOf("3D 艺术提词", "经典桌面歌词"), style.overlayMode.ordinal) {
+            app.change(app.style.value.copy(overlayMode = OverlayMode.entries[it]))
+        }
         Caption(when {
             demo -> "屏幕演示 · 四句双语循环"
             song.playerName.isBlank() -> "等待音乐 App 播放"
@@ -232,9 +244,12 @@ private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, tog
             TextButton(onClick = { app.retry.value++ }, enabled = status.running && !demo && song.title.isNotBlank()) {
                 Text("重新搜词")
             }
-            TextButton(onClick = app::reroll) { Text("换一组配色字体") }
+            if (style.overlayMode == OverlayMode.TELEPROMPTER) {
+                TextButton(onClick = app::reroll) { Text("换一组配色字体") }
+            }
         }
     }
+    if (style.overlayMode == OverlayMode.DESKTOP_BAR) DesktopBarSettings(app, style)
     LyricTuning(app, song.songKey, song.title, status.running && !demo && song.title.isNotBlank())
     Glass("权限与后台体检") {
         Caption("屏幕演示只需悬浮窗。同步音乐还需要通知使用权，仅用于获取媒体会话，不读取通知正文。")
@@ -243,6 +258,41 @@ private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, tog
         PermissionRow("忽略电池优化", access.battery) { grant(Grant.BATTERY) }
         PermissionRow("允许显示通知", access.notifications) { grant(Grant.NOTIFICATIONS) }
         Caption("后两项可选。持续播放时，可在系统设置中允许后台运行。开启通知后可从通知栏一键停止。")
+    }
+}
+
+@Composable
+private fun DesktopBarSettings(app: LimbusApp, style: LyricStyle) {
+    Glass("经典桌面歌词") {
+        Toggle("锁定桌面歌词", style.desktopBarLocked) {
+            app.change(app.style.value.copy(desktopBarLocked = it))
+        }
+        Caption(if (style.desktopBarLocked) "已开启点击穿透，暂停时隐藏歌词。可在这里或通知栏解锁。"
+            else "按住歌词条背景上下拖动即可调整位置。锁定后只保留歌词，方便操作下方应用。")
+        Toggle("双行显示", style.desktopBarDualLine) {
+            app.change(app.style.value.copy(desktopBarDualLine = it))
+        }
+        Adjust("桌面歌词字号", style.desktopBarFontSp, 14, 34, "sp") {
+            app.change(app.style.value.copy(desktopBarFontSp = it))
+        }
+        Text("当前句高亮色", color = Ivory, fontSize = 14.sp)
+        val colors = remember {
+            listOf("珊瑚红" to 0xFFEF6B6B, "玫瑰粉" to 0xFFE3A7B3, "晴空蓝" to 0xFF7CC8FF,
+                "琥珀金" to 0xFFFFC486, "纯白" to 0xFFFFFFFF)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            colors.forEach { (name, argb) ->
+                val active = style.desktopBarHighlightColor == argb.toInt()
+                Box(Modifier.size(44.dp).clip(CircleShape)
+                    .semantics { contentDescription = name }
+                    .selectable(active, role = Role.RadioButton) {
+                        app.change(app.style.value.copy(desktopBarHighlightColor = argb.toInt()))
+                    }.padding(3.dp).border(2.dp, if (active) Color.White else Color.Transparent, CircleShape)
+                    .padding(5.dp).background(Color(argb), CircleShape), contentAlignment = Alignment.Center) {
+                    if (active) Icon(Icons.Rounded.Check, null, tint = Color(0xFF21181E), modifier = Modifier.size(19.dp))
+                }
+            }
+        }
     }
 }
 

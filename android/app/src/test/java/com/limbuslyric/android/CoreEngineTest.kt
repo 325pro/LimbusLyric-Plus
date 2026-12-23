@@ -8,6 +8,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreEngineTest {
+    @Test fun desktopBarDefaultsPreserveExistingStyles() {
+        val defaults = LyricStyle()
+        assertEquals(OverlayMode.TELEPROMPTER, defaults.overlayMode)
+        assertFalse(defaults.desktopBarLocked)
+        assertEquals(0.14f, defaults.desktopBarYFraction, 0.0001f)
+        assertEquals(20, defaults.desktopBarFontSp)
+        assertEquals(0xFFEF6B6B.toInt(), defaults.desktopBarHighlightColor)
+        assertTrue(defaults.desktopBarDualLine)
+        val desktop = defaults.copy(overlayMode = OverlayMode.DESKTOP_BAR, desktopBarLocked = true)
+        assertEquals(OverlayMode.DESKTOP_BAR, desktop.overlayMode)
+        assertEquals(defaults.routeKey, desktop.routeKey)
+    }
+
+    @Test fun desktopBarFollowsLanguageAndLinePreferences() {
+        val lines = listOf(LyricLine(1000, "First", "第一句"), LyricLine(2000, "Next", "下一句"))
+        val bar = LyricStyle(overlayMode = OverlayMode.DESKTOP_BAR)
+        fun at(index: Int, style: LyricStyle) = desktopBarLines(lines, index, style, "歌名", "歌手")
+        assertEquals("歌名" to "歌手", at(-1, bar))
+        assertEquals("First" to "第一句", at(0, bar))
+        assertEquals("First" to "Next", at(0, bar.copy(display = Display.ORIGINAL)))
+        assertEquals("第一句" to "下一句", at(0, bar.copy(display = Display.TRANSLATION)))
+        assertEquals("First" to "", at(0, bar.copy(desktopBarDualLine = false)))
+        assertEquals("Next" to "", at(1, bar.copy(display = Display.ORIGINAL)))
+        val noTranslation = listOf(LyricLine(1000, "First"), lines.last())
+        assertEquals("First" to "Next", desktopBarLines(noTranslation, 0, bar, "歌名", "歌手"))
+    }
+
     private val versionJson = """
         {
           "latestVersion": "1.3.0", "latestVersionCode": 4, "releasedAt": "2026-12-15",

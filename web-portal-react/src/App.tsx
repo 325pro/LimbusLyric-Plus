@@ -18,7 +18,7 @@ function App() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [guide, setGuide] = useState(false)
   const header = useRef<HTMLElement>(null)
-  const [, path, anchor] = hash.split('#')
+  const [, path, anchor] = hash === '#preview' ? ['', '/', 'preview'] : hash.split('#')
   const [route, label] = views.find(([href]) => href === '#' + path) ?? navigation[0]
 
   useEffect(() => {
@@ -76,6 +76,7 @@ function App() {
 
   return (
     <div onClickCapture={handleClick}>
+      <div className="night-sky" aria-hidden="true"><i /><i /><i /></div>
       <header className="mast" ref={header}>
         {embedded && <button className="browser-hint" onClick={() => setGuide(true)}>
           <ExternalLink /> 下载 APK 请在默认浏览器中打开 <ArrowUpRight />

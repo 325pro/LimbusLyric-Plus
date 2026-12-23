@@ -6,7 +6,6 @@ export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '1.9.8'
 export const pcBetaVersion = '1.9.4-beta1'
-export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
 
 export interface Release {
@@ -132,6 +131,14 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.5.0', date: '2026-12-23', title: '经典桌面歌词模式与 6 套主题外观正式合流',
+    notes: [
+      '首页一键切换 3D 艺术提词与经典桌面歌词。解锁后可上下拖动歌词条，用迷你控条直接切歌、暂停和继续播放。',
+      '锁定后只保留歌词，点击可穿透到下方应用，通知栏可一键解锁。支持双行歌词、5 种高亮色和 14–34 sp 字号。',
+      '6 套主题和 RGB 滑块调色正式上线。通过系统文件选择器（SAF）选取自定义底图，还能调节图片可见度。',
+    ],
+  },
+  {
     version: '1.4.0', date: '2026-12-15', title: '八芒星暗夜封面与更新包清理',
     notes: ['启用八芒星图标、星纹底图与首页封面。',
       '安装后自动清理应用内下载的更新包，启动时也会离线清理。',
@@ -160,15 +167,10 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.4.0',
-  release: { url: '/app/LimbusLyric_v1.4.0_install.apk', size: '11.3 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.4.0_update.apk', size: '11.3 MB' },
+  version: '1.5.0',
+  release: { url: '/app/LimbusLyric_v1.5.0_install.apk', size: '11.4 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.5.0_update.apk', size: '11.4 MB' },
   changelog: androidLog,
-}
-
-export const betaPackages = {
-  release: { url: '/app/beta/LimbusLyric_v1.5.0-beta1_install.apk', size: '11.4 MB' },
-  legacy: { url: '/app/beta/LimbusLyric_v1.5.0-beta1_update.apk', size: '11.4 MB' },
 }
 
 export const pcBetaPackages = {
