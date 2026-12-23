@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.9.6",
-  "version": "1.9.6",
-  "name": "巴士提词器 LimbusLyric PC v1.9.6 正式版",
+  "tag_name": "v1.9.7",
+  "version": "1.9.7",
+  "name": "巴士提词器 LimbusLyric PC v1.9.7 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.6_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.6_Setup.exe",
-  "installer_sha256": "0ae567f202c70829a90331f34402577471f4de413ebe04082441f3a8ef28cbca",
-  "installer_size": 40884689,
-  "body": "正式版 v1.9.6（H96 扩展 1.18.4 / AI 音乐助手 1.5.1，零黑框原位更新与双语防重叠修复版）：\n- 彻底消除自动更新黑框并强制原位替换当前文件夹：直接拉起原生 GUI 安装程序（零 cmd / PowerShell 命令行窗口），标题与图标明确标识「巴士提词器 LimbusLyric 安装与更新」；修复历史安装路径覆盖 `/DIR=` 导致新建文件夹的问题，并自动记忆真实运行目录（兼容整合包与自定义目录），禁止自动追加子目录，更新确认弹窗直接展示原地覆盖路径；\n- 修复双语模式下偶发出现两遍中文翻译重叠的问题：自动合并 SPlayer 同时间戳的外文与中文拆行，抑制主唱/和声/单行中的重复中文译文；打通混合词源双语配对缓存；增强双语对齐与显示层同文去重守门，并在超长主行自动折行时动态下移翻译行避免纵向压叠；\n- 保留 v1.9.5 全部能力：SPlayer 超级模式封面直通（兼容 TUN / Fake-IP 代理）、截屏自动关词与 QQ 全屏截图适配、「八芒星 · 暗夜封面」默认主题与 4 色自定义配色、5 页零基础新手教程与提词器内直传反馈。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v1.9.7_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v1.9.7_Setup.exe",
+  "installer_sha256": "421c3d0828008ed14652800ff04b6cd4f6b2fe32bb42e3b75f7e60f1d8c6387f",
+  "installer_size": 40886660,
+  "body": "正式版 v1.9.7（H96 扩展 1.18.5 / AI 音乐助手 1.5.1，彻底根治双语双重绘制与反倾角重叠）：\n- 根治双语模式下同时画出两遍中文翻译并交叉重叠的渲染层根因：在歌词窗口与控制面板初始化时幂等重挂抑制与去重钩子（抵御冻结主程序晚期覆盖），并对旧版翻译绘制入口增加纵深拦截，确保每帧严格只绘制一次翻译；\n- 修复双语倾角缓存未随倾角/主行/字间距变化刷新的问题：切换倾角（如 +6° ↔ -6°）时立即刷新翻译排版轴线，消除两遍翻译反倾角交叉错位；\n- 延续 v1.9.6 零黑框原位更新机制（强制当前文件夹原位替换、不新建子目录、原生巴士图标进度窗）及双语数据层去重、截屏自动关词与 SPlayer 封面直通等全部特性。"
 }

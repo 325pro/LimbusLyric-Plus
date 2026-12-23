@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.18.4'
+EXT_VERSION = '1.18.5'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -16898,6 +16898,46 @@ def _bilingual_wrap_extra(length, height, screen_width):
 def _patch_bilingual_dedup(module_globals):
     g = module_globals
 
+    def rebind_on_init(init):
+        @functools.wraps(init)
+        def initialize(self, *args, **kwargs):
+            # Frozen H95F5b replaces both lookups and the aligner after install().
+            # Recheck before the first use, including calls inside the constructor.
+            _patch_bilingual_dedup(g)
+            return init(self, *args, **kwargs)
+        return initialize
+
+    for name in ('LyricWindow', 'ControlPanel'):
+        cls = g.get(name)
+        # Other extension layers also wrap __init__. Mark the class, not the outermost function.
+        if isinstance(cls, type) and not vars(cls).get('_ext_bilingual_init_patched'):
+            cls.__init__ = rebind_on_init(cls.__init__)
+            cls._ext_bilingual_init_patched = True
+
+    # Guard the legacy painters independently of the replaceable lookup functions.
+    active = g.get('_h95f6_draw_active_translation')
+    if callable(active) and getattr(active, '_ext_bilingual_dedup', False) is not True:
+        @functools.wraps(active)
+        def draw_active(window, *args, **kwargs):
+            if getattr(window, '_h95f10f9_suppress_legacy_translation', False):
+                return False
+            return active(window, *args, **kwargs)
+
+        draw_active._ext_bilingual_dedup = True
+        g['_h95f6_draw_active_translation'] = draw_active
+
+    secondary = g.get('_h95f5_draw_secondary_text')
+    if callable(secondary) and getattr(secondary, '_ext_bilingual_dedup', False) is not True:
+        @functools.wraps(secondary)
+        def draw_secondary(painter, *args, **kwargs):
+            device = getattr(painter, 'device', None)
+            if callable(device) and getattr(device(), '_h95f10f9_suppress_legacy_translation', False):
+                return False
+            return secondary(painter, *args, **kwargs)
+
+        draw_secondary._ext_bilingual_dedup = True
+        g['_h95f5_draw_secondary_text'] = draw_secondary
+
     def guarded_lookup(original):
         @functools.wraps(original)
         def lookup(window, index=None):
@@ -16928,11 +16968,11 @@ def _patch_bilingual_dedup(module_globals):
     # The mature active paint path also calls the saved lookup directly.
     for name in ('_h95f5_translation_for_line', '_H95F10F9_TRANSLATION_LOOKUP_PRE'):
         original = g.get(name)
-        if callable(original) and not getattr(original, '_ext_bilingual_dedup', False):
+        if callable(original) and getattr(original, '_ext_bilingual_dedup', False) is not True:
             g[name] = guarded_lookup(original)
 
     align = g.get('_h95f5_align_translation_lines')
-    if callable(align) and not getattr(align, '_ext_bilingual_dedup', False):
+    if callable(align) and getattr(align, '_ext_bilingual_dedup', False) is not True:
         @functools.wraps(align)
         def align_lines(main_lines, translation_timeline, *args, **kwargs):
             lines = list(main_lines or ())
@@ -16956,9 +16996,22 @@ def _patch_bilingual_dedup(module_globals):
         g['_h95f5_align_translation_lines'] = align_lines
 
     layout = g.get('_h95f10f4_translation_layout')
-    if callable(layout) and not getattr(layout, '_ext_bilingual_dedup', False):
+    if callable(layout) and getattr(layout, '_ext_bilingual_dedup', False) is not True:
         @functools.wraps(layout)
         def translation_layout(owner, text, history=False):
+            if owner is not None and not history:
+                # F10 reads the active plan before its layout cache. Invalidate
+                # both before either fast path can reuse a previous baseline.
+                geometry = (round(float(getattr(owner, 'angle', 0.0) or 0.0), 3),
+                            str(getattr(owner, 'full_text', '') or ''),
+                            round(float(getattr(owner, 'spacing', 5.0) or 5.0), 3),
+                            bool(getattr(owner, 'horizontal_wrap', False)))
+                if geometry != getattr(owner, '_ext_bilingual_geom_key', None):
+                    owner._h95f10f10_translation_layout_cache = None
+                    plan = getattr(owner, '_h95f10f10_render_plan', None)
+                    if isinstance(plan, dict):
+                        plan['translation_layout'] = None
+                    owner._ext_bilingual_geom_key = geometry
             base = layout(owner, text, history)
             if not base or not getattr(owner, 'horizontal_wrap', False):
                 return base
@@ -19745,7 +19798,7 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.6'
+PROJECT_RELEASE_VERSION = '1.9.7'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'

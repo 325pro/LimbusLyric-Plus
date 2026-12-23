@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.6'
+export const pcVersion = '1.9.7'
 export const pcBetaVersion = '1.9.4-beta1'
 export const betaVersion = '1.5.0-beta1'
 export type Platform = 'pc' | 'android'
@@ -35,13 +35,20 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.6.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.6_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.7.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v1.9.7_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-22', title: '零黑框原位更新与双语重复翻译修复',
+    version: pcVersion, date: '2026-12-23', title: '彻底根治双语双重绘制与反倾角重叠',
+    notes: [
+      '彻底根治双语模式下同时画出两遍中文翻译并交叉重叠的渲染层根因：在窗口与面板初始化时幂等重挂抑制与去重钩子（抵御主程序晚期覆盖），并对旧版翻译绘制入口增加纵深拦截，确保每帧严格只绘制一次翻译。',
+      '修复双语翻译布局缓存未随倾角、主行文本、字间距或折行状态变化刷新的问题，彻底消除主行与翻译反倾角交叉错位。',
+    ],
+  },
+  {
+    version: '1.9.6', date: '2026-12-22', title: '零黑框原位更新与双语重复翻译修复',
     notes: [
       '彻底消除更新命令行黑框并强制原位替换当前文件夹：以无控制台原生 GUI 方式拉起安装器，进度窗清晰标识「巴士提词器 LimbusLyric 安装与更新」；修复注册表历史路径覆盖 /DIR= 导致新建文件夹的问题，并记忆真实运行目录（兼容整合包与自定义路径），禁止套娃追加子目录，更新弹窗直接展示原位覆盖路径。',
       '修复双语模式下偶发两遍中文翻译重叠：自动合并 SPlayer 同时间戳外文+中文拆行、抑制主唱/和声/单行重复译文、补齐混合词源双语缓存回落键、新增对齐与显示层重复中文守门，并在超长主行自动折行时动态下移副行翻译偏移。',

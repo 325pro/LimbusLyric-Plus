@@ -2,8 +2,8 @@
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.18.4"
-#define MyReleaseVersion "1.9.6"
+#define MyExtVersion "1.18.5"
+#define MyReleaseVersion "1.9.7"
 #define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
@@ -26,7 +26,7 @@ DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.6
+OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v1.9.7
 SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
