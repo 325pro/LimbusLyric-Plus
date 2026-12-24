@@ -592,16 +592,65 @@ def _enable_dark_titlebar(dialog, pal=None):
         return False
 
 
+def _is_proxy_error(exc):
+    """Only retry a failed proxy connection, never a response read timeout."""
+    pending, seen = [exc], set()
+    while pending:
+        err = pending.pop()
+        if not isinstance(err, BaseException) or id(err) in seen:
+            continue
+        seen.add(id(err))
+        kind = type(err).__name__
+        if kind in ('ReadTimeout', 'ReadTimeoutError'):
+            continue
+        message = str(err).lower()
+        if kind == 'ProxyError' or any(phrase in message for phrase in (
+                'unable to connect to proxy', 'cannot connect to proxy',
+                'failed to connect to proxy', 'proxy connection failed')):
+            return True
+        pending.extend((err.__cause__ or err.__context__, getattr(err, 'reason', None),
+                        getattr(err, 'original_error', None), *err.args))
+    return False
+
+
+def _http_request(method, url, **kwargs):
+    import requests
+    try:
+        return requests.request(method, url, **kwargs)
+    except Exception as exc:
+        if not _is_proxy_error(exc):
+            raise
+
+    # Keep the private session alive until the caller finishes streaming.
+    direct = requests.Session()
+    direct.trust_env = False
+    try:
+        response = direct.request(method, url, **kwargs)
+        original_close = response.close
+
+        def close():
+            response.close = original_close
+            try:
+                original_close()
+            finally:
+                direct.close()
+
+        response.close = close
+        return response
+    except Exception:
+        direct.close()
+        raise
+
+
 def _request(results, serial, base, method, path, payload, token):
     """The worker owns only plain data. No widget access, even during shutdown."""
     status = 0
     try:
-        import requests
         headers = {'User-Agent': USER_AGENT}
         if token:
             headers['Authorization'] = 'Bearer ' + token
-        with requests.request(method, base + path, json=payload, headers=headers,
-                              timeout=(5, 15), allow_redirects=False) as response:
+        with _http_request(method, base + path, json=payload, headers=headers,
+                           timeout=(5, 15), allow_redirects=False) as response:
             status = response.status_code
             body = response.json()
             if not isinstance(body, dict):
@@ -727,9 +776,8 @@ def _fetch_image(results, base, path, limit):
     """Only fetch a validated resource under the API origin. Never send a session."""
     raw = b''
     try:
-        import requests
-        with requests.get(_resource_url(base, path), timeout=(4, 8), stream=True,
-                          allow_redirects=False) as response:
+        with _http_request('GET', _resource_url(base, path), timeout=(4, 8), stream=True,
+                           allow_redirects=False) as response:
             mime = response.headers.get('Content-Type', '').split(';')[0].strip()
             if response.status_code != 200 or mime not in ('image/png', 'image/jpeg', 'image/webp'):
                 return
@@ -1427,7 +1475,6 @@ def _splayer_mcp_play(title, artist, post_platform=''):
 
 def _search_netease(query, title, artist):
     try:
-        import requests
         headers = {
             'Referer': 'https://music.163.com/',
             'User-Agent': BROWSER_UA,
@@ -1439,14 +1486,13 @@ def _search_netease(query, title, artist):
         )
         for endpoint in endpoints:
             try:
-                response = requests.get(
-                    endpoint,
-                    params={'s': query, 'type': 1, 'offset': 0, 'limit': 8},
-                    headers=headers,
-                    timeout=3.5)
-                if response.status_code != 200:
-                    continue
-                data = response.json()
+                with _http_request(
+                        'GET', endpoint,
+                        params={'s': query, 'type': 1, 'offset': 0, 'limit': 8},
+                        headers=headers, timeout=3.5) as response:
+                    if response.status_code != 200:
+                        continue
+                    data = response.json()
                 songs = (((data or {}).get('result') or {}).get('songs') or [])
                 best, best_score = '', -1.0
                 for song in songs:
@@ -1475,7 +1521,6 @@ def _search_netease(query, title, artist):
 
 def _search_qq(query, title, artist):
     try:
-        import requests
         headers = {
             'Referer': 'https://y.qq.com/',
             'User-Agent': BROWSER_UA,
@@ -1491,26 +1536,22 @@ def _search_qq(query, title, artist):
                     'param': {'query': query, 'num_per_page': 8, 'page_num': 1, 'search_type': 0},
                 },
             }
-            resp = requests.post(
-                'https://u.y.qq.com/cgi-bin/musicu.fcg',
-                json=musicu_payload,
-                headers=headers,
-                timeout=3.5)
-            if resp.status_code == 200:
-                data = resp.json()
-                songs = (((((data or {}).get('req') or {}).get('data') or {}).get('body') or {}).get('song') or {}).get('list') or []
+            with _http_request('POST', 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+                               json=musicu_payload, headers=headers, timeout=3.5) as resp:
+                if resp.status_code == 200:
+                    data = resp.json()
+                    songs = (((((data or {}).get('req') or {}).get('data') or {}).get('body') or {}).get('song') or {}).get('list') or []
         except Exception:
             songs = []
         if not songs:
             try:
-                response = requests.get(
-                    'https://c.y.qq.com/soso/fcgi-bin/client_search_cp',
-                    params={'w': query, 'format': 'json', 'n': 8, 'p': 1},
-                    headers=headers,
-                    timeout=3.5)
-                if response.status_code == 200:
-                    data = response.json()
-                    songs = (((data or {}).get('data') or {}).get('song') or {}).get('list') or []
+                with _http_request(
+                        'GET', 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp',
+                        params={'w': query, 'format': 'json', 'n': 8, 'p': 1},
+                        headers=headers, timeout=3.5) as response:
+                    if response.status_code == 200:
+                        data = response.json()
+                        songs = (((data or {}).get('data') or {}).get('song') or {}).get('list') or []
             except Exception:
                 songs = []
         best, best_score = '', -1.0

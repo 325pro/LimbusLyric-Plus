@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.19.1'
+EXT_VERSION = '1.19.2'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -1923,18 +1923,14 @@ def _http_session():
 
 
 def _http_get(url, params=None, timeout=None):
-    """GET through the shared session, falling back to a plain ``requests.get``."""
-    headers = _netease_headers()
-    session = _http_session()
-    if session is not None:
-        try:
-            return session.get(url, params=params, headers=headers, timeout=timeout)
-        except Exception:
-            raise
-    requests = _G.get('requests')
-    if requests is None:
+    """Keep the shared session's proxy settings intact for subsequent probes."""
+    http = _http_session()
+    if http is None:
+        http = _G.get('requests')
+    if http is None:
         return None
-    return requests.get(url, params=params, headers=headers, timeout=timeout)
+    return _cover_http_request(http, 'get', url, params=params, headers=_netease_headers(),
+                               timeout=timeout)
 
 
 def _request_timeout(budget, deadline):
@@ -8418,7 +8414,7 @@ def _build_feedback_payload(user_content, category, contact, environment, log_bu
 
 
 def _submit_builtin_feedback(payload, request_post=None):
-    """Send one prevalidated snapshot. No Qt objects or retries in this worker."""
+    """Send a prevalidated snapshot. Only a failed proxy connection permits a retry."""
     attached = bool(payload.get('log_gzip_b64'))
     limits = {**_FEEDBACK_FIELDS, **_FEEDBACK_LOG_FIELDS} if attached else _FEEDBACK_FIELDS
     if (not _FEEDBACK_FIELDS.keys() <= payload.keys() <= limits.keys() or
@@ -8432,7 +8428,7 @@ def _submit_builtin_feedback(payload, request_post=None):
     try:
         if request_post is None:
             import requests
-            request_post = requests.post
+            request_post = functools.partial(_cover_http_request, requests, 'post')
         response = request_post(PROJECT_FEEDBACK_API_URL, data=data,
                                 headers={'User-Agent': 'LimbusLyric-' + PROJECT_RELEASE_VERSION,
                                          'Content-Type': 'application/json; charset=utf-8'},
@@ -16193,13 +16189,23 @@ def _splayer_cover_target(url):
 
 
 def _is_proxy_error(exc):
-    seen = set()
-    cur = exc
-    while cur is not None and id(cur) not in seen:
-        seen.add(id(cur))
-        if 'ProxyError' in type(cur).__name__:
+    """Only retry a failed proxy connection, never a response read timeout."""
+    pending, seen = [exc], set()
+    while pending:
+        err = pending.pop()
+        if not isinstance(err, BaseException) or id(err) in seen:
+            continue
+        seen.add(id(err))
+        kind = type(err).__name__
+        if kind in ('ReadTimeout', 'ReadTimeoutError'):
+            continue
+        message = str(err).lower()
+        if kind == 'ProxyError' or any(phrase in message for phrase in (
+                'unable to connect to proxy', 'cannot connect to proxy',
+                'failed to connect to proxy', 'proxy connection failed')):
             return True
-        cur = getattr(cur, '__cause__', None) or getattr(cur, '__context__', None)
+        pending.extend((err.__cause__ or err.__context__, getattr(err, 'reason', None),
+                        getattr(err, 'original_error', None), *err.args))
     return False
 
 
@@ -16212,17 +16218,21 @@ def _cover_http_request(http, method, url, **kwargs):
         if not _is_proxy_error(exc):
             raise
         sess_cls = getattr(http, 'Session', None)
-        if not isinstance(sess_cls, type) and hasattr(http, 'trust_env'):
+        if not callable(sess_cls) and hasattr(http, 'trust_env'):
             try:
                 import requests as _req
                 sess_cls = _req.Session
             except Exception:
                 sess_cls = None
-        if isinstance(sess_cls, type):
+        if callable(sess_cls):
             direct = sess_cls()
             direct.trust_env = False
             try:
                 resp = getattr(direct, method)(url, **kwargs)
+                # Buffered responses no longer need the temporary connection pool.
+                if not kwargs.get('stream'):
+                    direct.close()
+                    return resp
             except Exception:
                 try:
                     direct.close()
@@ -17018,7 +17028,8 @@ def _community_archive(data, item):
 
 def _community_download(installed='', request_get=None):
     if request_get is None:
-        from requests import get as request_get
+        import requests
+        request_get = functools.partial(_cover_http_request, requests, 'get')
 
     def fetch(url, limit):
         if not isinstance(url, str) or not re.fullmatch(
@@ -21855,18 +21866,17 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '2.0.1'
+PROJECT_RELEASE_VERSION = '2.0.2'
 PROJECT_RELEASE_ANNOUNCEMENT = dict(
     version=PROJECT_RELEASE_VERSION,
-    badge='v2.0.1 更新公告',
-    title='封面代理失效自动直连修复 · 巴士乐友广场全套升级',
-    subtitle='修复代理断开导致黑胶无封面问题 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
+    badge='v2.0.2 更新公告',
+    title='全链路代理失效自动直连修复 · 乐友广场 v1.3.1',
+    subtitle='关梯子也能流畅逛广场/发反馈/查封面 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
     highlights=[
-        ('🖼 修复代理失效导致封面空白（v2.0.1）', '当本机系统代理端口暂时关闭或连接被拒（ProxyError）时，SPlayer 直连封面、网易云/QQ 音乐封面兜底与广场自动读封面将自动切换直连重试，不再留下空白黑胶盘；同时补齐 SPlayer coverOriginal 字段兜底。'),
-        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；顶部导航栏新增醒目「✦ 巴士乐友广场」入口，支持一键 SHA-256 校验安装并自动打开，随时可在设置页卸载。'),
-        ('🎵 一键推歌 · 自动读专辑封面', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐三大平台；发帖自动填入当前在听曲目与专辑封面，仅无封面时才需手动上传。'),
-        ('▶ 当前播放器无缝一键收听', '支持 SPlayer-Next 超级模式直接切歌播放，以及网易云/QQ音乐/酷狗桌面端原生直达，不再动不动弹网页。'),
-        ('💬 卡片内联评论 · 周/月榜与主题边框同步', '点击评论在推歌卡片内直接展开互动；每周/每月结算专属头衔；窗口配色与 Windows 11 标题栏/外边框实时跟随主程序主题。'),
+        ('🌐 修复关闭梯子/代理后连不上社区（v2.0.2）', '当本机代理端口在运行中关闭或系统残留失效代理（ProxyError）时，巴士乐友广场（v1.3.1）全部接口、头像与歌曲封面、一键收听搜歌，以及插件下载、内置反馈上报与网易云词源探测均自动切换直连重试一次，告别「连接广场失败」；正常开代理/Fake-IP 用户行为保持完全不变。'),
+        ('🖼 延续 v2.0.1 封面代理失效自动直连修复', 'SPlayer 直连封面、网易云/QQ 音乐封面兜底与广场自动读封面同样具备代理不可达直连容错，并补齐 coverOriginal 字段兜底。'),
+        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；顶部导航栏常驻醒目「✦ 巴士乐友广场」入口，支持一键 SHA-256 校验安装/更新并自动打开，随时可在设置页卸载。'),
+        ('▶ 自动读封面 · 当前播放器无缝一键收听 · 内联评论', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐；发帖自动读取当前在听歌曲与封面；支持 SPlayer-Next 超级模式无缝切歌与桌面端原生直达；卡片内联评论与 Windows 11 主题边框同步。'),
     ],
 )
 PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'

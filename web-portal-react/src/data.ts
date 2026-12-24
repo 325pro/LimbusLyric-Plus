@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.0.1'
+export const pcVersion = '2.0.2'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,20 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.1.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v2.0.1_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.2.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v2.0.2_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-24', title: '修复代理失效导致歌曲封面空白（自动直连兜底）',
+    version: pcVersion, date: '2026-12-24', title: '全链路代理失效自动直连修复与乐友广场 v1.3.1',
+    notes: [
+      '修复提词器运行中关闭梯子/本地代理端口或系统残留失效代理（ProxyError）后，乐友广场报「连接广场失败」的问题：社区插件 v1.3.1 全部 API、头像与歌曲封面、网易云/QQ 一键收听搜歌，以及主扩展的插件下载、内置反馈上报与网易云词源探测均支持代理失效自动直连重试一次。',
+      '普通读取超时不重复提交 POST（防重复发帖/评论），正常使用代理或 Fake-IP 的用户行为完全不变；已安装旧版社区插件的用户可在设置页一键更新至 v1.3.1。',
+    ],
+  },
+  {
+    version: '2.0.1', date: '2026-12-24', title: '修复代理失效导致歌曲封面空白（自动直连兜底）',
     notes: [
       '修复系统代理端口暂时关闭或连接被拒（ProxyError）时，SPlayer 直连封面与网易云/QQ 音乐兜底同时失败导致主界面黑胶盘无封面的问题：遇到代理不可达自动切换直连重试，国内音乐 CDN 秒级出图；正常使用代理或 Fake-IP 的用户行为完全不变。',
       '同步补齐 SPlayer /api/now-playing 的 coverOriginal 封面字段兜底，以及乐友广场发帖自动读封面的代理失效直连容错。',
