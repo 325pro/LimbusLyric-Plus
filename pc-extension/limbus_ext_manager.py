@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.19.2'
+EXT_VERSION = '1.19.3'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -17966,12 +17966,16 @@ class _CommunityManager:
         self.root = Path(_config_root()) / 'plugins' / 'community'
         self.backup = self.root.with_name('.community-previous')
         self.module = self.button = self.top_button = self.status = self.card = None
+        self.play_card = None
+        self.buttons = []
         self.version = ''
         self.busy = False
         self._open_after_install = False
         self._install_prompt_dialog = None
         self._card()
+        self._play_card()
         self._install_top_entry()
+        self.refresh_theme()
         try:
             self._check_paths()
             if (self.root / 'community_plugin.py').is_file():
@@ -17994,9 +17998,9 @@ class _CommunityManager:
         update = anchor.parentWidget()
         while update is not None and update.objectName() != 'settingsCard':
             update = update.parentWidget()
-        layout, index = _layout_slot(update)
+        layout, _ = _layout_slot(update)
         if not isinstance(layout, W.QVBoxLayout):
-            layout, index = _layout_slot(anchor)
+            layout, _ = _layout_slot(anchor)
         if not isinstance(layout, W.QVBoxLayout):
             return
         card = W.QFrame()
@@ -18012,10 +18016,14 @@ class _CommunityManager:
         box.addWidget(self.status)
         row = W.QHBoxLayout()
         box.addLayout(row)
-        self.buttons = []
-        for text, fn in (('下载并安装插件', self.download), ('打开乐友广场', self.open),
-                         ('检查插件更新', self.download), ('卸载插件', self.uninstall)):
+        for name, text, fn in (('Download', '下载并安装插件', self.download),
+                               ('Open', '打开乐友广场', self.open),
+                               ('Update', '检查插件更新', self.download),
+                               ('Uninstall', '卸载插件', self.uninstall)):
             button = W.QPushButton(text)
+            button.setObjectName('extCommunitySettings' + name + 'Btn')
+            button.setAutoDefault(False)
+            button.setCursor(_qt()['Qt'].PointingHandCursor)
             button.clicked.connect(_safe_slot(fn))
             row.addWidget(button)
             self.buttons.append(button)
@@ -18039,7 +18047,71 @@ class _CommunityManager:
         self.panel._ext_announcement_check = ann_check
         self.panel._ext_announcement_btn = ann_btn
 
-        layout.insertWidget(index + 1, card)
+        layout.insertWidget(0, card)
+
+    def _play_card(self):
+        q = _qt()
+        W, Qt = q['QtWidgets'], q['Qt']
+        tabs = getattr(self.panel, 'main_tabs', None)
+        page = tabs.widget(0) if callable(getattr(tabs, 'widget', None)) else None
+        if isinstance(page, W.QScrollArea):
+            page = page.widget()
+        layout = page.layout() if isinstance(page, W.QWidget) else None
+        if not isinstance(layout, W.QVBoxLayout):
+            anchor = getattr(self.panel, 'player_combo', None)
+            while isinstance(anchor, W.QWidget) and anchor.objectName() != 'settingsCard':
+                anchor = anchor.parentWidget()
+            layout, _ = _layout_slot(anchor) if isinstance(anchor, W.QWidget) else (None, -1)
+        if not isinstance(layout, W.QVBoxLayout):
+            return
+
+        card = self.play_card = W.QFrame()
+        card.setObjectName('settingsCard')
+        card.setProperty('extCommunityPlayCard', True)
+        self.panel._ext_community_play_card = card
+        row = W.QHBoxLayout(card)
+        labels = self.play_labels = W.QVBoxLayout()
+        row.addLayout(labels, 1)
+        title = W.QLabel('✦ 巴士乐友广场 · 社区插件（可选）', card)
+        title.setObjectName('extCommunityPlayTitle')
+        self.play_subtitle = W.QLabel(card)
+        self.play_subtitle.setObjectName('extCommunityPlaySubtitle')
+        for label in (title, self.play_subtitle):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setMinimumWidth(0)
+            labels.addWidget(label)
+
+        def action(name, text, fn):
+            button = W.QPushButton(text, card)
+            button.setObjectName(name)
+            button.setAutoDefault(False)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(_safe_slot(fn))
+            row.addWidget(button)
+            return button
+
+        self.play_download = action('extCommunityPlayDownloadBtn', '↓ 下载社区插件', self.install_and_open)
+        self.play_open = action('extCommunityPlayOpenBtn', '✦ 打开乐友广场', self.open)
+        self.play_update = action('extCommunityPlayUpdateBtn', '检查更新', self.download)
+        layout.insertWidget(0, card)
+
+    def _refresh_play_card(self):
+        if self.play_card is None:
+            return
+        active = bool(self.module)
+        features = '推歌分享 · 自动读封面 · 无缝一键收听'
+        self.play_subtitle.setText(('已安装 v' + self.version + ' · ' + features) if active else
+                                   features + '（不安装零联网，随时可卸载）')
+        self.play_download.setText('正在下载插件…' if self.busy else '↓ 下载社区插件')
+        for button, visible in ((self.play_download, not active), (self.play_open, active),
+                                (self.play_update, active)):
+            button.setVisible(visible)
+            button.setEnabled(not self.busy)
+
+    def _ui_scale(self):
+        pct = float(getattr(self.panel, '_h12_ui_scale_pct', 100) or 100)
+        return max(0.85, min(2.0, pct / 100.0))
 
     def _sync_top_nav_height(self):
         try:
@@ -18049,13 +18121,20 @@ class _CommunityManager:
                 nav = self.panel.findChild(W.QFrame, 'topNav')
             if nav is None or self.top_button is None:
                 return
-            scale = max(0.85, min(2.0, float(getattr(self.panel, '_h12_ui_scale_pct', 100) or 100) / 100.0))
-            min_h = max(50, int(round(50 * scale)))
-            max_h = max(min_h + 12, int(round(62 * scale)))
-            if nav.minimumHeight() < min_h:
-                nav.setMinimumHeight(min_h)
-            if nav.maximumHeight() < min_h:
-                nav.setMaximumHeight(max_h)
+            scale = self._ui_scale()
+            layout = nav.layout()
+            if layout is None:
+                return
+            inset = max(3, round(5 * scale))
+            margins = layout.contentsMargins()
+            layout.setContentsMargins(margins.left(), inset, margins.right(), inset)
+            self.top_button.ensurePolished()
+            # The host may have pinned both limits to its original, shorter nav height.
+            content_h = max(self.top_button.sizeHint().height(), self.top_button.minimumHeight())
+            min_h = max(round(54 * scale), content_h + 2 * (inset + nav.frameWidth()),
+                        layout.minimumSize().height() + 2 * nav.frameWidth())
+            nav.setMaximumHeight(max(round(64 * scale), min_h + round(6 * scale)))
+            nav.setMinimumHeight(min_h)
         except Exception:
             pass
 
@@ -18079,7 +18158,7 @@ class _CommunityManager:
                     pass
                 self.top_button = existing
             else:
-                btn = W.QPushButton('✦ 巴士乐友广场 · 获取插件', nav if nav is not None else self.panel)
+                btn = W.QPushButton('✦ 下载社区插件', nav if nav is not None else self.panel)
                 btn.setObjectName('extCommunityTopBtn')
                 btn.setAutoDefault(False)
                 btn.setCursor(q['Qt'].PointingHandCursor)
@@ -18088,9 +18167,6 @@ class _CommunityManager:
                 self.top_button = btn
                 self.panel._ext_community_top_btn = btn
             self.top_button.clicked.connect(_safe_slot(self._on_top_entry_clicked))
-            self._sync_top_nav_height()
-            self.refresh_theme()
-            self._refresh_top_entry()
         except Exception as exc:
             log('初始化顶部乐友广场入口失败', exc=exc)
 
@@ -18100,23 +18176,62 @@ class _CommunityManager:
             return
         try:
             if self.busy:
-                btn.setText('正在安装乐友广场…')
+                btn.setText('正在下载插件…')
                 btn.setEnabled(False)
             elif self.module:
                 btn.setText('✦ 巴士乐友广场')
                 btn.setEnabled(True)
             else:
-                btn.setText('✦ 巴士乐友广场 · 获取插件')
+                btn.setText('✦ 下载社区插件')
                 btn.setEnabled(True)
         except RuntimeError:
             self.top_button = None
 
     def refresh_theme(self, pal=None):
         colors = pal if isinstance(pal, dict) else _community_theme_palette(self.panel)
+        scale = self._ui_scale()
+
+        def px(value):
+            return max(1, round(value * scale))
+
+        def highlight(button):
+            button.setStyleSheet(_community_cta_qss(
+                button.objectName(), colors, min_height=px(30), pad=f'{px(4)}px {px(15)}px',
+                radius=px(10), font_size=px(13)))
+
+        for button in self.buttons[:2]:
+            highlight(button)
+        if self.play_card is not None:
+            self._refresh_play_card()
+            row = self.play_card.layout()
+            row.setContentsMargins(px(14), px(9), px(14), px(9))
+            row.setSpacing(px(8))
+            self.play_labels.setSpacing(px(3))
+            self.play_card.setStyleSheet(f"""
+                QFrame#settingsCard[extCommunityPlayCard="true"] {{
+                    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                        stop:0 {colors['nebula']}, stop:1 {colors['surface_glass']});
+                    border: 1px solid {colors['thumb']}; border-radius: {px(12)}px;
+                }}
+                QLabel#extCommunityPlayTitle {{
+                    color: {colors['text']}; background: transparent;
+                    font-size: {px(14)}px; font-weight: 700;
+                }}
+                QLabel#extCommunityPlaySubtitle {{
+                    color: {colors['muted']}; background: transparent; font-size: {px(12)}px;
+                }}
+                QPushButton#extCommunityPlayUpdateBtn {{
+                    color: {colors['text']}; background: {colors['button']};
+                    border: 1px solid {colors['border']}; border-radius: {px(10)}px;
+                    font-size: {px(13)}px; min-height: {px(30)}px; padding: {px(4)}px {px(10)}px;
+                }}
+                QPushButton#extCommunityPlayUpdateBtn:hover {{ background: {colors['hover']}; }}
+            """)
+            highlight(self.play_download)
+            highlight(self.play_open)
         if self.top_button is not None:
             try:
-                self.top_button.setStyleSheet(_community_cta_qss(
-                    'extCommunityTopBtn', colors, min_height=38, pad='7px 20px', radius=11, font_size=14))
+                highlight(self.top_button)
                 self._sync_top_nav_height()
             except RuntimeError:
                 self.top_button = None
@@ -18282,6 +18397,7 @@ class _CommunityManager:
 
     def _status(self, detail=''):
         self._refresh_top_entry()
+        self._refresh_play_card()
         if self.status is None:
             return
         active = bool(self.module)
@@ -21866,16 +21982,16 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '2.0.2'
+PROJECT_RELEASE_VERSION = '2.0.3'
 PROJECT_RELEASE_ANNOUNCEMENT = dict(
     version=PROJECT_RELEASE_VERSION,
-    badge='v2.0.2 更新公告',
-    title='全链路代理失效自动直连修复 · 乐友广场 v1.3.1',
-    subtitle='关梯子也能流畅逛广场/发反馈/查封面 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
+    badge='v2.0.3 更新公告',
+    title='社区插件入口全面升级 · 首页与设置置顶直达',
+    subtitle='更好找的一键下载入口 · 关梯子直连兜底 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
     highlights=[
-        ('🌐 修复关闭梯子/代理后连不上社区（v2.0.2）', '当本机代理端口在运行中关闭或系统残留失效代理（ProxyError）时，巴士乐友广场（v1.3.1）全部接口、头像与歌曲封面、一键收听搜歌，以及插件下载、内置反馈上报与网易云词源探测均自动切换直连重试一次，告别「连接广场失败」；正常开代理/Fake-IP 用户行为保持完全不变。'),
-        ('🖼 延续 v2.0.1 封面代理失效自动直连修复', 'SPlayer 直连封面、网易云/QQ 音乐封面兜底与广场自动读封面同样具备代理不可达直连容错，并补齐 coverOriginal 字段兜底。'),
-        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；顶部导航栏常驻醒目「✦ 巴士乐友广场」入口，支持一键 SHA-256 校验安装/更新并自动打开，随时可在设置页卸载。'),
+        ('✨ 社区插件入口全面提前（v2.0.3）', '在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片（未安装一键「↓ 下载社区插件」，安装后直达「✦ 打开乐友广场」与检查更新）；同时将「设置」页社区插件管理卡片置顶至最上方，顶部导航栏未安装时直接显示「✦ 下载社区插件」且不裁切。'),
+        ('🌐 延续 v2.0.2 全链路代理失效直连兜底', '当本机代理端口在运行中关闭或系统残留失效代理（ProxyError）时，巴士乐友广场（v1.3.1）全部接口、头像与歌曲封面、一键收听搜歌，以及插件下载、内置反馈上报与网易云词源探测均自动切换直连重试一次，告别「连接广场失败」。'),
+        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；支持一键 SHA-256 校验安装/更新并自动打开，随时可在设置页卸载。'),
         ('▶ 自动读封面 · 当前播放器无缝一键收听 · 内联评论', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐；发帖自动读取当前在听歌曲与封面；支持 SPlayer-Next 超级模式无缝切歌与桌面端原生直达；卡片内联评论与 Windows 11 主题边框同步。'),
     ],
 )

@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.0.2'
+export const pcVersion = '2.0.3'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,20 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.2.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v2.0.2_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.3.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v2.0.3_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-24', title: '全链路代理失效自动直连修复与乐友广场 v1.3.1',
+    version: pcVersion, date: '2026-12-24', title: '社区插件入口全面升级（首页直达 · 设置置顶 · 顶栏零裁切）',
+    notes: [
+      '在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片：未安装时提供高亮「↓ 下载社区插件」按钮，安装后直达「✦ 打开乐友广场」与「检查更新」，首次打开主界面即可一眼找到。',
+      '将「设置」页「扩展插件 · 巴士乐友广场（可选）」卡片置顶至最上方，优化主题主色按钮样式；修复顶部导航栏社区按钮垂直裁切问题，未安装时直接显示「✦ 下载社区插件」，延续纯插件化零打扰设计。',
+    ],
+  },
+  {
+    version: '2.0.2', date: '2026-12-24', title: '全链路代理失效自动直连修复与乐友广场 v1.3.1',
     notes: [
       '修复提词器运行中关闭梯子/本地代理端口或系统残留失效代理（ProxyError）后，乐友广场报「连接广场失败」的问题：社区插件 v1.3.1 全部 API、头像与歌曲封面、网易云/QQ 一键收听搜歌，以及主扩展的插件下载、内置反馈上报与网易云词源探测均支持代理失效自动直连重试一次。',
       '普通读取超时不重复提交 POST（防重复发帖/评论），正常使用代理或 Fake-IP 的用户行为完全不变；已安装旧版社区插件的用户可在设置页一键更新至 v1.3.1。',
@@ -158,6 +165,7 @@ const androidLog: Release[] = [
     notes: [
       '3D 艺术提词新增弹幕式「显示区域」调节：支持 1/4 屏、半屏、3/4 屏、全屏快捷切换与 20%–100% 滑块，可选择顶部/居中/底部锚点或自定义上下左右范围，拖动时在手机缩略图与真实悬浮屏幕上同步实时亮框预览。',
       '新增应用内一键反馈至官网功能：首页横幅与支持页双醒目入口，自动扫描设备型号、权限体检与当前播放器状态，默认附带今日脱敏排障日志（支持发送前预览、复制与文件分享），免开浏览器一键直达开发者反馈箱。',
+      '配套乐友广场插件 v1.3.1 同步上线：修复移动端卡片中 track / track-body / track-meta 类名文本泄漏问题，重做手机竖屏推歌卡片双层排版与顶部搜索栏间距，已安装用户可在支持页一键更新插件。',
     ],
   },
   {

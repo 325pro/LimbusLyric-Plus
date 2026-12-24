@@ -1,16 +1,16 @@
-; LimbusLyric installer - fast-glyph + H96 extension (named fonts / same-title guard / source failover)
+﻿; LimbusLyric installer - fast-glyph + H96 extension (named fonts / same-title guard / source failover)
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
 #define MyAppName "LimbusLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.18.1"
-#define MyReleaseVersion "1.8.0"
-#define MyAiVersion "1.5.0"
+#define MyExtVersion "1.19.3"
+#define MyReleaseVersion "2.0.3"
+#define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
 #define MyAppExeName "LimbusLyric.exe"
-#define PayloadDir "D:\巴士提词器\LimbusLyric_src_opt\build\payload\LimbusLyric"
-#define OutDir "D:\巴士提词器\LimbusLyric_src_opt\build\release"
-#define SetupIcon "D:\巴士提词器优化\src137\xiaofen.ico"
+#define PayloadDir SourcePath + "..\payload\LimbusLyric"
+#define OutDir SourcePath + "..\..\release"
+#define SetupIcon SourcePath + "..\..\src137\xiaofen.ico"
 
 [Setup]
 AppId={{44D0F2D8-2C7B-4B24-91E6-911CBA2CB4C7}
@@ -20,14 +20,15 @@ AppVerName={#MyAppName} {#MyAppVersion}（H96 扩展 {#MyExtVersion} / 发布版
 AppPublisher={#MyAppPublisher}
 AppComments=巴士提词器：多平台歌词同步 + SPlayer-Next 零操作直连 + AI 乐评与双语歌词回传工作台
 DefaultDirName={localappdata}\Programs\LimbusLyric
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
+AppendDefaultDirName=no
 DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=LimbusLyric_Setup_{#MyAppVersion}_{#MyBuildTag}_{#MyExtVersion}_AI_{#MyReleaseVersion}
+OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v2.0.3
 SetupIconFile={#SetupIcon}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -42,7 +43,7 @@ VersionInfoVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=LimbusLyric 安装程序（H96 扩展 {#MyExtVersion}）
-VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyReleaseVersion}
 
 [Languages]
 ; Inno Setup ships no Simplified Chinese .isl; keep the previous release workaround and
@@ -55,8 +56,8 @@ LanguageID=$0804
 LanguageCodePage=936
 
 [Messages]
-SetupAppTitle=安装
-SetupWindowTitle=安装 - %1
+SetupAppTitle=巴士提词器 LimbusLyric
+SetupWindowTitle=巴士提词器 LimbusLyric 安装与更新
 UninstallAppTitle=卸载
 UninstallAppFullTitle=%1 卸载
 InformationTitle=信息
@@ -126,14 +127,15 @@ Name: "{localappdata}\LimbusLyric\splayer_lyrics"; Flags: uninsneveruninstall
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.bak,*.original,*.v1,*.v137-*,__pycache__,*.pyc,named_fonts.json,ext_settings.json,*.log"
 
 [Icons]
-Name: "{autoprograms}\LimbusLyric"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{autodesktop}\LimbusLyric"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\LimbusLyric"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\_internal\xiaofen.ico"
+Name: "{autodesktop}\LimbusLyric"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\_internal\xiaofen.ico"; Tasks: desktopicon
 Name: "{autoprograms}\LimbusLyric\打开诊断日志"; Filename: "explorer.exe"; Parameters: """{localappdata}\LimbusLyric\logs"""
 Name: "{autoprograms}\LimbusLyric\使用手册"; Filename: "{app}\docs\使用手册.txt"; Check: FileExists(ExpandConstant('{app}\docs\使用手册.txt'))
 Name: "{autoprograms}\LimbusLyric\扩展说明（字体/同名消歧/换源）"; Filename: "{app}\docs\扩展说明.md"; Check: FileExists(ExpandConstant('{app}\docs\扩展说明.md'))
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "启动 LimbusLyric"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: IsAutoUpdateRelaunch
 
 [UninstallDelete]
 ; Only remove runtime caches. Never delete the whole _internal tree: it may
@@ -152,6 +154,21 @@ const
 function IsLimbusLyricRunning: Boolean;
 begin
   Result := CheckForMutexes(AppInstanceMutex);
+end;
+
+function IsAutoUpdateRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:LIMBUSAUTOUPDATE|0}') = '1');
+end;
+
+function WaitForLimbusLyricExit(MaxWaitMs: Integer): Boolean;
+begin
+  while (MaxWaitMs > 0) and IsLimbusLyricRunning do
+  begin
+    Sleep(250);
+    MaxWaitMs := MaxWaitMs - 250;
+  end;
+  Result := not IsLimbusLyricRunning;
 end;
 
 { Prompt until the user has exited the tray app, or cancel the installation. }
@@ -180,13 +197,10 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  if IsLimbusLyricRunning then
-  begin
-    if WizardSilent then
-      Result := False
-    else
-      Result := AskUserToExitLimbusLyric;
-  end
+  if WizardSilent then
+    Result := WaitForLimbusLyricExit(12000)
+  else if IsLimbusLyricRunning then
+    Result := AskUserToExitLimbusLyric
   else
     Result := True;
 end;
@@ -199,21 +213,52 @@ begin
   if IsLimbusLyricRunning then
   begin
     if WizardSilent then
-      Result := 'LimbusLyric.exe 仍在运行，无法继续安装。请先从系统托盘退出后重试。'
+    begin
+      if not WaitForLimbusLyricExit(6000) then
+        Result := 'LimbusLyric.exe 仍在运行，无法继续安装。请先从系统托盘退出后重试。';
+    end
     else if not AskUserToExitLimbusLyric then
       Result := '安装已取消：LimbusLyric.exe 仍在运行。请先从系统托盘退出后重新安装。';
   end;
 end;
 
-{ Prefer an existing user install of this build so the wizard upgrades it in
-  place; otherwise keep the standard per-user default. Every fixed disk letter
-  from C: to Z: is probed, and the candidate only wins when LimbusLyric.exe is
-  actually present in that directory. }
+function CleanInstallDir(Value: String): String;
+var
+  Previous: String;
+begin
+  Result := Trim(RemoveQuotes(Trim(Value)));
+  repeat
+    Previous := Result;
+    Result := RemoveBackslashUnlessRoot(Previous);
+  until Result = Previous;
+end;
+
+{ Explicit /DIR wins over the last running copy, the registered install and
+  legacy locations, in that order. The app writes UTF-8 without a BOM. }
 procedure InitializeWizard();
 var
   DriveCode: Integer;
-  Candidate: String;
+  CustomDir, Candidate: String;
+  LastDirBytes: AnsiString;
 begin
+  CustomDir := Trim(ExpandConstant('{param:DIR|}'));
+  CustomDir := CleanInstallDir(CustomDir);
+  if CustomDir <> '' then
+  begin
+    WizardForm.DirEdit.Text := CustomDir;
+    Exit;
+  end;
+  if LoadStringFromFile(ExpandConstant('{localappdata}\LimbusLyric\last_install_dir.txt'), LastDirBytes) then
+  begin
+    Candidate := CleanInstallDir(Utf8Decode(LastDirBytes));
+    if (Candidate <> '') and (ExtractFileDrive(Candidate) <> '') and
+       FileExists(AddBackslash(Candidate) + '{#MyAppExeName}') then
+    begin
+      WizardForm.DirEdit.Text := Candidate;
+      Exit;
+    end;
+  end;
+  if FileExists(WizardForm.DirEdit.Text + '\{#MyAppExeName}') then Exit;
   for DriveCode := Ord('C') to Ord('Z') do
   begin
     Candidate := Chr(DriveCode) + ':\巴士提词器\LimbusLyric';

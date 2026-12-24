@@ -11,10 +11,10 @@
     "size": 33550
   },
   "android": {
-    "version": "1.3.0",
+    "version": "1.3.1",
     "min_host": 10,
-    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_Android_v1.3.0.zip",
-    "sha256": "4329442b1e6f47891ac8df5132b54b1ea96646b9a145987019e863f764a5590a",
-    "size": 18153
+    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_Android_v1.3.1.zip",
+    "sha256": "0cc965669ffc70810fd739a406f62b874592d33d7b240e511fc902fc66c38765",
+    "size": 18463
   }
 }

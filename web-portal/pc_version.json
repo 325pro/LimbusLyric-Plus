@@ -1,13 +1,13 @@
 {
-  "tag_name": "v2.0.1",
-  "version": "2.0.1",
-  "name": "巴士提词器 LimbusLyric PC v2.0.1 正式版",
+  "tag_name": "v2.0.3",
+  "version": "2.0.3",
+  "name": "巴士提词器 LimbusLyric PC v2.0.3 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v2.0.1_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v2.0.1_Setup.exe",
-  "installer_sha256": "7fa5c9d8549ac4302abf10fb47de112a190bd12556e703f932dcc6e205ae80e8",
-  "installer_size": 40898440,
-  "body": "正式版 v2.0.1（H96 扩展 1.19.1 / AI 音乐助手 1.5.1，修复代理失效导致封面空白）：\n- 修复系统代理端口暂时关闭或连接被拒（ProxyError）时，SPlayer 直连封面与网易云/QQ 音乐封面兜底同时失败导致黑胶盘空白的问题：遇到代理不可达自动切换直连重试，国内音乐 CDN 秒级出图，正常开启代理/Fake-IP 用户行为完全不变；\n- 补齐 SPlayer /api/now-playing 的 coverOriginal 封面字段兜底，以及乐友广场发帖自动读封面的代理失效直连容错；\n- 延续 v2.0.0 全套升级：纯插件化「巴士乐友广场」（v1.3.0）、顶部大入口、自动读封面、当前播放器无缝一键收听、卡片内联评论、主题与 Windows 11 边框同步及每版本更新公告。"
+  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v2.0.3_Setup.exe",
+  "installer_name": "LimbusLyric_PC_v2.0.3_Setup.exe",
+  "installer_sha256": "302f7c4ac32c3940eb5949bab6928f5faf2069343c9e58abf6a4c01b29008631",
+  "installer_size": 40907673,
+  "body": "正式版 v2.0.3（H96 扩展 1.19.3 / AI 音乐助手 1.5.1，社区插件入口全面升级）：\n- 在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片：未安装时提供高亮「↓ 下载社区插件」按钮，安装后直达「✦ 打开乐友广场」与「检查更新」；\n- 将「设置」页「扩展插件 · 巴士乐友广场（可选）」卡片置顶至最上方，修复顶部导航栏社区按钮垂直裁切并将未安装文案改为「✦ 下载社区插件」；\n- 延续 v2.0.2 关闭梯子/代理失效自动直连兜底（乐友广场 v1.3.1）、自动读封面、当前播放器无缝一键收听、卡片内联评论及每版本更新公告。"
 }

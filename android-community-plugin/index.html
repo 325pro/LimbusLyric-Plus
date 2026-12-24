@@ -27,7 +27,7 @@
 body{margin:0;color:var(--text);font:15px/1.6 system-ui,sans-serif;background:var(--bg-base);overflow-wrap:anywhere}
 body:before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,var(--bg-top) 0%,var(--bg-base) 42%,var(--bg-bottom) 100%)}
 main,.bar,.sheet{width:min(100%,680px);margin:auto}
-main{padding:0 14px 112px}
+main{padding:14px 14px 116px}
 header{position:sticky;top:0;z-index:3;background:var(--surface);background:color-mix(in srgb,var(--surface) 94%,transparent);border-bottom:1px solid var(--edge);backdrop-filter:blur(14px)}
 .bar{padding:9px 14px 0}
 .row,.actions,.who{display:flex;align-items:center;gap:9px;min-width:0}
@@ -52,16 +52,25 @@ input,select,textarea{width:100%;padding:10px 12px;background:rgba(12,11,16,.46)
 textarea{resize:vertical;display:block}
 label{display:grid;gap:5px;font-size:13px;color:var(--text)}
 ::placeholder{color:var(--muted);opacity:.78}
-#search{margin:16px 0 12px}
+#search{margin:0 0 14px;align-items:center;gap:8px}
+#search input,#search button{height:42px;min-height:42px;padding-block:0;line-height:1.3}
+#search button{flex:none;display:inline-flex;align-items:center;justify-content:center}
+#search button:not(.icon){color:var(--accent);background:var(--surface-hi);border-color:var(--edge)}
+#search #refresh{width:42px;color:var(--muted);background:var(--surface);border:1px solid var(--edge)}
 #search input{font-size:14px;background:rgba(37,30,36,.84);background:color-mix(in srgb,var(--surface) 86%,transparent)}
 #feed,.stack{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .card{position:relative;padding:16px;border:1px solid rgba(255,255,255,.10);border-radius:20px;background:rgba(37,30,36,.86);background:color-mix(in srgb,var(--surface) 86%,transparent);box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .avatar{display:grid;place-items:center;border-radius:50%;flex:none;width:30px;height:30px;background:var(--surface-hi);color:var(--text);font-size:14px;font-weight:700}
-.post-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.post-head .avatar{width:36px;height:36px;font-size:15px;margin:3px 4px 3px 3px}
-.post-head strong{font-size:14px;color:var(--text);max-width:100%}
-.post-head time{margin-left:auto;white-space:nowrap;font-size:11.5px}
-.post-head .tag{font-size:10.5px}
+#feed>article.card{padding:clamp(12px,3.6vw,16px);padding-bottom:8px}
+.post-head{display:flex;align-items:center;gap:10px;min-width:0}
+.post-head .avatar{width:40px;height:40px;font-size:16px}
+.post-author{flex:1;min-width:0}
+.post-identity{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;line-height:1.4}
+.post-identity>*{max-width:100%}
+.post-identity strong{font-size:14.5px;font-weight:700;color:var(--text)}
+.post-identity .tag{font-size:10.5px}
+.post-stamp{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:3px;color:var(--muted);font-size:11.5px;line-height:1.45}
+.post-stamp time{font-size:inherit;white-space:nowrap;font-variant-numeric:tabular-nums}
 .rank-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:800;color:var(--on-accent);background:var(--ember)}
 .who{font-size:13px;gap:6px}
 .who strong{max-width:100%;color:var(--text)}
@@ -75,34 +84,38 @@ label{display:grid;gap:5px;font-size:13px;color:var(--text)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .tag{color:var(--accent);background:rgba(227,167,179,.10);background:color-mix(in srgb,var(--accent) 11%,transparent)}
 .platform{color:var(--mint);background:rgba(155,224,188,.10);background:color-mix(in srgb,var(--mint) 11%,transparent);border:1px solid color-mix(in srgb,var(--mint) 24%,transparent)}
-.track{display:flex;align-items:center;gap:12px;margin:12px 0;padding:11px 12px;border-radius:16px;border:1px solid rgba(255,255,255,.10);background:rgba(12,11,16,.36);position:relative;overflow:hidden}
-.track-body{flex:1;min-width:0;display:grid;gap:3px}
-.track h2{font-size:17px;font-weight:750;line-height:1.35;letter-spacing:.01em;color:var(--text)}
-.track-artist{font-size:13px;font-weight:580;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.track-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;font-size:11px}
-.track-meta .tag,.track-meta .platform,.track-meta .hashtag{padding:1px 7px;font-size:10.5px;border-radius:999px}
-.track-meta small{font-size:11px}
+.track{margin:13px 0 12px;padding:12px;border-radius:16px;border:1px solid var(--edge);background:rgba(12,11,16,.42);background:linear-gradient(120deg,color-mix(in srgb,var(--surface-hi) 28%,transparent),transparent 70%),rgba(12,11,16,.42)}
+.track-main{display:flex;align-items:center;gap:12px}
+.track-body{flex:1;min-width:0}
+.track-title{font-size:16.5px;font-weight:750;line-height:1.35;letter-spacing:.01em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+.track-artist{margin-top:4px;font-size:13px;line-height:1.45;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid var(--edge)}
+.track-meta{flex:1 1 136px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.track-meta>*{max-width:100%;padding:2px 7px;font-size:11px;line-height:1.5;border-radius:999px}
+.track-foot .listen{margin-left:auto;box-shadow:inset 0 1px rgba(255,255,255,.24),0 3px 10px rgba(0,0,0,.18)}
 .hashtag{font-weight:620;border:1px solid rgba(255,255,255,.10);line-height:1.7;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border-color:color-mix(in srgb,var(--accent) 24%,transparent)}
 .hashtag.t1{color:var(--mint);background:color-mix(in srgb,var(--mint) 10%,transparent);border-color:color-mix(in srgb,var(--mint) 24%,transparent)}
 .hashtag.t2{color:var(--ember);background:color-mix(in srgb,var(--ember) 10%,transparent);border-color:color-mix(in srgb,var(--ember) 24%,transparent)}
 .hashtag.t3{color:var(--text);background:color-mix(in srgb,var(--surface-hi) 68%,transparent);border-color:rgba(255,255,255,.14)}
 .hashtag.t4{color:var(--accent);background:color-mix(in srgb,var(--surface-var) 80%,transparent);border-color:color-mix(in srgb,var(--outline) 40%,transparent)}
-.cover-art{width:56px;height:56px;border-radius:13px;flex:none;overflow:hidden;position:relative;display:grid;place-items:center;background:var(--surface-var);border:1px solid rgba(255,255,255,.12)}
-.cover-art img{width:100%;height:100%;object-fit:cover;display:block}
+.cover-art{width:60px;height:60px;border-radius:13px;box-shadow:0 3px 10px rgba(0,0,0,.24);flex:none;overflow:hidden;position:relative;display:grid;place-items:center;background:var(--surface-var);border:1px solid rgba(255,255,255,.12)}
+.cover-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .cover-art.mini{width:42px;height:42px;border-radius:10px}
 .cover-art.mini .vinyl{width:34px;height:34px}
 .vinyl{display:block;width:44px;height:44px;border-radius:50%;position:relative;background:repeating-radial-gradient(rgba(255,255,255,.08) 0 1px,transparent 1.5px 3.5px),radial-gradient(circle at 35% 30%,var(--surface-hi),var(--bg-base) 78%);box-shadow:0 0 0 1px rgba(255,255,255,.16),inset 0 0 0 2px var(--bg-base)}
 .vinyl:before{content:"";position:absolute;inset:31%;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg-base)}
 .vinyl:after{content:"";position:absolute;inset:12%;border-radius:50%;border:1px solid rgba(255,255,255,.10)}
-.listen{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:38px;padding:8px 13px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:750;line-height:1.25;white-space:nowrap;letter-spacing:.01em}
+.listen{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:8px 13px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:750;line-height:1.25;white-space:nowrap;letter-spacing:.01em}
 .listen:active{transform:scale(.97)}
 .listen.small{min-height:34px;padding:6px 10px;font-size:11.5px}
-.quote{position:relative;margin:10px 0;padding:9px 12px 9px 15px;border-radius:0 12px 12px 0;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text);font-size:14px;line-height:1.8;white-space:pre-wrap}
-.quote:before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:3px;background:var(--accent)}
-.reason{white-space:pre-wrap;color:var(--text);opacity:.93;line-height:1.8;font-size:14.5px;margin-top:4px}
+.quote{position:relative;margin:12px 0;padding:10px 12px 10px 15px;border-radius:4px 12px 12px 4px;background:rgba(255,255,255,.04);background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--text);font-size:14px;line-height:1.75}
+.quote:before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:3px;background:linear-gradient(var(--accent),var(--ember))}
+.reason{color:var(--text);line-height:1.75;font-size:14.5px}
 p,blockquote{white-space:pre-wrap}
-.actions{border-top:1px solid rgba(255,255,255,.09);margin-top:13px;padding-top:8px;gap:4px}
-.actions button{background:transparent;border-color:transparent;font-size:13px;color:var(--muted);padding:7px 9px;min-height:38px;border-radius:11px}
+.actions{border-top:1px solid var(--edge);margin-top:13px;padding-top:7px;gap:4px}
+.action-tools{margin-left:auto;display:flex;align-items:center;gap:2px}
+.actions button{flex:none;white-space:nowrap;background:transparent;border-color:transparent;font-size:13px;color:var(--muted);padding:6px 8px;min-height:40px;border-radius:11px}
+.action-tools button{font-size:12px}
 .actions button:active{background:rgba(255,255,255,.06)}
 .actions button.liked,.actions button.active-comments,.accent{color:var(--accent)}
 .actions .liked,.actions .active-comments{background:color-mix(in srgb,var(--accent) 14%,transparent)}
@@ -182,7 +195,7 @@ p,blockquote{white-space:pre-wrap}
 .cover-buttons button{min-height:38px;font-size:13px;padding:6px 13px;border-radius:11px}
 .cover-error{color:var(--ember);font-size:12px;line-height:1.5}
 @media(max-width:360px){.bar{padding-inline:9px}.row{gap:6px}h1{font-size:16px}.card{padding:12px}button{padding-inline:9px}#tabs button{font-size:13px}
- .track{gap:8px;padding:9px}.track h2{font-size:15.5px}.listen{padding:7px 10px;font-size:12px}
+ .actions button{padding-inline:6px}
  .cover-editor{gap:10px;padding:10px}.cover-preview{width:80px;height:80px}.cover-preview .vinyl{width:62px;height:62px}
  .comment-text,.comment-foot{padding-left:0}}
 </style>
@@ -548,7 +561,7 @@ function account() {
   if (!titles.length) {
     box.append(node('small','','分享喜欢的歌，周榜或月榜前三名可获得专属头衔。'));
   } else {
-    const picker = group('div','title-list');
+    const picker = group('title-list');
     picker.hidden = true;
     const toggle = action('切换头衔 (' + titles.length + ')',() => {
       picker.hidden = !picker.hidden;
@@ -557,7 +570,7 @@ function account() {
       toggle.setAttribute('aria-expanded',String(opened));
     },'accent');
     toggle.setAttribute('aria-expanded','false');
-    box.append(group('div','title-switch',group('row wrap',toggle,node('small','','佩戴你已解锁的头衔'))),picker);
+    box.append(group('title-switch',group('row wrap',toggle,node('small','','佩戴你已解锁的头衔'))),picker);
     const equip = async id => {
       const data = await api('/me/title',{title_id:id});
       if (!box.isConnected) return;
@@ -791,17 +804,17 @@ function compose() {
     });
   };
   paintCover();
-  const coverTools = group('div','cover-tools',
+  const coverTools = group('cover-tools',
     node('strong','','歌曲封面（选填）'),
     coverStatus,
-    group('div','cover-buttons',chooseCover,clearCover),
+    group('cover-buttons',chooseCover,clearCover),
     coverError);
-  form.append(group('div','cover-editor',coverInput,coverPreview,coverTools));
+  form.append(group('cover-editor',coverInput,coverPreview,coverTools));
   applyTrack(false);
 
   const selectedTags = [];
   const tagCount = node('small','','0 / 3');
-  const tagPills = group('div','tag-pills');
+  const tagPills = group('tag-pills');
   const tagInput = node('input');
   tagInput.maxLength = 16;
   tagInput.placeholder = '自定义标签，按回车添加';
@@ -882,10 +895,10 @@ function compose() {
     }
   };
   renderTags();
-  const tagEditor = group('div','tag-editor',
-    group('div','tag-head',node('span','','歌曲标签'),tagCount),
+  const tagEditor = group('tag-editor',
+    group('tag-head',node('span','','歌曲标签'),tagCount),
     tagPills,
-    group('div','tag-add-row',tagInput,addTag),
+    group('tag-add-row',tagInput,addTag),
     tagHint);
   form.append(tagEditor);
 
@@ -1220,24 +1233,25 @@ function listenButton(post, compact = false) {
 }
 function postCard(post,rank) {
   const card = node('article','card');
-  const head = group('post-head',avatar(post.author));
-  head.append(node('strong','',post.author.display_name));
-  if (post.author.is_admin) head.append(node('span','tag','管理员'));
-  if (post.author.title) head.append(badge(post.author.title));
-  if (rank) head.append(node('span','rank-badge','#' + String(rank).padStart(2,'0')));
-  head.append(node('span','grow'),date(post.created_at));
-  const body = group('div','track-body',node('h2','track-title',post.song_title));
+  const identity = group('post-identity',node('strong','',post.author.display_name));
+  if (post.author.is_admin) identity.append(node('span','tag','管理员'));
+  if (post.author.title) identity.append(badge(post.author.title));
+  if (rank) identity.append(node('span','rank-badge','#' + String(rank).padStart(2,'0')));
+  const client = ({web:'网页',pc:'PC 插件',android:'Android 插件'})[post.source_client] || '其他';
+  const stamp = group('post-stamp',date(post.created_at),node('span','','· ' + client));
+  const head = group('post-head',avatar(post.author),group('post-author',identity,stamp));
+
+  const body = group('track-body',node('h2','track-title',post.song_title));
   const metaLine = [post.artist,post.album].filter(Boolean).join(' · ');
   if (metaLine) body.append(node('div','track-artist',metaLine));
-  const meta = group('div','track-meta');
+  const meta = group('track-meta',node('span','platform',post.platform));
   if (post.pinned) meta.append(node('span','tag','置顶'));
-  meta.append(node('span','platform',post.platform),
-    node('small','',({web:'网页',pc:'PC 插件',android:'Android 插件'})[post.source_client] || '其他'));
   for (const tag of (post.tags || [])) {
     meta.append(node('span','hashtag ' + tagTone(tag),'#' + tag));
   }
-  body.append(meta);
-  const track = group('div','track',coverArt(post),body,listenButton(post));
+  const track = group('track',
+    group('track-main',coverArt(post),body),
+    group('track-foot',meta,listenButton(post)));
   card.append(head,track);
   if (post.lyric_quote) card.append(node('blockquote','quote','“ ' + post.lyric_quote + ' ”'));
   card.append(node('p','reason',post.comment));
@@ -1259,13 +1273,12 @@ function postCard(post,rank) {
   const commentBtn = node('button', '', '评论 ' + post.comment_count);
   commentBtn.type = 'button';
   const commentsBox = buildInlineComments(post, commentBtn);
-  const actions = group('actions', like, commentBtn,
-    node('span', 'grow'), action('举报', () => report('post', post.id)));
-  if (owns(post.author)) actions.append(action('删除', () => removeItem('/posts/' + post.id, () => {
+  const tools = group('action-tools',action('举报', () => report('post', post.id)));
+  if (owns(post.author)) tools.append(action('删除', () => removeItem('/posts/' + post.id, () => {
     dismiss();
     load(false);
   })));
-  card.append(actions, commentsBox);
+  card.append(group('actions',like,commentBtn,tools),commentsBox);
   return card;
 }
 function rankings(data) {
@@ -1277,7 +1290,7 @@ function rankings(data) {
     const row = group('rank');
     row.append(node('b','rank-num',String(item.rank).padStart(2,'0')));
     row.append(coverArt(song,'mini'));
-    const body = group('div','rank-body',author(item.author));
+    const body = group('rank-body',author(item.author));
     body.append(node('div','muted rank-song','最佳推荐 · ' + [song.song_title,song.artist].filter(Boolean).join(' / ')));
     row.append(body);
     row.append(listenButton({song_title:song.song_title,artist:song.artist,platform:song.platform || ''},true));
