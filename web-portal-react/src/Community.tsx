@@ -4,7 +4,7 @@ import {
 } from 'react'
 import {
   ArrowRight, AudioLines, Award, Check, ChevronDown, Crown, Disc3, Flag, Flame,
-  Heart, KeyRound, LogOut, MessageCircle, Music2, PenLine, Pin, Plus, Quote,
+  Heart, ImagePlus, KeyRound, LogOut, MessageCircle, Music2, PenLine, Pin, Play, Plus, Quote,
   RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, Trophy, X,
 } from 'lucide-react'
 import './community.css'
@@ -27,6 +27,7 @@ type Profile = {
 }
 type Song = { id: number; song_title: string; artist: string; like_count: number }
 type Post = Song & {
+  cover_url?: string
   author: Author; album: string; platform: string; tags: string[]; lyric_quote: string; comment: string
   source_client: keyof typeof sources; created_at: number; pinned: boolean; liked: boolean; comment_count: number
 }
@@ -60,7 +61,7 @@ function Badge({ title }: { title: Title }) {
     title={title.description}><span>{title.icon} {title.name}</span></span>
 }
 
-async function avatarData(file: File) {
+async function squareImage(file: File, pixels: 128 | 240) {
   if (!file.size || file.size > 16 * 1024 * 1024) throw Error('请选择 16 MB 以内的照片。')
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const header = String.fromCharCode(...bytes)
@@ -71,19 +72,22 @@ async function avatarData(file: File) {
   const picture = await createImageBitmap(file).catch(() => { throw Error('图片无法读取，请换一张试试。') })
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 128
+    canvas.width = canvas.height = pixels
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('无法处理图片，请更新浏览器组件。')
     const { width, height } = picture
     const side = Math.min(width, height)
     ctx.fillStyle = '#241829'
-    ctx.fillRect(0, 0, 128, 128)
+    ctx.fillRect(0, 0, pixels, pixels)
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(picture, (width - side) / 2, (height - side) / 2, side, side, 0, 0, 128, 128)
-    let encoded = canvas.toDataURL('image/webp', 0.84)
-    if (!encoded.startsWith('data:image/webp;')) encoded = canvas.toDataURL('image/jpeg', 0.86)
-    if (encoded.length > 128 * 1024 || !encoded.includes(';base64,')) throw Error('头像压缩失败，请换一张图片。')
-    return encoded.split(',')[1]
+    ctx.drawImage(picture, (width - side) / 2, (height - side) / 2, side, side, 0, 0, pixels, pixels)
+    // Bound the encoded string too: 128 KiB of base64 is at most 96 KiB of image data.
+    for (const quality of [0.84, 0.7, 0.55]) {
+      let encoded = canvas.toDataURL('image/webp', quality)
+      if (!encoded.startsWith('data:image/webp;')) encoded = canvas.toDataURL('image/jpeg', quality)
+      if (encoded.length <= 128 * 1024 && /^data:image\/(webp|jpeg);base64,/.test(encoded)) return encoded
+    }
+    throw Error('图片压缩失败，请换一张图片。')
   } finally { picture.close() }
 }
 
@@ -173,6 +177,17 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const coverInput = useRef<HTMLInputElement>(null)
+  const [cover, setCover] = useState('')
+  const [cropping, setCropping] = useState(false)
+  const [coverError, setCoverError] = useState('')
+  async function chooseCover(file: File) {
+    setCropping(true)
+    setCoverError('')
+    try { setCover(await squareImage(file, 240)) }
+    catch (e) { setCoverError(message(e)) }
+    finally { setCropping(false) }
+  }
   const [captcha, setCaptcha] = useState<Challenge | null>(null)
   const [refreshId, setRefreshId] = useState(0)
   const [captchaError, setCaptchaError] = useState('')
@@ -200,6 +215,7 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (cropping) return
     const data = new FormData(event.currentTarget)
     const value = (name: string) => String(data.get(name) ?? '')
     const text = (name: string) => value(name).trim()
@@ -220,6 +236,7 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
         await api('/posts', { body: {
           song_title: text('song_title'), artist: text('artist'), album: text('album'), platform: text('platform'),
           tags: selected, lyric_quote: text('lyric_quote'), comment: text('comment'), source_client: 'web',
+          ...(cover && { cover_b64: cover.split(',')[1] }),
         } })
         published()
         return
@@ -279,6 +296,28 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
             <label>专辑（选填）<input name="album" maxLength={80} /></label>
             <label>音乐平台<select name="platform">{platforms.map(p => <option key={p}>{p}</option>)}</select></label>
           </div>
+          <div className="ly-cover-edit">
+            <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) void chooseCover(file)
+            }} />
+            <button type="button" className="ly-cover-square" aria-label="选择歌曲封面" disabled={cropping}
+              onClick={() => coverInput.current?.click()}>
+              {cover ? <img src={cover} alt="裁切后的歌曲封面" /> : <ImagePlus aria-hidden="true" />}
+            </button>
+            <div>
+              <strong>歌曲封面（选填）</strong>
+              <small>JPG、PNG 或 WebP · 自动居中裁切为 240 × 240</small>
+              <div className="ly-inline">
+                <button type="button" disabled={cropping} onClick={() => coverInput.current?.click()}>
+                  {cropping ? '正在处理…' : cover ? '重新选择' : '选择图片'}
+                </button>
+                {cover && <button type="button" disabled={cropping} onClick={() => { setCover(''); setCoverError('') }}>移除</button>}
+              </div>
+              {coverError && <p role="alert" className="ly-error">{coverError}</p>}
+            </div>
+          </div>
           <TagEditor selected={selected} change={setSelected} />
           <label>精选歌词（选填）<textarea name="lyric_quote" rows={2} maxLength={180} placeholder="摘录一句打动你的歌词" /></label>
           <label>推荐理由<textarea name="comment" required minLength={4} maxLength={1000} rows={4}
@@ -297,7 +336,7 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
           {me.current_title && <button type="button" className="btn secondary" onClick={() => wear(null)}>卸下头衔</button>}
         </>}
         {error && <p className="ly-error" role="alert">{error}</p>}
-        {panel !== 'titles' && <button className="btn solid" disabled={isRegister && !captcha}>
+        {panel !== 'titles' && <button className="btn solid" disabled={cropping || (isRegister && !captcha)}>
           {busy ? '正在提交…' : panel === 'login' ? '登录' : isRegister ? '注册并登录' : panel === 'publish' ? '发布推歌' : panel === 'password' ? '确认修改' : '提交举报'}
           <ArrowRight />
         </button>}
@@ -423,6 +462,35 @@ function Comments({ id, changeCount }: { id: number; changeCount: (delta: number
   </section>
 }
 
+const listeningSites = new Map([
+  ['网易云音乐', 'https://music.163.com/#/search/m/?s='],
+  ['QQ音乐', 'https://y.qq.com/n/ryqq/search?w='],
+  ['酷狗音乐', 'https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord='],
+  ['Spotify', 'https://open.spotify.com/search/'],
+  ['Apple Music', 'https://music.apple.com/search?term='],
+])
+
+function ListenLink({ post }: { post: Post }) {
+  const platform = listeningSites.has(post.platform) ? post.platform : '网易云音乐'
+  const query = [post.song_title, post.artist].filter(Boolean).join(' ')
+  const label = '在' + platform + '搜索「' + query + '」（新标签页）'
+  return <a className="ly-listen" target="_blank" rel="noopener noreferrer" title={label} aria-label={label}
+    href={listeningSites.get(platform)! + encodeURIComponent(query)}>
+    <Play fill="currentColor" aria-hidden="true" />
+    <span>一键收听{platform !== post.platform && <small>网易云搜索</small>}</span>
+  </a>
+}
+
+function SongCover({ post }: { post: Post }) {
+  const [failed, setFailed] = useState('')
+  const src = post.cover_url || ''
+  if (src !== failed && src.startsWith(base + '/cover/' + post.id + '?v=') && /^\/app\/api\/community\/cover\/[1-9]\d*\?v=\d+$/.test(src)) {
+    return <img className="ly-cover" src={src} alt={post.song_title + ' 封面'} width={68} height={68}
+      loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+  }
+  return <div className="ly-disc" data-hue={post.id % 4} aria-hidden="true"><Music2 /></div>
+}
+
 function SongCard({ post, rank, remove, onLike, filter }: {
   post: Post; rank?: number; remove: () => void
   onLike: (like: Pick<Post, 'liked' | 'like_count'>) => void; filter: (tag: string) => void
@@ -447,8 +515,8 @@ function SongCard({ post, rank, remove, onLike, filter }: {
       <small>{sources[post.source_client]} · <time dateTime={new Date(post.created_at * 1000).toISOString()}>{date(post.created_at)}</time></small>
     </div>
     <div className="ly-song">
-      <div className="ly-disc" data-hue={post.id % 4} aria-hidden="true"><Music2 /></div>
-      <div>
+      <SongCover post={post} />
+      <div className="ly-song-info">
         <div className="ly-meta">
           {rank && <b className="ly-place" data-rank={rank}>#{rank}</b>}
           {post.pinned && <span className="ly-pinned"><Pin />置顶</span>}
@@ -457,6 +525,7 @@ function SongCard({ post, rank, remove, onLike, filter }: {
         </div>
         {(post.artist || post.album) && <p>{[post.artist, post.album].filter(Boolean).join(' · ')}</p>}
       </div>
+      <ListenLink post={post} />
     </div>
     {post.lyric_quote && <blockquote><Quote aria-hidden="true" /><span>{post.lyric_quote}</span></blockquote>}
     <p className="ly-reason">{post.comment}</p>
@@ -535,7 +604,7 @@ function ProfileCard() {
     if (saving || !me) return
     setSaving(true)
     try {
-      const options: Options = file ? { body: { image_b64: await avatarData(file) } } : { method: 'DELETE' }
+      const options: Options = file ? { body: { image_b64: (await squareImage(file, 128)).split(',')[1] } } : { method: 'DELETE' }
       updateProfile(await api<Profile>('/me/avatar', options))
       notify(file ? '头像已更新' : '已恢复默认头像')
     } catch (error) { notify(message(error)) }

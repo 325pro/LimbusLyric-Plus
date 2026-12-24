@@ -274,6 +274,92 @@ class CommunityTests(unittest.TestCase):
             if section == "audit":
                 self.assertGreaterEqual(len(response["items"]), 8)
 
+    cover_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+    def check_cover(self, path, raw, mime="image/png", admin=False):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            headers = {"X-Admin-Token": self.app.admin_token} if admin else {}
+            conn.request("GET", path, headers=headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("Content-Type"), mime)
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(response.getheader("Content-Security-Policy"), "default-src 'none'")
+            self.assertEqual(response.getheader("Cache-Control"), "no-store" if admin else "public, max-age=600")
+            self.assertEqual(response.read(), raw)
+        finally:
+            conn.close()
+
+    def test_cover_migration_visibility_and_boards(self):
+        owner = self.register("封面乐友")
+        self.post(owner, "旧帖")
+        with self.app.transaction(True) as db:
+            db.execute("DROP VIEW post_cards")
+            db.execute("ALTER TABLE posts DROP COLUMN cover_ext")
+            db.execute("ALTER TABLE posts DROP COLUMN cover_ver")
+            db.execute("CREATE VIEW post_cards AS SELECT id FROM posts")
+        api.Community(clock=lambda: self.now)
+        self.assertEqual(self.request("GET", "/posts")["posts"][0]["cover_url"], "")
+        pid = self.post(owner, "新帖", cover_b64="data:image/png;base64," + self.cover_png)["id"]
+        url = f"{api.PREFIX}/cover/{pid}?v={self.now}"
+        for path in ("/posts", "/posts?tab=hot", "/leaderboard?period=week", "/leaderboard?period=month"):
+            data = self.request("GET", path)
+            post = next(p for p in data.get("posts", data.get("top_posts")) if p["id"] == pid)
+            self.assertEqual(post["cover_url"], url)
+            self.assertNotIn("cover_ext", post)
+        raw = base64.b64decode(self.cover_png)
+        self.check_cover(url, raw)
+        self.assertEqual(self.request("GET", "/admin/data" + self.admin + "&section=posts")["items"][0]["cover_url"], url)
+        self.action("hide", post_id=pid, enabled=True)
+        self.request("GET", f"/cover/{pid}", expected=404)
+        self.request("GET", f"/admin/cover/{pid}", expected=403)
+        self.check_cover(f"{api.PREFIX}/admin/cover/{pid}", raw, admin=True)
+        self.action("hide", post_id=pid, enabled=False)
+        self.check_cover(url, raw)
+
+    def test_cover_restrictions_and_transaction_cleanup(self):
+        owner = self.register("图片安全")
+        for invalid in ("!bad", "data:image/webp;base64," + self.cover_png,
+                        base64.b64encode(b"<svg onload='alert(1)'/>").decode(),
+                        base64.b64encode(b"\xff\xd8\xff" + bytes(api.MAX_COVER - 2)).decode()):
+            self.post(owner, cover_b64=invalid, expected=400)
+        self.post(owner, cover_b64="A" * api.MAX_POST_BODY, expected=413)
+        self.request("GET", "/cover/../admin_token.txt", expected=400)
+        self.request("GET", "/cover/0", expected=400)
+        with self.app.transaction(True) as db:
+            db.execute("""CREATE TRIGGER fail_cover BEFORE INSERT ON post_tags
+                BEGIN SELECT RAISE(ABORT,'forced tag failure'); END""")
+        self.post(owner, cover_b64=self.cover_png, expected=503)
+        self.assertFalse(list(self.app.covers.iterdir()))
+        self.assertFalse(self.request("GET", "/posts")["posts"])
+        with self.app.transaction(True) as db:
+            db.execute("DROP TRIGGER fail_cover")
+        raw = b"\xff\xd8\xff" + bytes(api.MAX_COVER - 3)
+        pid = self.post(owner, cover_b64=base64.b64encode(raw).decode())["id"]
+        self.check_cover(f"{api.PREFIX}/cover/{pid}", raw, "image/jpeg")
+        with self.app.transaction(True) as db:
+            db.execute("UPDATE posts SET cover_ext=? WHERE id=?", ("../../admin_token.txt", pid))
+        self.request("GET", f"/cover/{pid}", expected=404)
+
+    def test_cover_cleanup_on_all_delete_paths(self):
+        owner, reader = self.register("投稿作者"), self.register("普通听众")
+        for mode in ("owner", "admin", "report"):
+            pid = self.post(owner, mode, cover_b64=self.cover_png)["id"]
+            path = self.app.covers / f"p_{pid}.png"
+            self.request("DELETE", f"/posts/{pid}", token=reader["token"], expected=403)
+            self.assertTrue(path.is_file())
+            if mode == "owner":
+                self.request("DELETE", f"/posts/{pid}", token=owner["token"])
+            elif mode == "admin":
+                self.action("delete_post", post_id=pid)
+            else:
+                rid = self.request("POST", "/reports", dict(target_type="post", target_id=pid,
+                                   reason="封面不合适"), reader["token"])["id"]
+                self.action("resolve_report", report_id=rid, resolution="delete")
+            self.assertFalse(path.exists())
+            self.request("GET", f"/cover/{pid}", expected=404)
+
     def test_avatar_migration_and_public_cards(self):
         user = self.register("旧版乐友")
         token = user["token"]
@@ -352,7 +438,7 @@ class CommunityTests(unittest.TestCase):
         self.request("GET", f"/avatar/{uid}", expected=404)
 
     def test_headers_limits_and_window_expiry(self):
-        self.request("POST", "/posts", {"comment": "X" * 32768}, expected=413)
+        self.request("POST", "/posts/1/comments", {"content": "X" * api.MAX_BODY}, expected=413)
         self.request("GET", "/posts?page=-1", expected=400)
         self.request("GET", "/posts?q=%27%20OR%201%3D1")
         self.request("GET", "/posts/999/comments", expected=404)

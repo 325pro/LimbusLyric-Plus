@@ -1,23 +1,32 @@
 {
-  "latestVersion": "1.6.0",
-  "latestVersionCode": 10,
+  "latestVersion": "1.6.1",
+  "latestVersionCode": 11,
   "releasedAt": "2026-12-24",
   "releasePage": "https://aiwuxian.cc/app/",
   "packages": {
     "release": {
       "certSha256": "D8FE3F072E63FBD1F0FEA7583FC25E75A5BDE793C392D4B52CE09C09503E885C",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.0_install.apk",
-      "sha256": "979FB4C823ADF648970CDCCBF55045FEACB63F02105931007E05B8287BEA321A",
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.1_install.apk",
+      "sha256": "22BBD108F7D633B6B8E5396311F5F24AD9816F4A31D4272C9390CD507D6E1596",
       "sizeBytes": 11945617
     },
     "legacy": {
       "certSha256": "02FAD9664C88DD8CEF9D2372D53DAFF95F6A1A170186613454975350154A3FF9",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.0_update.apk",
-      "sha256": "1FCE3DBF38D870EE0CE7E8D9CD80A8DB763D5A1670FB331BDF0972FCE2862023",
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.1_update.apk",
+      "sha256": "E834829936AB29A4800981F36CD866520FA436D3EC71CC66CFC40F3D90E7761D",
       "sizeBytes": 11945617
     }
   },
   "changelog": [
+    {
+      "version": "1.6.1",
+      "date": "2026-12-24",
+      "title": "乐友广场唱片颜值重构、专辑封面与原生「一键收听」直达播放",
+      "notes": [
+        "新增原生「▶ 一键收听」音乐 App 唤起桥接（含 Android 11+ 包可见性声明）：自动检测手机已安装的网易云、QQ 音乐、酷狗或 Spotify 并解析精确曲目 ID，点一下即直达单曲播放并联动悬浮提词；",
+        "放行广场专辑封面安全加载通道，配合乐友广场插件 v1.1.0 支持上传/展示专辑封面、官网同款可视化预设与自定义标签点选，以及暗夜唱片质感卡片重构。"
+      ]
+    },
     {
       "version": "1.6.0",
       "date": "2026-12-24",

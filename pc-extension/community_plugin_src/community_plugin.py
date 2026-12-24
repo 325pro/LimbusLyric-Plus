@@ -9,11 +9,17 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
-_HOST = _window = None
+_HISTORY = _HOST = _window = None
+_DarkDialog = None
+USER_AGENT = 'LimbusLyric-Community-PC/1.1.0'
 PLATFORMS = ('网易云音乐', 'QQ音乐', '酷狗音乐', 'SPlayer-Next', 'Spotify', 'Apple Music', '其他')
+PLAYER_PREFS = ('自动匹配', '网易云音乐', 'QQ音乐', '酷狗音乐', 'Spotify', '网页直达')
+PRESET_TAGS = ('燃曲', '治愈', '日语', '二次元', '纯音乐', '深夜', '怀旧', '欧美')
+ALLOWED_SCHEMES = frozenset(('https', 'orpheus', 'qqmusic', 'kugou', 'spotify'))
 BADGES = {
     'prism': ('#ff9cae', '#ffe4a1', '#92ffe0', '#a8c6ff', '#efacff', '#ff9cae'),
     'mythic': ('#df9347', '#fff5bd', '#f4be61'),
@@ -23,29 +29,173 @@ BADGES = {
     'rose': ('#dd8aa4', '#ffdae0', '#f3a8b0'),
     'gold': ('#f7c455', '#fff1a5', '#f1b750'),
 }
+TAG_COLORS = (
+    ('#4a2438', '#ffb9c8'),
+    ('#3e2b47', '#d9b6ff'),
+    ('#243f42', '#9ee7d2'),
+    ('#46332a', '#ffd2a1'),
+    ('#3a334f', '#bcc8ff'),
+    ('#4a2a2f', '#ffb1a8'),
+)
 STYLE = """
-QDialog { background: #17131d; }
-QWidget { color: #f9edf1; font: 14px 'Microsoft YaHei UI'; }
-QScrollArea, QScrollArea QWidget#paper { background:transparent; border:0; }
-QFrame#card { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #30222e,stop:1 #221f32);
- border:1px solid #513546; border-radius:14px; }
-QLabel {background: transparent; border:0;}
-QLabel#title {font-size:22px; font-weight:bold; color:#ffe4d9;}
-QLabel#song {font-size:19px; font-weight:bold; color:#fff3ed;}
-QLabel#quiet {color:#c3b2c9; font-size:13px;}
-QLabel#tag {background:#483144; border-radius:7px; padding:4px 8px; color:#ffc3cd;}
-QLabel#quote {background:#211a27; border-left:3px solid #ed91aa; padding:10px; color:#f7cedf;}
-QLabel#notice {color:#ffcdad; padding:3px;}
-QLineEdit, QPlainTextEdit, QComboBox, QAbstractItemView { background:#191520; border:1px solid #583d55;
- padding:7px; border-radius:7px; selection-background-color:#834765; }
-QPushButton {background:#392a3e; border:1px solid #60415d; padding:6px 11px; border-radius:8px;}
-QPushButton:hover {border-color:#ea99b3; background:#513446;}
-QPushButton#primary, QPushButton:checked {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,
- stop:0 #b04365,stop:1 #834696); color:white; border:1px solid #f3a5ba; font-weight:bold;}
-QPushButton#primary:hover {background:#b74670;}
-QPushButton:disabled {color:#af96a9; background:#382e3b;}
-QScrollBar:vertical {width:10px; background:transparent;}
-QScrollBar::handle:vertical {background:#80526b; min-height:30px; border-radius:4px;}
+QDialog { background: #120f19; }
+QWidget { color: #f6edf2; font: 14px 'Microsoft YaHei UI'; }
+QScrollArea, QScrollArea QWidget#paper { background: transparent; border: 0; }
+QFrame#hero {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+        stop:0 #231628, stop:0.55 #2d1b32, stop:1 #1a1829);
+    border: 1px solid rgba(227,167,179,82); border-radius: 18px;
+}
+QLabel#heroTitle { font-size: 22px; font-weight: bold; color: #fff4f2; }
+QLabel#heroSub { font-size: 12px; color: #c9b5c8; }
+QPushButton#heroPrimary {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #f9c6cf, stop:0.55 #e3a7b3, stop:1 #c5a6ff);
+    color: #24101d; border: 1px solid rgba(255,235,240,180); border-radius: 14px;
+    padding: 9px 18px; font-weight: bold; font-size: 14px;
+}
+QPushButton#heroPrimary:hover {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #ffd6de, stop:0.55 #efb7c3, stop:1 #d3baff);
+    border-color: #fff4f8;
+}
+QPushButton#heroPrimary:pressed { background: #d492a1; }
+QFrame#profileStrip {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1d1626, stop:1 #181422);
+    border: 1px solid rgba(235,222,255,30); border-radius: 14px;
+}
+QFrame#card {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+        stop:0 #221a2b, stop:0.55 #1d1828, stop:1 #181523);
+    border: 1px solid rgba(235,222,255,34); border-radius: 16px;
+}
+QFrame#card:hover {
+    border: 1px solid rgba(227,167,179,130);
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+        stop:0 #271d30, stop:0.55 #211a2e, stop:1 #1b1728);
+}
+QFrame#track {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #181322, stop:1 #1f172b);
+    border: 1px solid rgba(227,167,179,52); border-radius: 13px;
+}
+QFrame#divider {
+    background: rgba(255,255,255,16); max-height: 1px; min-height: 1px; border: 0;
+}
+QLabel { background: transparent; border: 0; }
+QLabel#title { font-size: 20px; font-weight: bold; color: #fff2ef; }
+QLabel#song { font-size: 18px; font-weight: bold; color: #fff6f2; }
+QLabel#author { font-size: 14px; font-weight: bold; color: #f8ecf1; }
+QLabel#admin {
+    background: rgba(227,167,179,38); color: #ffd4de; border: 1px solid rgba(227,167,179,90);
+    border-radius: 7px; padding: 1px 7px; font-size: 11px; font-weight: bold;
+}
+QLabel#quiet { color: #b2a5ba; font-size: 12px; }
+QLabel#tag {
+    background: rgba(227,167,179,34); border: 1px solid rgba(227,167,179,78); border-radius: 8px;
+    padding: 2px 8px; color: #ffc8d4; font-size: 12px; font-weight: bold;
+}
+QLabel#platform {
+    background: rgba(197,166,255,26); color: #dccaff; border: 1px solid rgba(197,166,255,68);
+    border-radius: 8px; padding: 2px 8px; font-size: 11px;
+}
+QLabel#client {
+    background: rgba(255,255,255,10); color: #a79ab2; border: 1px solid rgba(255,255,255,18);
+    border-radius: 7px; padding: 2px 7px; font-size: 11px;
+}
+QLabel#quote {
+    background: rgba(227,167,179,16);
+    border-left: 3px solid #e3a7b3; border-radius: 8px;
+    padding: 9px 13px; color: #f3cdd8; font-size: 13px;
+}
+QLabel#notice { color: #ffcfad; font-size: 13px; padding: 2px; }
+QLabel#coverPreview {
+    background: #171220; border: 1px solid rgba(227,167,179,72); border-radius: 12px;
+}
+QLineEdit, QPlainTextEdit, QComboBox, QAbstractItemView {
+    background: #16121f; border: 1px solid rgba(235,222,255,44);
+    padding: 7px 11px; border-radius: 10px; selection-background-color: #7d4563;
+}
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
+    border-color: #e3a7b3;
+}
+QLineEdit#search { border-radius: 15px; padding: 7px 14px; }
+QComboBox#prefs { border-radius: 12px; padding: 5px 10px; font-size: 13px; }
+QPushButton {
+    background: rgba(255,255,255,14); border: 1px solid rgba(235,222,255,36);
+    padding: 6px 12px; border-radius: 10px;
+}
+QPushButton:hover { border-color: rgba(227,167,179,140); background: rgba(227,167,179,34); }
+QPushButton:pressed { background: rgba(227,167,179,52); }
+QPushButton#primary, QPushButton:checked {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #c86481, stop:1 #8d62b5); color: #fff;
+    border: 1px solid rgba(255,214,226,150); font-weight: bold;
+}
+QPushButton#primary:hover { background: #d4728e; }
+QPushButton#pill {
+    background: rgba(255,255,255,12); border: 1px solid rgba(235,222,255,32);
+    border-radius: 13px; padding: 5px 12px; font-size: 12px; color: #eee3ea;
+}
+QPushButton#pill:hover { border-color: rgba(227,167,179,140); background: rgba(227,167,179,32); }
+QPushButton#tab {
+    background: rgba(255,255,255,10); border: 1px solid rgba(235,222,255,26);
+    border-radius: 14px; padding: 6px 13px; font-size: 13px; color: #d7cbd8;
+}
+QPushButton#tab:hover { border-color: rgba(227,167,179,120); color: #fff; background: rgba(227,167,179,28); }
+QPushButton#tab:checked {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #cf6886, stop:1 #9567bd);
+    border: 1px solid rgba(255,215,228,175); color: #fff; font-weight: bold;
+}
+QPushButton#listen {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #ffb682, stop:0.52 #f58c9b, stop:1 #de6aa1);
+    color: #260d1b; border: 1px solid rgba(255,228,220,190); border-radius: 17px;
+    padding: 7px 15px; font-weight: bold; font-size: 13px;
+}
+QPushButton#listen:hover {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #ffc599, stop:0.52 #ff9eab, stop:1 #ea7ab0);
+    border-color: #fff4ef;
+}
+QPushButton#listen:disabled {
+    background: #3d2c3a; color: #bfa7b6; border-color: #5b4154;
+}
+QPushButton#action {
+    background: transparent; border: 1px solid rgba(255,255,255,16);
+    border-radius: 10px; padding: 4px 11px; font-size: 12px; color: #cbbdcd;
+}
+QPushButton#action:hover { border-color: rgba(227,167,179,120); background: rgba(227,167,179,24); color: #fff; }
+QPushButton#action:checked {
+    background: rgba(227,104,136,52); border-color: rgba(255,180,200,150); color: #ffe0ea; font-weight: bold;
+}
+QPushButton#tagToggle {
+    background: rgba(255,255,255,10); border: 1px solid rgba(235,222,255,34);
+    border-radius: 12px; padding: 5px 10px; font-size: 12px; color: #e2ceda;
+}
+QPushButton#tagToggle:hover { border-color: #e3a7b3; background: rgba(227,167,179,26); }
+QPushButton#tagToggle:checked {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #c45e80, stop:1 #875db4);
+    border: 1px solid #ffc7d6; color: #fff; font-weight: bold;
+}
+QPushButton#tagChip {
+    background: rgba(227,167,179,38); border: 1px solid rgba(227,167,179,110);
+    border-radius: 11px; padding: 4px 10px; font-size: 12px; color: #ffd4df;
+}
+QPushButton#tagChip:hover { border-color: #ffe0e9; background: rgba(227,167,179,60); }
+QPushButton:disabled { color: #8c7b8d; background: rgba(255,255,255,8); border-color: rgba(255,255,255,12); }
+QMenu {
+    background: #1c1525; border: 1px solid rgba(227,167,179,86);
+    padding: 5px; border-radius: 10px;
+}
+QMenu::item { padding: 6px 18px; border-radius: 6px; }
+QMenu::item:selected { background: rgba(227,167,179,44); }
+QMenu::separator { height: 1px; background: rgba(255,255,255,18); margin: 4px 8px; }
+QScrollBar:vertical { width: 8px; background: transparent; margin: 2px 0; }
+QScrollBar::handle:vertical { background: rgba(227,167,179,88); min-height: 36px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: rgba(227,167,179,145); }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 """
 
 
@@ -109,12 +259,35 @@ def _session(path, token=None):
         Path(tmp).unlink(missing_ok=True)
 
 
+def _enable_dark_titlebar(dialog):
+    """Enable the native immersive dark title bar on Windows; never fatal on other hosts."""
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        hwnd = int(dialog.winId())
+        dwm = ctypes.windll.dwmapi
+        value = ctypes.c_int(1)
+        for attribute in (20, 19):
+            try:
+                result = dwm.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), ctypes.c_uint(attribute),
+                    ctypes.byref(value), ctypes.sizeof(value))
+                if result == 0:
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        return False
+    return False
+
+
 def _request(results, serial, base, method, path, payload, token):
     """The worker owns only plain data. No widget access, even during shutdown."""
     status = 0
     try:
         import requests
-        headers = {'User-Agent': 'LimbusLyric-Community-PC/1.0.0'}
+        headers = {'User-Agent': USER_AGENT}
         if token:
             headers['Authorization'] = 'Bearer ' + token
         with requests.request(method, base + path, json=payload, headers=headers,
@@ -193,7 +366,11 @@ def _label(box, text, style='', wrap=True):
     label.setObjectName(style)
     label.setWordWrap(wrap)
     label.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
-    box.addWidget(label)
+    if style in ('tag', 'platform', 'client', 'admin'):
+        label.setSizePolicy(W.QSizePolicy.Maximum, W.QSizePolicy.Fixed)
+        box.addWidget(label, 0, C.Qt.AlignVCenter)
+    else:
+        box.addWidget(label)
     return label
 
 
@@ -201,23 +378,45 @@ def _badge(row, title):
     if title:
         colors = BADGES.get(title['style'], BADGES['rose'])
         stops = ','.join('stop:%.3f %s' % (i / (len(colors) - 1), color) for i, color in enumerate(colors))
-        label = _label(row, title['icon'] + ' ' + title['name'])
-        label.setStyleSheet('color:#250f25; font-weight:bold; border-radius:9px; padding:4px 9px;'
+        label = _label(row, title['icon'] + ' ' + title['name'], wrap=False)
+        label.setSizePolicy(W.QSizePolicy.Maximum, W.QSizePolicy.Fixed)
+        label.setStyleSheet('color:#250f25; font-weight:bold; font-size:12px; border-radius:10px; padding:4px 10px;'
+                            'border:1px solid rgba(255,240,245,150);'
                             'background:qlineargradient(x1:0,y1:0,x2:1,y2:0,' + stops + ');')
+        row.setAlignment(label, C.Qt.AlignVCenter)
 
 
-def _fetch_avatar(results, base, path):
+def _tag_chip(row, tag, index=0):
+    background, foreground = TAG_COLORS[index % len(TAG_COLORS)]
+    label = _label(row, '#' + str(tag), wrap=False)
+    label.setStyleSheet('background:%s; color:%s; border:1px solid rgba(255,255,255,35);'
+                        'border-radius:9px; padding:2px 8px; font-size:12px;' % (background, foreground))
+    return label
+
+
+def _resource_url(base, path):
+    """Join a server-validated API-relative resource path without duplicating the API prefix."""
+    base = str(base).rstrip('/')
+    if path.startswith('/app/api/community/'):
+        prefix = '/app/api/community'
+        if base.endswith(prefix):
+            return base[:-len(prefix)] + path
+    return base + path
+
+
+def _fetch_image(results, base, path, limit):
     """Only fetch a validated resource under the API origin. Never send a session."""
     raw = b''
     try:
         import requests
-        with requests.get(base + path, timeout=(4, 8), stream=True, allow_redirects=False) as response:
+        with requests.get(_resource_url(base, path), timeout=(4, 8), stream=True,
+                          allow_redirects=False) as response:
             mime = response.headers.get('Content-Type', '').split(';')[0].strip()
             if response.status_code != 200 or mime not in ('image/png', 'image/jpeg', 'image/webp'):
                 return
             data = bytearray()
             for part in response.iter_content(16384):
-                if len(data) + len(part) > 128 * 1024:
+                if len(data) + len(part) > limit:
                     return
                 data.extend(part)
             raw = bytes(data)
@@ -225,6 +424,14 @@ def _fetch_avatar(results, base, path):
         pass
     finally:
         results.put((path, raw))
+
+
+def _fetch_avatar(results, base, path):
+    _fetch_image(results, base, path, 128 * 1024)
+
+
+def _fetch_cover(results, base, path):
+    _fetch_image(results, base, path, 256 * 1024)
 
 
 def _square(raw, side):
@@ -255,6 +462,116 @@ def _square(raw, side):
         raise ValueError('图片解码失败，请尝试 JPG 或 PNG 图片。')
     pic = G.QPixmap.fromImage(image).scaled(side, side, C.Qt.KeepAspectRatioByExpanding, C.Qt.SmoothTransformation)
     return pic.copy((pic.width() - side) // 2, (pic.height() - side) // 2, side, side)
+
+
+def _rounded_pixmap(pic, side, radius=None):
+    radius = max(2, side // 5) if radius is None else radius
+    result = G.QPixmap(side, side)
+    result.fill(C.Qt.transparent)
+    scaled = pic.scaled(side, side, C.Qt.KeepAspectRatioByExpanding, C.Qt.SmoothTransformation)
+    left = max(0, (scaled.width() - side) // 2)
+    top = max(0, (scaled.height() - side) // 2)
+    cropped = scaled.copy(left, top, side, side)
+    painter = G.QPainter(result)
+    try:
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setRenderHint(G.QPainter.SmoothPixmapTransform)
+        clip = G.QPainterPath()
+        clip.addRoundedRect(0, 0, side, side, radius, radius)
+        painter.setClipPath(clip)
+        painter.drawPixmap(0, 0, cropped)
+    finally:
+        painter.end()
+    return result
+
+
+def _vinyl_icon(side=64):
+    """Self-drawn polished midnight vinyl placeholder used until a cover is available."""
+    pix = G.QPixmap(side, side)
+    pix.fill(C.Qt.transparent)
+    painter = G.QPainter(pix)
+    try:
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setRenderHint(G.QPainter.SmoothPixmapTransform)
+        clip = G.QPainterPath()
+        clip.addRoundedRect(0, 0, side, side, max(4, side // 5), max(4, side // 5))
+        painter.setClipPath(clip)
+        backdrop = G.QLinearGradient(0, 0, side, side)
+        backdrop.setColorAt(0, G.QColor('#2a1d35'))
+        backdrop.setColorAt(1, G.QColor('#16111f'))
+        painter.fillRect(0, 0, side, side, G.QBrush(backdrop))
+        center = side / 2.0
+        radius = side * 0.39
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor('#0d0a13'))
+        painter.drawEllipse(C.QPointF(center, center), radius, radius)
+        ring_pen = G.QPen(G.QColor(118, 91, 125, 95))
+        ring_pen.setWidthF(max(1.0, side / 70.0))
+        painter.setPen(ring_pen)
+        painter.setBrush(C.Qt.NoBrush)
+        for factor in (0.84, 0.68, 0.52):
+            painter.drawEllipse(C.QPointF(center, center), radius * factor, radius * factor)
+        label_radius = side * 0.15
+        label_grad = G.QLinearGradient(center - label_radius, center - label_radius,
+                                       center + label_radius, center + label_radius)
+        label_grad.setColorAt(0, G.QColor('#ffd0b8'))
+        label_grad.setColorAt(0.5, G.QColor('#f193b0'))
+        label_grad.setColorAt(1, G.QColor('#a677dd'))
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QBrush(label_grad))
+        painter.drawEllipse(C.QPointF(center, center), label_radius, label_radius)
+        painter.setBrush(G.QColor('#191321'))
+        painter.drawEllipse(C.QPointF(center, center), side * 0.035, side * 0.035)
+        shine = G.QPen(G.QColor(255, 232, 244, 72))
+        shine.setWidthF(max(1.2, side / 42.0))
+        painter.setPen(shine)
+        painter.setBrush(C.Qt.NoBrush)
+        rect = C.QRectF(center - radius * 0.78, center - radius * 0.78, radius * 1.56, radius * 1.56)
+        painter.drawArc(rect, 205 * 16, 70 * 16)
+    finally:
+        painter.end()
+    return pix
+
+
+def _cover_placeholder(side=72):
+    pix = G.QPixmap(side, side)
+    pix.fill(C.Qt.transparent)
+    painter = G.QPainter(pix)
+    try:
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        clip = G.QPainterPath()
+        clip.addRoundedRect(0, 0, side, side, max(4, side // 5), max(4, side // 5))
+        painter.setClipPath(clip)
+        gradient = G.QLinearGradient(0, 0, side, side)
+        gradient.setColorAt(0, G.QColor('#33213d'))
+        gradient.setColorAt(1, G.QColor('#1b1628'))
+        painter.fillRect(0, 0, side, side, G.QBrush(gradient))
+        painter.setPen(G.QColor('#e8b6cb'))
+        font = painter.font()
+        font.setPixelSize(int(side * 0.42))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(pix.rect(), C.Qt.AlignCenter, '♪')
+    finally:
+        painter.end()
+    return pix
+
+
+def _encode_cover(pix):
+    for quality in (90, 82, 74, 66, 58, 50, 42, 34, 26, 20):
+        out = C.QBuffer()
+        out.open(C.QIODevice.WriteOnly)
+        if pix.save(out, 'JPEG', quality):
+            data = bytes(out.data())
+            if 0 < len(data) <= 140 * 1024:
+                return data
+    out = C.QBuffer()
+    out.open(C.QIODevice.WriteOnly)
+    if pix.save(out, 'PNG'):
+        data = bytes(out.data())
+        if 0 < len(data) <= 140 * 1024:
+            return data
+    raise ValueError('封面图片过大，请换一张更简洁的图片。')
 
 
 def _portrait(user, image):
@@ -306,10 +623,11 @@ def _author(view, box, author, prefix='', award=None):
 def _card(box):
     frame = W.QFrame()
     frame.setObjectName('card')
+    frame.setAttribute(C.Qt.WA_Hover, True)
     box.addWidget(frame)
     inner = W.QVBoxLayout(frame)
-    inner.setContentsMargins(16, 12, 16, 12)
-    inner.setSpacing(9)
+    inner.setContentsMargins(18, 14, 18, 14)
+    inner.setSpacing(10)
     return inner
 
 
@@ -339,55 +657,294 @@ def _scroll(box):
     page.setObjectName('paper')
     inner = W.QVBoxLayout(page)
     inner.setAlignment(C.Qt.AlignTop)
-    inner.setContentsMargins(0, 0, 6, 0)
-    inner.setSpacing(12)
+    inner.setContentsMargins(0, 0, 8, 0)
+    inner.setSpacing(14)
     area.setWidget(page)
     box.addWidget(area, 1)
     return area, inner
 
 
+# ---- One-click listen resolution -------------------------------------------------
+
+def _norm_text(value):
+    return re.sub(r'[\W_]+', '', str(value or '').casefold())
+
+
+def _song_score(title, artist, candidate_name, candidate_artists):
+    t, a = _norm_text(title), _norm_text(artist)
+    n = _norm_text(candidate_name)
+    names = [str(name) for name in (candidate_artists or []) if _norm_text(name)]
+    joined = _norm_text(' '.join(names))
+    score = 0.0
+    if t and n:
+        if t == n:
+            score += 100.0
+        elif t in n or n in t:
+            score += 55.0 + 20.0 * min(len(t), len(n)) / max(len(t), len(n))
+        else:
+            score += 35.0 * SequenceMatcher(None, t, n).ratio()
+    if a and joined:
+        if a == joined:
+            score += 45.0
+        elif a in joined or joined in a:
+            score += 32.0
+        else:
+            ratios = [SequenceMatcher(None, a, _norm_text(name)).ratio() for name in names]
+            score += 28.0 * (max(ratios) if ratios else SequenceMatcher(None, a, joined).ratio())
+    elif not a and t and n:
+        score += 5.0
+    return score
+
+
+def _protocol_installed(scheme):
+    if os.name != 'nt':
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, scheme + r'\shell\open\command') as key:
+            try:
+                command, _ = winreg.QueryValueEx(key, '')
+            except OSError:
+                command = ''
+            return bool(str(command or '').strip())
+    except Exception:
+        return False
+
+
+def _search_netease(query, title, artist):
+    try:
+        import requests
+        response = requests.get(
+            'https://music.163.com/api/search/get/web',
+            params={'s': query, 'type': 1, 'offset': 0, 'limit': 6},
+            headers={'Referer': 'https://music.163.com/', 'User-Agent': USER_AGENT},
+            timeout=3.5)
+        if response.status_code != 200:
+            return ''
+        data = response.json()
+        songs = (((data or {}).get('result') or {}).get('songs') or [])
+        best, best_score = '', -1.0
+        for song in songs:
+            if not isinstance(song, dict):
+                continue
+            ident = song.get('id')
+            if not isinstance(ident, (int, str)):
+                continue
+            artists = []
+            for entry in (song.get('artists') or song.get('ar') or []):
+                if isinstance(entry, dict):
+                    artists.append(entry.get('name') or '')
+                elif entry:
+                    artists.append(str(entry))
+            score = _song_score(title, artist, song.get('name') or song.get('title') or '', artists)
+            if score > best_score:
+                best, best_score = str(ident), score
+        if re.fullmatch(r'[0-9]{1,20}', best):
+            return best
+    except Exception:
+        return ''
+    return ''
+
+
+def _search_qq(query, title, artist):
+    try:
+        import requests
+        response = requests.get(
+            'https://c.y.qq.com/soso/fcgi-bin/client_search_cp',
+            params={'w': query, 'format': 'json', 'n': 6, 'p': 1},
+            headers={'Referer': 'https://y.qq.com/', 'User-Agent': USER_AGENT},
+            timeout=3.5)
+        if response.status_code != 200:
+            return ''
+        data = response.json()
+        songs = (((data or {}).get('data') or {}).get('song') or {}).get('list') or []
+        best, best_score = '', -1.0
+        for song in songs:
+            if not isinstance(song, dict):
+                continue
+            mid = song.get('songmid') or song.get('mid')
+            if not isinstance(mid, str):
+                continue
+            singers = []
+            for entry in (song.get('singer') or []):
+                if isinstance(entry, dict):
+                    singers.append(entry.get('name') or '')
+                elif entry:
+                    singers.append(str(entry))
+            score = _song_score(title, artist, song.get('songname') or song.get('title') or song.get('name') or '',
+                                singers)
+            if score > best_score:
+                best, best_score = mid, score
+        if re.fullmatch(r'[A-Za-z0-9]{1,40}', best):
+            return best
+    except Exception:
+        return ''
+    return ''
+
+
+def _web_search_url(platform, query):
+    if platform == 'qq':
+        return 'https://y.qq.com/n/ryqq/search?w=' + quote(query)
+    if platform == 'kugou':
+        return 'https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord=' + quote(query)
+    if platform == 'spotify':
+        return 'https://open.spotify.com/search/' + quote(query)
+    if platform == 'apple':
+        return 'https://music.apple.com/search?term=' + quote(query)
+    return 'https://music.163.com/#/search/m/?s=' + quote(query)
+
+
+def _resolve_song_url(title, artist, post_platform, pref_player):
+    """Resolve a whitelisted listen target without touching widgets (safe for worker threads)."""
+    title = str(title or '').strip()
+    artist = str(artist or '').strip()
+    query = (title + ' ' + artist).strip()
+    pref = pref_player if pref_player in PLAYER_PREFS else '自动匹配'
+    installed = {scheme: _protocol_installed(scheme)
+                 for scheme in ('orpheus', 'qqmusic', 'kugou', 'spotify')}
+    platform_map = {
+        '网易云音乐': 'netease', 'QQ音乐': 'qq', '酷狗音乐': 'kugou',
+        'Spotify': 'spotify', 'Apple Music': 'apple',
+    }
+    fallback_platform = platform_map.get(post_platform)
+    if not fallback_platform:
+        if installed['orpheus']:
+            fallback_platform = 'netease'
+        elif installed['qqmusic']:
+            fallback_platform = 'qq'
+        elif installed['kugou']:
+            fallback_platform = 'kugou'
+        elif installed['spotify']:
+            fallback_platform = 'spotify'
+        else:
+            fallback_platform = 'netease'
+    if pref == '网页直达':
+        return _web_search_url(fallback_platform, query), {
+            'netease': '网易云音乐', 'qq': 'QQ音乐', 'kugou': '酷狗音乐',
+            'spotify': 'Spotify', 'apple': 'Apple Music'
+        }.get(fallback_platform, '网易云音乐')
+    if pref == '自动匹配':
+        platform = fallback_platform
+    else:
+        platform = platform_map.get(pref, fallback_platform)
+    if platform == 'netease':
+        ident = _search_netease(query, title, artist)
+        if ident:
+            if installed['orpheus']:
+                return 'orpheus://song/' + ident, '网易云音乐'
+            return 'https://music.163.com/#/song?id=' + ident, '网易云音乐'
+        return 'https://music.163.com/#/search/m/?s=' + quote(query), '网易云音乐'
+    if platform == 'qq':
+        mid = _search_qq(query, title, artist)
+        if mid:
+            return 'https://y.qq.com/n/ryqq/songDetail/' + mid, 'QQ音乐'
+        return 'https://y.qq.com/n/ryqq/search?w=' + quote(query), 'QQ音乐'
+    if platform == 'kugou':
+        return ('https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord='
+                + quote(query)), '酷狗音乐'
+    if platform == 'spotify':
+        if installed['spotify']:
+            return 'spotify:search:' + quote(query), 'Spotify'
+        return 'https://open.spotify.com/search/' + quote(query), 'Spotify'
+    if platform == 'apple':
+        return 'https://music.apple.com/search?term=' + quote(query), 'Apple Music'
+    return 'https://music.163.com/#/search/m/?s=' + quote(query), '网易云音乐'
+
+
 class Plaza:
     def __init__(self, host):
+        global _HISTORY
         self.host = host
         self.path = Path(host['config_dir']) / 'session.json'
+        self.prefs_path = Path(host['config_dir']) / 'prefs.json'
         self.token = _session(self.path)
         self.profile = None
         self.results = queue.SimpleQueue()
         self.avatar_cache = OrderedDict()
         self.avatar_pending = {}
         self.avatar_results = queue.SimpleQueue()
+        self.cover_cache = OrderedDict()
+        self.cover_pending = {}
+        self.cover_results = queue.SimpleQueue()
+        self.listen_results = queue.SimpleQueue()
+        self.listen_inflight = 0
         self.avatar_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix='CommunityAvatar')
         self.pending = {}
         self.inflight = set()
         self.closed = False
         self.serial = self.tab = 0
-        self.dialog = W.QDialog()
+        self.dialog = _DarkDialog()
         self.dialog.setWindowTitle('巴士乐友广场')
+        self.dialog.setWindowFlags(
+            C.Qt.Window | C.Qt.WindowTitleHint | C.Qt.WindowMinimizeButtonHint |
+            C.Qt.WindowMaximizeButtonHint | C.Qt.WindowCloseButtonHint)
         self.dialog.setAttribute(C.Qt.WA_DeleteOnClose)
         self.dialog.setStyleSheet(STYLE)
-        self.dialog.resize(898, 678)
+        self.dialog.resize(880, 700)
+        self.dialog.setMinimumSize(760, 560)
         self.dialog.finished.connect(self.shutdown)
         self.timer = C.QTimer(self.dialog)
         self.timer.timeout.connect(self.poll)
         self.avatar_timer = C.QTimer(self.dialog)
         self.avatar_timer.timeout.connect(self.poll_avatars)
+        self.listen_timer = C.QTimer(self.dialog)
+        self.listen_timer.timeout.connect(self.poll_listen)
+        _HISTORY = self
         box = W.QVBoxLayout(self.dialog)
-        box.setContentsMargins(18, 15, 18, 12)
-        box.setSpacing(12)
-        header = _row(box)
-        _label(header, '♫  巴士乐友广场', 'title', False)
-        header.addStretch()
-        self.account = _row(box)
-        self.button(header, '＋ 发布推歌', self.publish, True)
+        box.setContentsMargins(22, 18, 22, 14)
+        box.setSpacing(14)
+
+        hero = W.QFrame()
+        hero.setObjectName('hero')
+        box.addWidget(hero)
+        hero_row = W.QHBoxLayout(hero)
+        hero_row.setContentsMargins(24, 18, 24, 18)
+        hero_row.setSpacing(16)
+        hero_text = W.QVBoxLayout()
+        hero_text.setSpacing(4)
+        _label(hero_text, '✦ 巴士乐友广场', 'heroTitle', False)
+        _label(hero_text, '发现好歌 · 一键直达收听 · 周/月榜头衔', 'heroSub', False)
+        hero_row.addLayout(hero_text)
+        hero_row.addStretch()
+        publish_btn = self.button(hero_row, '✦ 发布推歌', self.publish, True)
+        publish_btn.setObjectName('heroPrimary')
+
+        self.account_card = W.QFrame()
+        self.account_card.setObjectName('profileStrip')
+        box.addWidget(self.account_card)
+        self.account = W.QHBoxLayout(self.account_card)
+        self.account.setContentsMargins(14, 8, 14, 8)
+        self.account.setSpacing(10)
+
         filters = _row(box)
         self.tabs = []
         for index, title in enumerate(('最新推荐', '热门推歌', '🏆 周榜', '👑 月榜')):
             btn = self.button(filters, title, lambda i=index: self.feed(i))
             btn.setCheckable(True)
+            btn.setObjectName('tab')
             self.tabs.append(btn)
         self.search = _input(filters, '搜索歌曲 / 歌手 / 标签', 100)
+        self.search.setObjectName('search')
+        self.search.setMinimumWidth(160)
         self.search.returnPressed.connect(self.guard(self.feed))
-        self.button(filters, '搜索 / 刷新', self.feed)
+        filters.setStretchFactor(self.search, 1)
+        search_btn = self.button(filters, '搜索', self.feed)
+        search_btn.setObjectName('pill')
+        refresh_btn = self.button(filters, '↻', self.feed)
+        refresh_btn.setObjectName('pill')
+        refresh_btn.setToolTip('刷新广场')
+        _label(filters, '收听', 'quiet', False)
+        self.prefs_combo = W.QComboBox()
+        self.prefs_combo.addItems(PLAYER_PREFS)
+        self.prefs_combo.setObjectName('prefs')
+        self.prefs_combo.setMaximumWidth(122)
+        self.prefs_combo.setToolTip('点击「▶ 一键收听」时优先使用的播放器')
+        preferred = self.load_prefs()
+        self.prefs_combo.setCurrentText(preferred)
+        self.prefs_combo.currentTextChanged.connect(
+            self.guard(lambda: self.save_prefs(self.prefs_combo.currentText())))
+        filters.addWidget(self.prefs_combo)
+
         self.area, self.listing = _scroll(box)
         footer = _row(box)
         self.notice = _label(footer, '', 'notice')
@@ -402,22 +959,56 @@ class Plaza:
         else:
             self.feed()
 
+    def load_prefs(self):
+        try:
+            obj = json.loads(self.prefs_path.read_text(encoding='utf-8'))
+            player = obj.get('player') if isinstance(obj, dict) else ''
+        except (OSError, ValueError, TypeError):
+            player = ''
+        return player if player in PLAYER_PREFS else '自动匹配'
+
+    def save_prefs(self, player):
+        if player not in PLAYER_PREFS:
+            player = '自动匹配'
+        try:
+            self.prefs_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=str(self.prefs_path.parent))
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as out:
+                    json.dump({'player': player}, out, ensure_ascii=False)
+                os.replace(tmp, self.prefs_path)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+        except OSError:
+            self.notice.setText('收听偏好未能保存，本次仍会生效。')
+
     def restored(self, profile):
         self.account_bar(profile)
         self.feed()
 
     def shutdown(self, *_):
-        global _window
+        global _window, _HISTORY
         self.closed = True
         self.timer.stop()
         self.avatar_timer.stop()
+        self.listen_timer.stop()
         self.avatar_pool.shutdown(wait=False, cancel_futures=True)
         self.avatar_pending.clear()
         self.avatar_cache.clear()
+        self.cover_pending.clear()
+        self.cover_cache.clear()
         self.pending.clear()
+        self.listen_inflight = 0
+        while True:
+            try:
+                self.listen_results.get_nowait()
+            except queue.Empty:
+                break
         self.token = ''
         if _window is self:
             _window = None
+        if _HISTORY is self:
+            _HISTORY = None
 
     def guard(self, fn):
         def guarded(*_):
@@ -436,11 +1027,18 @@ class Plaza:
         box.addWidget(btn)
         return btn
 
+    def pill(self, box, title, fn):
+        btn = self.button(box, title, fn)
+        btn.setObjectName('pill')
+        return btn
+
     def popup(self, title, width=440, height=285, parent=None):
-        dlg = W.QDialog(parent or self.dialog)
+        dlg = _DarkDialog(parent or self.dialog)
         dlg.setAttribute(C.Qt.WA_DeleteOnClose)
+        dlg.setWindowFlags(C.Qt.Dialog | C.Qt.WindowTitleHint | C.Qt.WindowCloseButtonHint)
         dlg.setWindowModality(C.Qt.WindowModal)
         dlg.setWindowTitle(title)
+        dlg.setStyleSheet(STYLE)
         dlg.resize(width, height)
         outer = W.QVBoxLayout(dlg)
         outer.setContentsMargins(18, 16, 18, 16)
@@ -530,6 +1128,55 @@ class Plaza:
                 self.avatar_pending[path].append((label, user))
         label.setPixmap(_portrait(user, image))
 
+    @staticmethod
+    def _cover_path(raw, base):
+        if not isinstance(raw, str):
+            return ''
+        raw = raw.strip()
+        if not raw:
+            return ''
+        if raw.startswith('http://') or raw.startswith('https://'):
+            parts = urlsplit(raw)
+            base_parts = urlsplit(str(base))
+            if parts.scheme != 'https' or parts.netloc.lower() != base_parts.netloc.lower():
+                return ''
+            raw = parts.path + ('?' + parts.query if parts.query else '')
+        if not raw.startswith('/'):
+            return ''
+        if not raw.startswith('/app/api/community/'):
+            raw = '/app/api/community' + raw
+        pattern = (r'^/app/api/community/[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*'
+                   r'(?:/[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*){0,6}'
+                   r'(?:\?[A-Za-z0-9_.=&%-]{1,80})?$')
+        return raw if re.fullmatch(pattern, raw) else ''
+
+    def cover(self, row, post, side=64):
+        holder = W.QLabel()
+        holder.setFixedSize(side, side)
+        holder.setAlignment(C.Qt.AlignCenter)
+        row.addWidget(holder)
+        raw = post.get('cover_url') or ''
+        path = self._cover_path(raw, self.host['api_base'])
+        expiry, image = self.cover_cache.get(path, (0, None))
+        if path and expiry > time.monotonic():
+            self.cover_cache.move_to_end(path)
+        elif path and not self.closed:
+            image = None
+            if path not in self.cover_pending and len(self.cover_pending) < 96:
+                self.cover_pending[path] = []
+                self.avatar_pool.submit(_fetch_cover, self.cover_results, self.host['api_base'], path)
+                if not self.avatar_timer.isActive():
+                    self.avatar_timer.start(90)
+            if path in self.cover_pending:
+                self.cover_pending[path].append((holder, side))
+        if image is None:
+            holder.setPixmap(_vinyl_icon(side))
+        elif side == 64:
+            holder.setPixmap(image)
+        else:
+            holder.setPixmap(image.scaled(side, side, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation))
+        return holder
+
     def poll_avatars(self):
         while True:
             try:
@@ -548,8 +1195,102 @@ class Plaza:
                     label.setPixmap(_portrait(user, image))
                 except RuntimeError:
                     pass  # The user has already switched pages.
-        if not self.avatar_pending:
+        while True:
+            try:
+                path, raw = self.cover_results.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                image = _rounded_pixmap(_square(raw, 64), 64, 12)
+            except Exception:
+                image = None
+            self.cover_cache[path] = (time.monotonic() + (300 if image is not None else 20), image)
+            if len(self.cover_cache) > 96:
+                self.cover_cache.popitem(last=False)
+            for label, side in self.cover_pending.pop(path, []):
+                try:
+                    if image is None:
+                        label.setPixmap(_vinyl_icon(side))
+                    elif side == 64:
+                        label.setPixmap(image)
+                    else:
+                        label.setPixmap(image.scaled(side, side, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation))
+                except RuntimeError:
+                    pass
+        if not self.avatar_pending and not self.cover_pending:
             self.avatar_timer.stop()
+
+    def poll_listen(self):
+        while True:
+            try:
+                button, title, url, label = self.listen_results.get_nowait()
+            except queue.Empty:
+                break
+            self.listen_inflight = max(0, self.listen_inflight - 1)
+            if button is not None:
+                try:
+                    button.setText('▶ 一键收听')
+                    button.setEnabled(True)
+                except RuntimeError:
+                    pass
+            if self.closed:
+                continue
+            opened = False
+            scheme = ''
+            try:
+                qurl = C.QUrl(str(url))
+                scheme = qurl.scheme().lower()
+                if scheme in ALLOWED_SCHEMES and qurl.isValid() and not qurl.isEmpty():
+                    opened = bool(G.QDesktopServices.openUrl(qurl))
+            except Exception:
+                opened = False
+            if opened:
+                if scheme == 'https':
+                    self.notice.setText('已打开%s查找《%s》' % (label, title))
+                else:
+                    self.notice.setText('已唤起%s打开《%s》' % (label, title))
+            else:
+                self.notice.setText('未能打开播放器或网页，请稍后再试。')
+        if self.listen_inflight <= 0:
+            self.listen_timer.stop()
+
+    def _resolve_and_open_song(self, title, artist, post_platform, pref_player, button=None):
+        if self.closed:
+            return
+        if button is not None:
+            try:
+                button.setEnabled(False)
+                button.setText('查找中…')
+            except RuntimeError:
+                button = None
+        self.listen_inflight += 1
+
+        def worker():
+            try:
+                url, label = _resolve_song_url(title, artist, post_platform, pref_player)
+            except Exception:
+                url, label = '', ''
+            self.listen_results.put((button, title, url, label))
+
+        threading.Thread(target=worker, daemon=True, name='CommunityListen').start()
+        if not self.listen_timer.isActive():
+            self.listen_timer.start(75)
+
+    def listen_button(self, post):
+        btn = W.QPushButton('▶ 一键收听')
+        btn.setObjectName('listen')
+        btn.setMinimumWidth(112)
+        btn.setFixedHeight(36)
+        btn.setCursor(C.Qt.PointingHandCursor)
+
+        def trigger():
+            pref = self.prefs_combo.currentText() if getattr(self, 'prefs_combo', None) is not None else '自动匹配'
+            self._resolve_and_open_song(
+                post.get('song_title') or post.get('title') or '',
+                post.get('artist') or '', post.get('platform') or '', pref, button=btn)
+
+        btn.clicked.connect(self.guard(trigger))
+        return btn
 
     def change_avatar(self, reset=False):
         if 'avatar' in self.pending:
@@ -579,34 +1320,57 @@ class Plaza:
             self.feed(page=self.page)
         self.call('/me/avatar', saved, data, method='DELETE' if reset else 'POST', key='avatar')
 
+    def title_menu(self, anchor, profile):
+        menu = W.QMenu(self.dialog)
+        current = (profile.get('current_title') or (profile.get('user') or {}).get('title') or {}).get('id')
+        clear_action = menu.addAction('不佩戴头衔')
+        clear_action.setCheckable(True)
+        clear_action.setChecked(not current)
+        clear_action.triggered.connect(self.guard(lambda: self.equip(None)))
+        titles = profile.get('titles') or []
+        if titles:
+            menu.addSeparator()
+        for title in titles:
+            action = menu.addAction((title.get('icon') or '') + ' ' + str(title.get('name') or ''))
+            action.setCheckable(True)
+            action.setChecked(title.get('id') == current)
+            action.triggered.connect(self.guard(lambda tid=title.get('id'): self.equip(tid)))
+        menu.exec_(anchor.mapToGlobal(C.QPoint(0, anchor.height() + 4)))
+
     def account_bar(self, profile=None):
         self.profile = profile
         _clear(self.account)
         if profile:
             user = profile['user']
             self.avatar(self.account, user)
-            name = _label(self.account, user['display_name'])
-            name.setToolTip('@' + user['username'])
-            _badge(self.account, profile.get('current_title'))
-            titles = W.QComboBox()
-            titles.setMaximumWidth(170)
-            titles.addItem('不佩戴头衔', None)
-            for title in profile['titles']:
-                titles.addItem(title['icon'] + ' ' + title['name'], title['id'])
-            titles.setCurrentIndex(max(0, titles.findData((user.get('title') or {}).get('id'))))
-            titles.activated.connect(self.guard(lambda: self.equip(titles.currentData())))
-            self.account.addWidget(titles)
+            name_box = W.QVBoxLayout()
+            name_box.setSpacing(1)
+            name_line = W.QHBoxLayout()
+            name_line.setSpacing(6)
+            name = _label(name_line, user['display_name'], 'author', False)
+            name.setToolTip('@' + user.get('username', ''))
+            if user.get('is_admin'):
+                _label(name_line, '管理员', 'admin', False)
+            name_box.addLayout(name_line)
+            _label(name_box, '@' + str(user.get('username', '')), 'quiet', False)
+            self.account.addLayout(name_box)
+            _badge(self.account, profile.get('current_title') or user.get('title'))
             self.account.addStretch()
-            self.button(self.account, '更换头像', self.change_avatar)
+            title_btn = self.pill(self.account, '切换头衔', lambda: self.title_menu(title_btn, profile))
+            self.pill(self.account, '更换头像', self.change_avatar)
             if user.get('avatar_url'):
-                self.button(self.account, '恢复默认', lambda: self.change_avatar(True))
-        if self.token:
-            if not profile:
-                self.button(self.account, '读取账号', lambda: self.call('/me', self.restored, key='profile'))
-            self.button(self.account, '登出', self.logout)
+                self.pill(self.account, '恢复默认', lambda: self.change_avatar(True))
+            if self.token:
+                self.pill(self.account, '登出', self.logout)
         else:
-            self.button(self.account, '登录', self.login)
-            self.button(self.account, '注册', lambda: self.login(True))
+            if self.token:
+                self.account.addStretch()
+                self.pill(self.account, '读取账号', lambda: self.call('/me', self.restored, key='profile'))
+                self.pill(self.account, '登出', self.logout)
+            else:
+                self.account.addStretch()
+                self.pill(self.account, '登录', self.login)
+                self.pill(self.account, '注册', lambda: self.login(True))
 
     def equip(self, tid):
         def changed(data):
@@ -698,7 +1462,6 @@ class Plaza:
         (code if register else password).returnPressed.connect(self.guard(submit))
         username.setFocus()
 
-
     def feed(self, tab=None, page=1):
         if self.closed:
             return
@@ -755,8 +1518,12 @@ class Plaza:
         for item in data['top_recommenders']:
             _author(self, box, item['author'], '%02d   ' % item['rank'])
             best = item['best_post']
-            _label(box, '      ♥ %d   ·   最佳推荐  %s   %s' %
-                   (item['like_count'], best['song_title'], best['artist']), 'quiet')
+            row = _row(box)
+            self.cover(row, best, 40)
+            _label(row, '♥ %d  ·  最佳推荐  %s  %s' %
+                   (item['like_count'], best.get('song_title', ''), best.get('artist', '')), 'quiet', False)
+            row.addStretch()
+            row.addWidget(self.listen_button(best))
         if not data['top_recommenders']:
             _label(box, '榜单等待第一份喜欢。', 'quiet')
         _label(box, '上期获奖头衔', 'song')
@@ -773,27 +1540,75 @@ class Plaza:
 
     def post(self, post, rank):
         pid = post['id']
-        box = _card(self.listing)
-        head = _row(box)
+        inner = _card(self.listing)
+        author = post['author']
+        head = _row(inner)
         if rank:
             _label(head, '%02d' % rank, 'tag', False)
-        if post['pinned']:
+        if post.get('pinned'):
             _label(head, '置顶', 'tag', False)
-        _label(head, post['song_title'], 'song')
+        self.avatar(head, author)
+        name_box = W.QVBoxLayout()
+        name_box.setSpacing(1)
+        name_line = W.QHBoxLayout()
+        name_line.setSpacing(6)
+        name = _label(name_line, author['display_name'], 'author', False)
+        name.setToolTip('@' + str(author.get('username', '')))
+        if author.get('is_admin'):
+            _label(name_line, '管理员', 'admin', False)
+        name_box.addLayout(name_line)
+        _label(name_box, time.strftime('%Y-%m-%d %H:%M', time.localtime(post.get('created_at', 0))),
+               'quiet', False)
+        head.addLayout(name_box)
+        _badge(head, author.get('title'))
         head.addStretch()
-        _label(head, post['platform'], 'tag', False)
-        client = {'web': '网页', 'pc': 'PC 插件', 'android': 'Android 插件'}.get(post['source_client'], '其他')
-        _label(head, client, 'quiet', False)
-        meta = [post['artist'], post['album']] + ['#' + t for t in post['tags']]
-        if any(meta):
-            _label(box, '   ·   '.join(filter(None, meta)), 'quiet')
-        if post['lyric_quote']:
-            _label(box, '“ ' + post['lyric_quote'] + ' ”', 'quote')
-        _label(box, post['comment'])
-        _author(self, box, post['author'])
-        actions = _row(box)
-        _label(actions, time.strftime('%Y-%m-%d %H:%M', time.localtime(post['created_at'])), 'quiet')
+        client = {'web': '网页', 'pc': 'PC 插件', 'android': 'Android 插件'}.get(post.get('source_client'), '其他')
+        _label(head, client, 'client', False)
+
+        track = W.QFrame()
+        track.setObjectName('track')
+        inner.addWidget(track)
+        bar = W.QHBoxLayout(track)
+        bar.setContentsMargins(12, 10, 12, 10)
+        bar.setSpacing(12)
+        self.cover(bar, post, 64)
+        info = W.QVBoxLayout()
+        info.setSpacing(4)
+        title_line = W.QHBoxLayout()
+        title_line.setSpacing(8)
+        _label(title_line, post['song_title'], 'song', True)
+        _label(title_line, post.get('platform') or '其他', 'platform', False)
+        title_line.addStretch()
+        info.addLayout(title_line)
+        meta = ' · '.join(part for part in (post.get('artist'), post.get('album')) if part)
+        if meta:
+            _label(info, meta, 'quiet', True)
+        tags = post.get('tags') or []
+        if tags:
+            tags_line = W.QHBoxLayout()
+            tags_line.setSpacing(6)
+            for index, tag in enumerate(tags):
+                _tag_chip(tags_line, tag, index)
+            tags_line.addStretch()
+            info.addLayout(tags_line)
+        info.addStretch()
+        bar.addLayout(info, 1)
+        listen = self.listen_button(post)
+        bar.addWidget(listen, 0, C.Qt.AlignVCenter)
+
+        if post.get('lyric_quote'):
+            _label(inner, '“ ' + post['lyric_quote'] + ' ”', 'quote')
+        if post.get('comment'):
+            _label(inner, post['comment'])
+
+        divider = W.QFrame()
+        divider.setObjectName('divider')
+        inner.addWidget(divider)
+        actions = W.QHBoxLayout()
+        actions.setContentsMargins(0, 2, 0, 0)
+        actions.setSpacing(8)
         actions.addStretch()
+        inner.addLayout(actions)
 
         def liked(data):
             like.setChecked(bool(data['liked']))
@@ -814,17 +1629,22 @@ class Plaza:
                 liked(post)
             self.call('/posts/%d/like' % pid, update, {}, failed=lambda: liked(post))
         like = self.button(actions, '', toggle)
+        like.setObjectName('action')
         like.setCheckable(True)
         liked(post)
-        self.button(actions, '评论 %d' % post['comment_count'], lambda: self.comments(post))
-        self.button(actions, '举报', lambda: self.report('post', pid))
+        comment_btn = self.button(actions, '评论 %d' % post.get('comment_count', 0), lambda: self.comments(post))
+        comment_btn.setObjectName('action')
+        report_btn = self.button(actions, '举报', lambda: self.report('post', pid))
+        report_btn.setObjectName('action')
         if self.can_delete(post['author']):
-            self.button(actions, '删除', lambda: self.remove('posts', pid, self.dialog,
-                                                       lambda: self.feed(page=self.page)))
+            delete_btn = self.button(actions, '删除', lambda: self.remove('posts', pid, self.dialog,
+                                                                    lambda: self.feed(page=self.page)))
+            delete_btn.setObjectName('action')
 
     def remove(self, kind, ident, parent, refresh):
         dlg, box = self.popup('确认删除', 340, 170, parent)
         _label(box, '删除后无法恢复，确定继续吗？')
+
         def done(_):
             dlg.accept()
             refresh()
@@ -897,7 +1717,13 @@ class Plaza:
     def publish(self):
         if not self.member():
             return
-        dlg, box = self.popup('发布推歌', 494, 550)
+        dlg, outer_box = self.popup('发布推歌', 540, 640)
+        _, box = _scroll(outer_box)
+        selected_tags = []
+        custom_tags = []
+        cover_data = {'b64': ''}
+        preset_buttons = {}
+
         self.button(box, '✨ 一键填入当前正在听的歌', lambda: fill())
         song = _input(box, '歌名（必填）')
         artist = _input(box, '歌手（选填）')
@@ -905,7 +1731,44 @@ class Plaza:
         platform = W.QComboBox()
         platform.addItems(PLATFORMS)
         box.addWidget(platform)
-        tags = _input(box, '标签 · 最多 3 个，用空格或逗号隔开', 60)
+
+        cover_line = _row(box)
+        preview = W.QLabel()
+        preview.setFixedSize(72, 72)
+        preview.setObjectName('coverPreview')
+        preview.setAlignment(C.Qt.AlignCenter)
+        preview.setPixmap(_cover_placeholder(72))
+        cover_line.addWidget(preview)
+        cover_side = W.QVBoxLayout()
+        cover_side.setSpacing(5)
+        _label(cover_side, '歌曲封面（选填）', 'quiet', False)
+        cover_buttons = W.QHBoxLayout()
+        cover_buttons.setSpacing(6)
+        choose_btn = self.button(cover_buttons, '选择封面', lambda: choose_cover())
+        clear_btn = self.button(cover_buttons, '清除', lambda: clear_cover())
+        cover_side.addLayout(cover_buttons)
+        cover_side.addStretch()
+        cover_line.addLayout(cover_side)
+        cover_line.addStretch()
+
+        tag_count = _label(box, '歌曲标签 0 / 3', 'quiet', False)
+        tag_grid = W.QGridLayout()
+        tag_grid.setSpacing(6)
+        for index, name in enumerate(PRESET_TAGS):
+            btn = W.QPushButton('#' + name)
+            btn.setObjectName('tagToggle')
+            btn.setCheckable(True)
+            btn.setCursor(C.Qt.PointingHandCursor)
+            btn.clicked.connect(self.guard(lambda checked=False, n=name: toggle_preset(n)))
+            tag_grid.addWidget(btn, index // 4, index % 4)
+            preset_buttons[name] = btn
+        box.addLayout(tag_grid)
+        custom_row = _row(box)
+        tag_input = _input(custom_row, '自定义标签，按回车添加', 16)
+        tag_input.returnPressed.connect(self.guard(lambda: add_custom()))
+        add_btn = self.button(custom_row, '+ 添加', lambda: add_custom())
+        chips_row = _row(box)
+
         quote = W.QPlainTextEdit()
         quote.setPlaceholderText('精选歌词（选填，最多 180 字）')
         quote.setMaximumHeight(85)
@@ -913,6 +1776,90 @@ class Plaza:
         reason = W.QPlainTextEdit()
         reason.setPlaceholderText('为什么喜欢这首歌？写给乐友的推荐理由（4～1000 字）')
         box.addWidget(reason)
+
+        def refresh_tags():
+            for name, button in preset_buttons.items():
+                button.setChecked(name in selected_tags)
+            tag_count.setText('歌曲标签 %d / 3' % len(selected_tags))
+            _clear(chips_row)
+            for name in list(custom_tags):
+                if name not in selected_tags:
+                    custom_tags.remove(name)
+                    continue
+                chip = W.QPushButton('#' + name + '  ×')
+                chip.setObjectName('tagChip')
+                chip.setCursor(C.Qt.PointingHandCursor)
+                chip.clicked.connect(self.guard(lambda checked=False, n=name: remove_tag(n)))
+                chips_row.addWidget(chip)
+            chips_row.addStretch()
+
+        def remove_tag(name):
+            if name in selected_tags:
+                selected_tags.remove(name)
+            if name in custom_tags:
+                custom_tags.remove(name)
+            refresh_tags()
+
+        def toggle_preset(name):
+            if name in selected_tags:
+                selected_tags.remove(name)
+                refresh_tags()
+                return
+            if len(selected_tags) >= 3:
+                button = preset_buttons.get(name)
+                if button is not None:
+                    button.setChecked(False)
+                dlg.notice.setText('最多添加 3 个标签，请先移除一个标签。')
+                return
+            selected_tags.append(name)
+            refresh_tags()
+
+        def add_custom():
+            value = tag_input.text().strip().lstrip('#＃').strip()
+            if not value:
+                dlg.notice.setText('请输入标签名称。')
+                return
+            if len(value) > 16:
+                dlg.notice.setText('单个标签请控制在 16 字以内。')
+                return
+            if value.casefold() in {t.casefold() for t in selected_tags}:
+                tag_input.clear()
+                dlg.notice.setText('标签 #%s 已经添加过了。' % value)
+                return
+            if len(selected_tags) >= 3:
+                dlg.notice.setText('最多添加 3 个标签，请先移除一个标签。')
+                return
+            selected_tags.append(value)
+            if value not in PRESET_TAGS:
+                custom_tags.append(value)
+            tag_input.clear()
+            refresh_tags()
+            dlg.notice.setText('已添加标签 #%s' % value)
+
+        def clear_cover():
+            cover_data['b64'] = ''
+            preview.setPixmap(_cover_placeholder(72))
+            dlg.notice.setText('已清除歌曲封面。')
+
+        def choose_cover():
+            file, _ = W.QFileDialog.getOpenFileName(dlg, '选择歌曲封面', '',
+                                                    '图片 (*.jpg *.jpeg *.png *.webp)')
+            if not file:
+                return
+            try:
+                with open(file, 'rb') as src:
+                    raw = src.read(16 * 1024 * 1024 + 1)
+                if len(raw) > 16 * 1024 * 1024:
+                    raise ValueError('请选择 16 MB 以内的图片。')
+                pix = _square(raw, 240)
+                encoded = _encode_cover(pix)
+                cover_data['b64'] = base64.b64encode(encoded).decode('ascii')
+                preview.setPixmap(_rounded_pixmap(pix, 72, 14))
+                dlg.notice.setText('封面已就绪，发布时会一起上传。')
+            except (OSError, ValueError) as exc:
+                dlg.notice.setText(str(exc) if isinstance(exc, ValueError) else '无法读取图片。')
+
+        refresh_tags()
 
         def fill():
             track = self.host['get_current_track']()
@@ -932,8 +1879,11 @@ class Plaza:
 
         def submit():
             data = dict(song_title=song.text().strip(), artist=artist.text().strip(), album=album.text().strip(),
-                        platform=platform.currentText(), tags=re.findall(r'[^\s,，]+', tags.text()),
-                        lyric_quote=quote.toPlainText().strip(), comment=reason.toPlainText().strip(), source_client='pc')
+                        platform=platform.currentText(), tags=list(selected_tags),
+                        lyric_quote=quote.toPlainText().strip(), comment=reason.toPlainText().strip(),
+                        source_client='pc')
+            if cover_data['b64']:
+                data['cover_b64'] = cover_data['b64']
             if not data['song_title'] or not 4 <= len(data['comment']) <= 1000:
                 dlg.notice.setText('请填写歌名和 4～1000 字的推荐理由。')
             elif len(data['tags']) > 3 or len(data['lyric_quote']) > 180:
@@ -944,13 +1894,20 @@ class Plaza:
 
 
 def install(host_api):
-    global _HOST, W, C, G
+    global _HOST, W, C, G, _DarkDialog
     if _HOST is host_api:
         return
     uninstall()
     _HOST = host_api
     qt = host_api['qt']
     W, C, G = qt['QtWidgets'], qt['QtCore'], qt['QtGui']
+
+    class DarkDialog(W.QDialog):
+        def showEvent(self, event):
+            _enable_dark_titlebar(self)
+            return super().showEvent(event)
+
+    _DarkDialog = DarkDialog
     host_api['add_entry_button'](open_window)
 
 

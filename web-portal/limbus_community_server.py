@@ -32,7 +32,9 @@ CST = timezone(timedelta(hours=8))
 MAX_BODY = 32 * 1024
 MAX_AVATAR = 128 * 1024
 MAX_AVATAR_BODY = 200 * 1024
-AVATAR_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+MAX_COVER = 160 * 1024
+MAX_POST_BODY = 240 * 1024
+IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 SESSION_TTL = 30 * 86400
 PLATFORMS = ("网易云音乐", "QQ音乐", "酷狗音乐", "SPlayer-Next", "Spotify", "Apple Music", "其他")
 STYLES = ("prism", "mythic", "crimson", "violet", "mint", "rose", "gold")
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS posts(
  song_title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,platform TEXT NOT NULL,
  tags TEXT NOT NULL,lyric_quote TEXT NOT NULL,comment TEXT NOT NULL,source_client TEXT NOT NULL,
  song_key TEXT NOT NULL,search_text TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
+ cover_ext TEXT NOT NULL DEFAULT '',cover_ver INTEGER NOT NULL DEFAULT 0,
  hidden INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,
  like_count INTEGER NOT NULL DEFAULT 0 CHECK(like_count>=0),
  comment_count INTEGER NOT NULL DEFAULT 0 CHECK(comment_count>=0));
@@ -115,7 +118,7 @@ CREATE VIEW authors AS
 """
 POST_CARDS_VIEW = """
 CREATE VIEW post_cards AS
- SELECT p.id,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,
+ SELECT p.id,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,p.cover_ext,p.cover_ver,
  p.created_at,p.pinned,p.like_count,p.comment_count,a.* FROM posts p JOIN authors a ON a.author_id=p.user_id
  WHERE p.hidden=0 AND p.deleted=0;
 """
@@ -281,12 +284,18 @@ def admin_secret(path):
 
 
 def avatar_url(row, uid):
-    if row["avatar_ext"] not in AVATAR_TYPES:
+    if row["avatar_ext"] not in IMAGE_TYPES:
         return ""
     return f"{PREFIX}/avatar/{uid}?v={int(row['avatar_ver'])}"
 
 
-def avatar_type(raw):
+def cover_url(row):
+    if row["cover_ext"] not in IMAGE_TYPES:
+        return ""
+    return f"{PREFIX}/cover/{row['id']}?v={int(row['cover_ver'])}"
+
+
+def image_type(raw):
     if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
     if raw.startswith(b"\xff\xd8\xff"):
@@ -296,41 +305,66 @@ def avatar_type(raw):
     return ""
 
 
-def decode_avatar(value):
-    require(isinstance(value, str) and value, "请选择头像图片")
-    message = "仅支持 PNG / JPG / WebP 头像图片"
+def decode_image(value, limit, label):
+    require(isinstance(value, str) and value, f"请选择{label}图片")
+    message = f"仅支持 PNG / JPG / WebP {label}图片"
+    too_large = f"{label}图片不能超过 {limit // 1024} KB"
     prefix = re.match(r"data:image/(png|jpeg|jpg|webp);base64,", value, re.I)
     if prefix:
         value = value[prefix.end():]
-    require(len(value) <= 4 * ((MAX_AVATAR + 2) // 3), "头像图片不能超过 128 KB")
+    require(len(value) <= 4 * ((limit + 2) // 3), too_large)
     try:
         raw = base64.b64decode(value, validate=True)
     except (ValueError, binascii.Error):
         raise Problem(message) from None
-    require(len(raw) <= MAX_AVATAR, "头像图片不能超过 128 KB")
-    ext = avatar_type(raw)
+    require(len(raw) <= limit, too_large)
+    ext = image_type(raw)
     require(ext and (not prefix or prefix[1].lower().replace("jpeg", "jpg") == ext), message)
     return ext, raw
 
 
-def avatar_file(root, uid, ext):
-    require(ext in AVATAR_TYPES and type(uid) is int and uid > 0, "头像不存在", 404)
-    require(root.is_dir() and not root.is_symlink() and not root.is_junction(), "头像目录不可用", 404)
-    return root / f"u_{uid}.{ext}"
+def image_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    if path.is_symlink() or path.is_junction():
+        raise OSError("不允许使用链接作为图片目录")
+    if os.name != "nt":
+        path.chmod(0o700)
+    return path
 
 
-def read_avatar(root, uid, ext):
-    path = avatar_file(root, uid, ext)
+def image_file(root, kind, ident, ext):
+    require(kind in ("u", "p") and ext in IMAGE_TYPES and type(ident) is int and ident > 0, "图片不存在", 404)
+    require(root.is_dir() and not root.is_symlink() and not root.is_junction(), "图片目录不可用", 404)
+    return root / f"{kind}_{ident}.{ext}"
+
+
+def read_image(root, kind, ident, ext):
+    path = image_file(root, kind, ident, ext)
+    limit = MAX_COVER if kind == "p" else MAX_AVATAR
     try:
-        require(stat.S_ISREG(path.lstat().st_mode), "头像不存在", 404)
+        before = path.lstat()
+        require(stat.S_ISREG(before.st_mode), "图片不存在", 404)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
         with os.fdopen(os.open(path, flags), "rb") as src:
-            require(stat.S_ISREG(os.fstat(src.fileno()).st_mode), "头像不存在", 404)
-            raw = src.read(MAX_AVATAR + 1)
+            opened = os.fstat(src.fileno())
+            require(stat.S_ISREG(opened.st_mode) and os.path.samestat(before, opened), "图片不存在", 404)
+            raw = src.read(limit + 1)
     except OSError:
-        raise Problem("头像不存在", 404) from None
-    require(len(raw) <= MAX_AVATAR and avatar_type(raw) == ext, "头像不存在", 404)
-    return raw, AVATAR_TYPES[ext]
+        raise Problem("图片不存在", 404) from None
+    require(len(raw) <= limit and image_type(raw) == ext, "图片不存在", 404)
+    return raw, IMAGE_TYPES[ext]
+
+
+def write_image(target, raw):
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".image-")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, target)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def set_avatar(db, root, uid, now, image=None):
@@ -338,19 +372,10 @@ def set_avatar(db, root, uid, now, image=None):
     ext = ""
     if image:
         ext, raw = image
-        target = avatar_file(root, uid, ext)
-        fd, tmp = tempfile.mkstemp(dir=root, prefix=".avatar-")
-        try:
-            with os.fdopen(fd, "wb") as out:
-                out.write(raw)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(tmp, target)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-    for old in AVATAR_TYPES:
+        write_image(image_file(root, "u", uid, ext), raw)
+    for old in IMAGE_TYPES:
         if old != ext:
-            avatar_file(root, uid, old).unlink(missing_ok=True)
+            image_file(root, "u", uid, old).unlink(missing_ok=True)
     if ext:
         db.execute("UPDATE users SET avatar_ext=?,avatar_ver=max(avatar_ver+1,?) WHERE id=?", (ext, now, uid))
     else:
@@ -367,6 +392,8 @@ def author(row):
 
 def card(row):
     result = dict(row)
+    result["cover_url"] = cover_url(row)
+    del result["cover_ext"], result["cover_ver"]
     result["author"] = author(row)
     for key in ("author_id", "username", "display_name", "is_admin", "avatar_ext", "avatar_ver",
                 "title_id", "title_name", "title_icon", "title_style"):
@@ -447,6 +474,13 @@ def throttle(db, kind, subject, now):
     db.execute("INSERT INTO rate_events(kind,subject,at) VALUES(?,?,?)", (kind, subject, now))
 
 
+class CommunityDB(sqlite3.Connection):
+    """One connection per request. Keep file cleanup scoped to its SQLite transaction."""
+    covers: Path
+    created_cover: Path | None = None
+    deleted_post: int | None = None
+
+
 class Community:
     def __init__(self, data_dir=None, clock=time.time):
         self.clock = clock
@@ -454,12 +488,8 @@ class Community:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.admin_token = admin_secret(root / "admin_token.txt")
         self.path = root / "community.db"
-        self.avatars = root.resolve() / "avatars"
-        self.avatars.mkdir(mode=0o700, exist_ok=True)
-        if self.avatars.is_symlink() or self.avatars.is_junction():
-            raise OSError("不允许使用链接作为头像目录")
-        if os.name != "nt":
-            self.avatars.chmod(0o700)
+        self.avatars = image_directory(root.resolve() / "avatars")
+        self.covers = image_directory(root.resolve() / "covers")
         self.captchas = Captchas()
         self.dummy_salt = secrets.token_bytes(16)
         db = self.connect()
@@ -475,6 +505,11 @@ class Community:
                 db.execute("ALTER TABLE users ADD COLUMN avatar_ext TEXT NOT NULL DEFAULT ''")
             if "avatar_ver" not in columns:
                 db.execute("ALTER TABLE users ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0")
+            posts = {row["name"] for row in db.execute("PRAGMA table_info(posts)")}
+            if "cover_ext" not in posts:
+                db.execute("ALTER TABLE posts ADD COLUMN cover_ext TEXT NOT NULL DEFAULT ''")
+            if "cover_ver" not in posts:
+                db.execute("ALTER TABLE posts ADD COLUMN cover_ver INTEGER NOT NULL DEFAULT 0")
             db.execute("DROP VIEW IF EXISTS post_cards")
             db.execute("DROP VIEW IF EXISTS authors")
             db.execute(AUTHORS_VIEW)
@@ -485,7 +520,8 @@ class Community:
             settle(db, int(self.clock()))
 
     def connect(self):
-        db = sqlite3.connect(self.path, isolation_level=None)
+        db = sqlite3.connect(self.path, isolation_level=None, factory=CommunityDB)
+        db.covers = self.covers
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
@@ -498,6 +534,16 @@ class Community:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
             db.commit()
+        except BaseException:
+            # Clean a failed insert before releasing its write lock (the id may be reused).
+            if db.created_cover is not None:
+                db.created_cover.unlink(missing_ok=True)
+            raise
+        else:
+            # A failed moderation action must leave the original cover intact.
+            if db.deleted_post is not None:
+                for ext in IMAGE_TYPES:
+                    image_file(db.covers, "p", db.deleted_post, ext).unlink(missing_ok=True)
         finally:
             db.close()
 
@@ -577,8 +623,15 @@ class Community:
 
     def dispatch(self, method, path, q, data, ip, token, admin):
         now = int(self.clock())
-        if path in ("/admin", "/admin/data", "/admin/action"):
+        admin_cover = re.fullmatch(r"/admin/cover/([0-9]+)", path)
+        if path in ("/admin", "/admin/data", "/admin/action") or admin_cover:
             require(secrets.compare_digest(admin.encode(), self.admin_token.encode()), "无管理权限", 403)
+            if method == "GET" and admin_cover:
+                pid = number(admin_cover[1])
+                with self.transaction() as db:
+                    row = one(db, "SELECT cover_ext FROM posts WHERE id=? AND deleted=0", (pid,))
+                    require(row and row["cover_ext"], "封面不存在", 404)
+                    return read_image(self.covers, "p", pid, row["cover_ext"])
             if method == "GET" and path == "/admin":
                 return render_admin()
             if method == "GET" and path == "/admin/data":
@@ -593,7 +646,13 @@ class Community:
             with self.transaction() as db:
                 row = one(db, "SELECT avatar_ext FROM users WHERE id=?", (uid,))
                 require(row and row["avatar_ext"], "头像不存在", 404)
-                return read_avatar(self.avatars, uid, row["avatar_ext"])
+                return read_image(self.avatars, "u", uid, row["avatar_ext"])
+        if method == "GET" and path.startswith("/cover/"):
+            pid = number(path.removeprefix("/cover/"))
+            with self.transaction() as db:
+                row = one(db, "SELECT cover_ext FROM posts WHERE id=? AND hidden=0 AND deleted=0", (pid,))
+                require(row and row["cover_ext"], "封面不存在", 404)
+                return read_image(self.covers, "p", pid, row["cover_ext"])
         if method == "GET" and path == "/captcha":
             with self.transaction(True) as db:
                 throttle(db, "captcha", ip, now)
@@ -627,7 +686,7 @@ class Community:
                 image = None
                 if method == "POST":
                     throttle(db, "avatar", str(uid), now)
-                    image = decode_avatar(data.get("image_b64"))
+                    image = decode_image(data.get("image_b64"), MAX_AVATAR, "头像")
                 set_avatar(db, self.avatars, uid, now, image)
                 return profile(db, uid)
             if method == "POST":
@@ -705,10 +764,18 @@ def post_song(db, data, uid, now):
     require(not one(db, "SELECT 1 FROM posts WHERE user_id=? AND song_key=? AND created_at>?",
                     (uid, key, now - 1800)), "30 分钟内请勿重复推荐同一首歌", 409)
     search = normalize(" ".join([title, artist, album, quote, comment, *tags]))
+    value = data.get("cover_b64")
+    cover = decode_image(value, MAX_COVER, "封面") if value not in (None, "") else None
     pid = db.execute("""INSERT INTO posts(user_id,created_at,song_title,artist,album,platform,tags,
                       lyric_quote,comment,source_client,song_key,search_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (uid, now, title, artist, album, platform, json.dumps(tags, ensure_ascii=False),
                       quote, comment, client, key, search)).lastrowid
+    if cover:
+        ext, raw = cover
+        path = image_file(db.covers, "p", pid, ext)
+        write_image(path, raw)
+        db.created_cover = path
+        db.execute("UPDATE posts SET cover_ext=?,cover_ver=? WHERE id=?", (ext, now, pid))
     db.executemany("INSERT INTO post_tags(post_id,tag) VALUES(?,?)", [(pid, normalize(t)) for t in tags])
     return {"id": pid}
 
@@ -779,7 +846,8 @@ def remove_content(db, kind, target, owner=None):
     require(row, "内容不存在", 404)
     require(owner is None or owner == row["user_id"], "只能删除自己的内容", 403)
     if kind == "post":
-        db.execute("UPDATE posts SET deleted=1,pinned=0 WHERE id=?", (target,))
+        db.execute("UPDATE posts SET deleted=1,pinned=0,cover_ext='',cover_ver=0 WHERE id=?", (target,))
+        db.deleted_post = target
         db.execute("""UPDATE reports SET status='done' WHERE status='pending' AND target_type='comment'
                    AND target_id IN (SELECT id FROM comments WHERE post_id=?)""", (target,))
     else:
@@ -970,7 +1038,7 @@ def admin_data(db, q):
     elif section == "titles":
         rows = db.execute("SELECT * FROM titles ORDER BY id DESC LIMIT ? OFFSET ?", args)
     elif section == "posts":
-        rows = db.execute("""SELECT p.id,u.username,p.song_title,p.artist,p.comment,p.tags,p.lyric_quote,
+        rows = db.execute("""SELECT p.id,u.username,p.song_title,p.artist,p.comment,p.tags,p.lyric_quote,p.cover_ext,p.cover_ver,
                        p.album,p.hidden,p.pinned,p.like_count,p.created_at FROM posts p JOIN users u ON p.user_id=u.id
                        WHERE p.deleted=0 ORDER BY p.id DESC LIMIT ? OFFSET ?""", args)
     elif section == "comments":
@@ -998,6 +1066,10 @@ def admin_data(db, q):
         for item in items:
             item["avatar_url"] = avatar_url(item, item["id"])
             del item["avatar_ext"], item["avatar_ver"]
+    elif section == "posts":
+        for item in items:
+            item["cover_url"] = cover_url(item)
+            del item["cover_ext"], item["cover_ver"]
     return dict(stats=dict(stats), items=items[:limit], has_more=len(items) > limit, page=page)
 
 
@@ -1015,6 +1087,7 @@ ADMIN_HTML = r"""<!doctype html>
 <title>巴士提词器 · 社区管理</title>
 <style nonce="__NONCE__">
 .avatar{width:42px;height:42px;object-fit:cover;border:2px solid #efadc7;border-radius:50%}
+.cover{width:56px;height:56px;object-fit:cover;border:1px solid #efadc766;border-radius:12px}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 8% 0,#49263888,transparent 45%),
 radial-gradient(ellipse at right top,#34305b77,transparent 42%),#100e16;color:#f6edf2;
 font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;min-height:100vh;color-scheme:dark}
@@ -1140,6 +1213,17 @@ function assign(t,revoke){
  act(revoke?'revoke_title':'grant_title',{user_id:id,title_id:t.id,equip:true},revoke?'确定收回用户 #'+id+' 的「'+t.name+'」？':'');
 }
 function date(ts){return new Date(ts*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}
+async function hiddenCover(pic,id){
+ try{
+  const res=await fetch(location.pathname+'/cover/'+id,{headers:{'X-Admin-Token':token},cache:'no-store',redirect:'error'});
+  if(!res.ok)throw Error();
+  const blob=await res.blob();
+  if(!pic.isConnected)return;
+  const url=URL.createObjectURL(blob);
+  pic.onload=pic.onerror=()=>URL.revokeObjectURL(url);
+  pic.src=url;
+ }catch{pic.remove()}
+}
 function show(r){
  const card=node('article',''),head=node('div','','row'),tools=node('div','','tools');
  card.append(head);
@@ -1162,6 +1246,11 @@ function show(r){
   add('编辑',()=>{resetForm(r);$('forge').scrollIntoView()});
   add('授予并佩戴',()=>assign(r,false));add('收回',()=>assign(r,true),true);
  }else if(section==='posts'){
+  if(r.cover_url){
+   const pic=node('img','','cover');pic.alt='歌曲封面';head.append(pic);
+   if(r.hidden)hiddenCover(pic,r.id);
+   else{pic.loading='lazy';pic.src=r.cover_url}
+  }
   title('#'+r.id+'  '+r.song_title+' / '+r.artist);info('@'+r.username+' · '+date(r.created_at)+' · '+r.like_count+' 赞 · '+r.album);
   para([r.lyric_quote,r.comment,JSON.parse(r.tags).join(' · ')].filter(Boolean).join('\n'));
   add(r.pinned?'取消置顶':'置顶',()=>act('pin',{post_id:r.id,enabled:!r.pinned}));
@@ -1237,13 +1326,20 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "public, max-age=300" if getattr(self, "avatar_response", False) else "no-store")
+        age = getattr(self, "image_cache_age", 0)
+        self.send_header("Cache-Control", f"public, max-age={age}" if age else "no-store")
         self.send_header("X-Frame-Options", "DENY")
         super().end_headers()
 
     def send_body(self, status, payload, nonce=None):
-        self.avatar_response = isinstance(payload, bytes)
-        if self.avatar_response:
+        image = isinstance(payload, bytes)
+        self.image_cache_age = 0
+        if image:
+            route = urlsplit(self.path).path
+            if route.startswith(PREFIX + "/cover/"):
+                self.image_cache_age = 600
+            elif route.startswith(PREFIX + "/avatar/"):
+                self.image_cache_age = 300
             body, mime = payload, nonce
         elif nonce:
             body = payload.encode("utf-8")
@@ -1254,12 +1350,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if self.avatar_response:
+        if image:
             self.send_header("Content-Security-Policy", "default-src 'none'")
         elif nonce:
             self.send_header("Content-Security-Policy",
                              f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                             "connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                             "connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1269,7 +1365,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = lengths[0] if lengths else "0"
         require(re.fullmatch(r"[0-9]{1,12}", raw), "无效的请求长度")
         size = int(raw)
-        limit = MAX_AVATAR_BODY if path == "/me/avatar" and self.command == "POST" else MAX_BODY
+        limit = MAX_BODY
+        if self.command == "POST":
+            limit = {"/me/avatar": MAX_AVATAR_BODY, "/posts": MAX_POST_BODY}.get(path, MAX_BODY)
         require(size <= limit, f"请求体不能超过 {limit // 1024} KB", 413)
         if not size:
             return {}

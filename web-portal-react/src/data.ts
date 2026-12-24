@@ -139,6 +139,13 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.6.1', date: '2026-12-24', title: '乐友广场唱片颜值重构、专辑封面与原生「一键收听」直达播放',
+    notes: [
+      '新增原生「▶ 一键收听」音乐 App 唤起桥接：自动识别手机已安装的网易云、QQ 音乐、酷狗与 Spotify，解析精确曲目 ID 后一键直达对应 App 播放并联动桌面悬浮提词。',
+      '配合乐友广场插件 v1.1.0 支持上传与展示圆角专辑封面、官网同款可视化预设/自定义标签点选，以及暗夜唱片质感卡片升级。',
+    ],
+  },
+  {
     version: '1.6.0', date: '2026-12-24', title: '可选插件化「巴士乐友广场」（按需下载、一键填歌与自定义头像）',
     notes: [
       '彻底插件化：默认未安装时首页零社区入口、零社区后台联网，体验与 v1.5.0 完全一致；在「支持」页可按需下载 SHA-256 校验的离线社区插件包并随时一键卸载，无动态 DEX 安全风险。',
@@ -182,9 +189,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.6.0',
-  release: { url: '/app/LimbusLyric_v1.6.0_install.apk', size: '11.4 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.6.0_update.apk', size: '11.4 MB' },
+  version: '1.6.1',
+  release: { url: '/app/LimbusLyric_v1.6.1_install.apk', size: '11.4 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.6.1_update.apk', size: '11.4 MB' },
   changelog: androidLog,
 }
 

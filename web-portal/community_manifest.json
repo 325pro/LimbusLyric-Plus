@@ -4,17 +4,17 @@
   "updatedAt": "2026-12-24",
   "apiBase": "https://aiwuxian.cc/app/api/community",
   "pc": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "min_host": "2.0.0",
-    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_PC_v1.0.0.zip",
-    "sha256": "6b9ef70fdc5747203edf2e736f60b6d8b63b79d49db66d6e0917a93b7a199740",
-    "size": 13116
+    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_PC_v1.1.0.zip",
+    "sha256": "a92175ac924207d1d2bb9719fcdb55e4dc18f657d5fca3061167c052a652860a",
+    "size": 21351
   },
   "android": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "min_host": 10,
-    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_Android_v1.0.0.zip",
-    "sha256": "58889f86db0c5ca31ea6eb0f58e2219e705570eaf2a50e88da37a77d6be1afdb",
-    "size": 12273
+    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_Android_v1.1.0.zip",
+    "sha256": "8d594557d15b0d502731d05cd3fd6e9b5898480dc06dcab81ba3f311d3ece84f",
+    "size": 16614
   }
 }
