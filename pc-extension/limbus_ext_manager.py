@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.19.0'
+EXT_VERSION = '1.19.1'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -6257,7 +6257,7 @@ class SPlayerDirectBridge(object):
         cover_url = next((url.strip() for url in (
             release.get('cover'), release.get('coverUrl'), release.get('picUrl'), release.get('albumPic'),
             track.get('cover'), track.get('coverUrl'), track.get('picUrl'), track.get('albumPic'),
-            track.get('artwork'), payload.get('cover'), payload.get('coverUrl'))
+            track.get('coverOriginal'), track.get('artwork'), payload.get('cover'), payload.get('coverUrl'))
             if isinstance(url, str) and url.strip()), '')
         if not track_id:
             track_id = '|'.join((title, artist_text, str(duration_ms)))
@@ -16192,6 +16192,84 @@ def _splayer_cover_target(url):
     return parts, host
 
 
+def _is_proxy_error(exc):
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if 'ProxyError' in type(cur).__name__:
+            return True
+        cur = getattr(cur, '__cause__', None) or getattr(cur, '__context__', None)
+    return False
+
+
+def _cover_http_request(http, method, url, **kwargs):
+    """Run an HTTP request normally; if the system proxy is unreachable (ProxyError), retry direct once."""
+    caller = getattr(http, method)
+    try:
+        return caller(url, **kwargs)
+    except Exception as exc:
+        if not _is_proxy_error(exc):
+            raise
+        sess_cls = getattr(http, 'Session', None)
+        if not isinstance(sess_cls, type) and hasattr(http, 'trust_env'):
+            try:
+                import requests as _req
+                sess_cls = _req.Session
+            except Exception:
+                sess_cls = None
+        if isinstance(sess_cls, type):
+            direct = sess_cls()
+            direct.trust_env = False
+            try:
+                resp = getattr(direct, method)(url, **kwargs)
+            except Exception:
+                try:
+                    direct.close()
+                except Exception:
+                    pass
+                raise
+            orig_close = getattr(resp, 'close', None)
+
+            def _close_both():
+                try:
+                    if callable(orig_close):
+                        orig_close()
+                finally:
+                    try:
+                        direct.close()
+                    except Exception:
+                        pass
+
+            try:
+                resp.close = _close_both
+            except Exception:
+                pass
+            return resp
+        retry_kw = dict(kwargs)
+        retry_kw['proxies'] = {'http': None, 'https': None}
+        return caller(url, **retry_kw)
+
+
+class _CoverProxyFallbackHttp:
+    """Thin adapter so host QQ/NetEase cover fallbacks also recover from a dead local proxy."""
+
+    def __init__(self, http):
+        self._http = http
+
+    def get(self, url, **kwargs):
+        return _cover_http_request(self._http, 'get', url, **kwargs)
+
+    def post(self, url, **kwargs):
+        return _cover_http_request(self._http, 'post', url, **kwargs)
+
+    def request(self, method, url, **kwargs):
+        return _cover_http_request(self._http, 'request', method, url=url, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._http, name)
+
+
 def _splayer_fetch_direct_cover(http, song, artist, headers, out_path, *, info=None, save_art=None):
     """Fetch in the existing art worker. All failures fall through to host search."""
     from urllib.parse import urljoin
@@ -16213,7 +16291,7 @@ def _splayer_fetch_direct_cover(http, song, artist, headers, out_path, *, info=N
         for hop in range(3):
             if not _splayer_cover_target(url):
                 return finish(f'目标未通过校验或解析失败 | hop={hop}')
-            response = http.get(url, headers=headers, timeout=4, stream=True, allow_redirects=False)
+            response = _cover_http_request(http, 'get', url, headers=headers, timeout=4, stream=True, allow_redirects=False)
             try:
                 status = response.status_code
                 if status in (301, 302, 303, 307, 308):
@@ -16270,7 +16348,8 @@ def _patch_splayer_cover_art(module_globals):
             result, info = fetch(http, song, artist, headers, out_path, album)
             if result[0]:
                 return result
-            return qq(http, song, artist, duration_ms, headers, out_path, album or info.get('album', ''))
+            fallback_http = _CoverProxyFallbackHttp(http) if http is not None else http
+            return qq(fallback_http, song, artist, duration_ms, headers, out_path, album or info.get('album', ''))
 
         fetch_qq._ext_splayer_cover = True
         g['_h95f10f4_fetch_qq_art'] = fetch_qq
@@ -16285,7 +16364,8 @@ def _patch_splayer_cover_art(module_globals):
             if (not preferred_id and info.get('track_source', '').casefold() == 'netease'
                     and re.fullmatch(r'[0-9]+', info['track_id'])):
                 preferred_id = info['track_id']
-            return netease(http, song, artist, duration_ms, headers, preferred_id, out_path,
+            fallback_http = _CoverProxyFallbackHttp(http) if http is not None else http
+            return netease(fallback_http, song, artist, duration_ms, headers, preferred_id, out_path,
                            album or info.get('album', ''))
 
         fetch_netease._ext_splayer_cover = True
@@ -17156,7 +17236,7 @@ def _community_download_cover_bytes(url, max_bytes=_COMMUNITY_COVER_DOWNLOAD_LIM
         for hop in range(3):
             if not _splayer_cover_target(target_url):
                 return b''
-            response = http.get(target_url, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
+            response = _cover_http_request(http, 'get', target_url, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
             try:
                 status = int(getattr(response, 'status_code', 0) or 0)
                 if status in (301, 302, 303, 307, 308):
@@ -21775,18 +21855,18 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '2.0.0'
+PROJECT_RELEASE_VERSION = '2.0.1'
 PROJECT_RELEASE_ANNOUNCEMENT = dict(
     version=PROJECT_RELEASE_VERSION,
-    badge='v2.0.0 重磅更新公告',
-    title='巴士乐友广场插件现已上线！',
-    subtitle='发现同好神曲 · 自动读封面 · 无缝切歌 · 荣耀头衔 · 全程可选零打扰',
+    badge='v2.0.1 更新公告',
+    title='封面代理失效自动直连修复 · 巴士乐友广场全套升级',
+    subtitle='修复代理断开导致黑胶无封面问题 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
     highlights=[
-        ('🧩 纯插件化 · 零打扰设计', '乐友广场为独立可选插件，不下载则主程序界面与之前完全一致，无任何后台社区请求。'),
+        ('🖼 修复代理失效导致封面空白（v2.0.1）', '当本机系统代理端口暂时关闭或连接被拒（ProxyError）时，SPlayer 直连封面、网易云/QQ 音乐封面兜底与广场自动读封面将自动切换直连重试，不再留下空白黑胶盘；同时补齐 SPlayer coverOriginal 字段兜底。'),
+        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；顶部导航栏新增醒目「✦ 巴士乐友广场」入口，支持一键 SHA-256 校验安装并自动打开，随时可在设置页卸载。'),
         ('🎵 一键推歌 · 自动读专辑封面', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐三大平台；发帖自动填入当前在听曲目与专辑封面，仅无封面时才需手动上传。'),
         ('▶ 当前播放器无缝一键收听', '支持 SPlayer-Next 超级模式直接切歌播放，以及网易云/QQ音乐/酷狗桌面端原生直达，不再动不动弹网页。'),
-        ('💬 卡片内联评论 · 周/月榜与头衔', '点击评论在推歌卡片内直接展开互动；每周/每月自动结算热推榜单并颁发专属头衔，支持自定义圆形头像。'),
-        ('🎨 主题色板与窗口边框深度同步', '乐友广场窗口与标题栏自动跟随你的主程序主题色板，视觉浑然一体。'),
+        ('💬 卡片内联评论 · 周/月榜与主题边框同步', '点击评论在推歌卡片内直接展开互动；每周/每月结算专属头衔；窗口配色与 Windows 11 标题栏/外边框实时跟随主程序主题。'),
     ],
 )
 PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'

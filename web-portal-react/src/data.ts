@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.0.0'
+export const pcVersion = '2.0.1'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,20 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.0.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v2.0.0_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.1.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v2.0.1_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-24', title: '全新可选插件化「巴士乐友广场」（自动读封面、无缝切歌、内联评论与版本公告）',
+    version: pcVersion, date: '2026-12-24', title: '修复代理失效导致歌曲封面空白（自动直连兜底）',
+    notes: [
+      '修复系统代理端口暂时关闭或连接被拒（ProxyError）时，SPlayer 直连封面与网易云/QQ 音乐兜底同时失败导致主界面黑胶盘无封面的问题：遇到代理不可达自动切换直连重试，国内音乐 CDN 秒级出图；正常使用代理或 Fake-IP 的用户行为完全不变。',
+      '同步补齐 SPlayer /api/now-playing 的 coverOriginal 封面字段兜底，以及乐友广场发帖自动读封面的代理失效直连容错。',
+    ],
+  },
+  {
+    version: '2.0.0', date: '2026-12-24', title: '全新可选插件化「巴士乐友广场」（自动读封面、无缝切歌、内联评论与版本公告）',
     notes: [
       '纯插件化零打扰设计 + 顶部醒目入口：未安装时零后台社区联网，听歌与提词体验与旧版完全一致；主界面顶部导航栏新增醒目「✦ 巴士乐友广场」按钮，支持一键下载（SHA-256 校验）并热加载自动打开，随时可在设置页一键卸载。',
       '乐友广场插件 v1.3.0 全面打磨：推荐源聚焦网易云音乐、QQ音乐、酷狗音乐三大平台；发帖自动读取当前在听歌曲与专辑封面（仅无封面时才需手动上传）；支持卡片内联展开评论、可视化标签点选、自定义圆形头像与东八区周/月榜专属头衔。',
