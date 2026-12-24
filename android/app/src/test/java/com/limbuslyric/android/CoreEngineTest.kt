@@ -2,12 +2,19 @@ package com.limbuslyric.android
 
 import com.limbuslyric.android.community.CommunityPackage
 import com.limbuslyric.android.community.CommunityRelease
+import com.limbuslyric.android.feedback.*
 import com.limbuslyric.android.lyrics.LyricLine
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.*
 import com.limbuslyric.android.update.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.Base64
+import java.util.zip.GZIPInputStream
 
 class CoreEngineTest {
     @Test fun communityManifestAndLocalAssetAllowlist() {
@@ -611,5 +618,197 @@ class CoreEngineTest {
         assertEquals(resolved, seeds.map { DesktopBarMotion.resolveStyle(DesktopBarMotionStyle.RANDOM, it) })
         assertTrue(resolved.none { it == DesktopBarMotionStyle.RANDOM })
         assertTrue(resolved.distinct().size >= 4)
+    }
+
+    @Test fun displayAreaMathCoversDanmakuAnchorsCustomAndSafeClamping() {
+        val defaults = LyricStyle()
+        assertEquals(DisplayAreaAnchor.TOP, defaults.displayAreaAnchor)
+        assertEquals(100, defaults.displayAreaPercent)
+        assertEquals(NormalizedArea(0f, 0f, 1f, 1f), DisplayAreaMath.resolveNormalized(defaults))
+        assertEquals("全屏 100%", DisplayAreaMath.shortBadge(defaults))
+
+        // Danmaku TOP presets: 25%, 50%, 75%, 100%.
+        val topQuarter = defaults.copy(displayAreaAnchor = DisplayAreaAnchor.TOP, displayAreaPercent = 25)
+        assertEquals(NormalizedArea(0f, 0f, 1f, 0.25f), DisplayAreaMath.resolveNormalized(topQuarter))
+        assertEquals("顶部 25%", DisplayAreaMath.shortBadge(topQuarter))
+        assertEquals(defaults.routeKey, topQuarter.routeKey)
+
+        val centerHalf = defaults.copy(displayAreaAnchor = DisplayAreaAnchor.CENTER, displayAreaPercent = 50)
+        val centerNorm = DisplayAreaMath.resolveNormalized(centerHalf)
+        assertEquals(0.25f, centerNorm.top, 0.0001f)
+        assertEquals(0.75f, centerNorm.bottom, 0.0001f)
+        assertEquals("居中 50%", DisplayAreaMath.shortBadge(centerHalf))
+
+        val bottom30 = defaults.copy(displayAreaAnchor = DisplayAreaAnchor.BOTTOM, displayAreaPercent = 30)
+        val bottomNorm = DisplayAreaMath.resolveNormalized(bottom30)
+        assertEquals(0.70f, bottomNorm.top, 0.0001f)
+        assertEquals(1.0f, bottomNorm.bottom, 0.0001f)
+
+        // Clamp out-of-range percent (<20 or >100).
+        val tinyPct = defaults.copy(displayAreaPercent = 5)
+        assertEquals(0.20f, DisplayAreaMath.resolveNormalized(tinyPct).bottom, 0.0001f)
+
+        // Custom bounds: reversed, NaN, and below minimum span (min height 20%, min width 30%).
+        val sanitizedReversed = DisplayAreaMath.sanitizeCustom(0.8f, 0.7f, 0.2f, 0.1f)
+        assertEquals(0.2f, sanitizedReversed.left, 0.0001f)
+        assertEquals(0.8f, sanitizedReversed.right, 0.0001f)
+        assertEquals(0.1f, sanitizedReversed.top, 0.0001f)
+        assertEquals(0.7f, sanitizedReversed.bottom, 0.0001f)
+
+        val sanitizedTiny = DisplayAreaMath.sanitizeCustom(0.95f, 0.96f, 0.98f, 0.99f)
+        assertTrue(sanitizedTiny.right - sanitizedTiny.left >= DisplayAreaMath.MIN_WIDTH_FRAC - 0.0001f)
+        assertTrue(sanitizedTiny.bottom - sanitizedTiny.top >= DisplayAreaMath.MIN_HEIGHT_FRAC - 0.0001f)
+        assertTrue(sanitizedTiny.left >= 0f && sanitizedTiny.right <= 1f)
+        assertTrue(sanitizedTiny.top >= 0f && sanitizedTiny.bottom <= 1f)
+
+        val sanitizedNan = DisplayAreaMath.sanitizeCustom(Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NaN)
+        assertTrue(sanitizedNan.left in 0f..1f && sanitizedNan.right in 0f..1f)
+        assertTrue(sanitizedNan.top in 0f..1f && sanitizedNan.bottom in 0f..1f)
+        assertTrue(sanitizedNan.right - sanitizedNan.left >= DisplayAreaMath.MIN_WIDTH_FRAC - 0.0001f)
+        assertTrue(sanitizedNan.bottom - sanitizedNan.top >= DisplayAreaMath.MIN_HEIGHT_FRAC - 0.0001f)
+
+        // Pixel projection inside safe insets.
+        val px = DisplayAreaMath.computePixelBounds(40f, 100f, 1040f, 2100f, topQuarter)
+        assertEquals(40f, px.left, 0.01f)
+        assertEquals(100f, px.top, 0.01f)
+        assertEquals(1040f, px.right, 0.01f)
+        assertEquals(600f, px.bottom, 0.01f)
+        assertFalse(px.isEmpty)
+
+        val emptyPx = DisplayAreaMath.computePixelBounds(100f, 200f, 100f, 200f, defaults)
+        assertTrue(emptyPx.isEmpty)
+    }
+
+    @Test fun feedbackLogBundlerRedactsFoldsAndCompressesWithinLimits() {
+        val raw = """
+            2026-12-24 10:00:01.100 [I] [Net] Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret
+            2026-12-24 10:00:02.200 [I] [Auth] api_key=sk-proj-1234567890abcdef password=mySecret99
+            2026-12-24 10:00:03.300 [I] [Path] file=/storage/emulated/0/Music/a.lrc cache=/data/user/0/com.limbuslyric.android/cache
+        """.trimIndent()
+        val redacted = FeedbackLogBundler.redact(raw)
+        assertFalse(redacted.contains("eyJhbGci"))
+        assertFalse(redacted.contains("sk-proj-1234567890abcdef"))
+        assertFalse(redacted.contains("mySecret99"))
+        assertTrue(redacted.contains("<REDACTED>"))
+        assertTrue(redacted.contains("/storage/emulated/<USER>"))
+        assertTrue(redacted.contains("/data/user/<USER>"))
+
+        // Noise folding collapses repeated non-important lines while keeping [E]/[W] lines.
+        val noisy = listOf(
+            "2026-12-24 10:01:00.001 [I] [Tick] sync frame 1",
+            "2026-12-24 10:01:00.100 [I] [Tick] sync frame 2",
+            "2026-12-24 10:01:00.200 [I] [Tick] sync frame 3",
+            "2026-12-24 10:01:00.300 [I] [Tick] sync frame 4",
+            "2026-12-24 10:01:00.400 [I] [Tick] sync frame 5",
+            "2026-12-24 10:01:00.500 [E] [Overlay] 悬浮窗异常 IOException",
+            "2026-12-24 10:01:00.600 [E] [Overlay] 悬浮窗异常 IOException"
+        )
+        val folded = FeedbackLogBundler.foldNoise(noisy)
+        assertTrue(folded.any { it.contains("已折叠 3 条重复诊断日志") })
+        assertEquals(2, folded.count { it.contains("[E] [Overlay]") })
+
+        // End-to-end bundle build with today + rotated + another date file.
+        val tempDir = Files.createTempDirectory("limbus-logs-test").toFile()
+        try {
+            File(tempDir, "LimbusLyric_Android_20261223.log").writeText("2026-12-23 09:00:00.000 [I] [Old] yesterday\n")
+            File(tempDir, "LimbusLyric_Android_20261224.log.1").writeText(
+                "2026-12-24 08:00:00.000 [I] [App] rotated token=topsecret123\n"
+            )
+            File(tempDir, "LimbusLyric_Android_20261224.log").writeText(
+                "2026-12-24 12:00:00.000 [I] [App] active session\n" +
+                    "2026-12-24 12:00:05.000 [E] [LyricRepo] 请求超时 TimeoutException\n"
+            )
+            val bundle = FeedbackLogBundler.buildTodayBundle(tempDir, "2026-12-24")
+            assertTrue(bundle.hasLog)
+            assertEquals("2026-12-24", bundle.date)
+            assertEquals(2, bundle.fileCount)
+            assertFalse(bundle.previewText.contains("yesterday"))
+            assertFalse(bundle.previewText.contains("topsecret123"))
+            assertTrue(bundle.previewText.contains("请求超时"))
+            assertTrue(bundle.summary.length <= FeedbackLogBundler.MAX_SUMMARY_CHARS)
+            assertTrue(bundle.gzipBase64.isNotEmpty())
+            assertTrue(bundle.gzipBase64.length <= FeedbackLogBundler.HARD_B64_LIMIT)
+            assertFalse(bundle.gzipBase64.contains("\n"))
+
+            // Verify Base64 -> single valid GZIP member -> valid UTF-8 matching previewText.
+            val gzBytes = Base64.getDecoder().decode(bundle.gzipBase64)
+            val unzipped = GZIPInputStream(ByteArrayInputStream(gzBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
+            assertEquals(bundle.previewText, unzipped)
+
+            val emptyDir = Files.createTempDirectory("limbus-logs-empty").toFile()
+            try {
+                val empty = FeedbackLogBundler.buildTodayBundle(emptyDir, "2026-12-24")
+                assertFalse(empty.hasLog)
+                assertEquals("", empty.gzipBase64)
+            } finally {
+                emptyDir.deleteRecursively()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test fun feedbackPayloadBuilderEnforcesServerProtocolAndSizeLimits() {
+        val env = FeedbackEnvironment(
+            versionName = "1.6.3",
+            versionCode = 13L,
+            envSummary = "Android 14 (API 34) | Xiaomi 14 | 1080x2400 | 3D艺术提词 | 网易云音乐",
+            detailText = "【设备与播放器信息】\n系统：Android 14\n模式：3D艺术提词 · 显示区域：顶部 50%"
+        )
+        val draft = FeedbackDraft(
+            category = "显示与悬浮窗",
+            content = "希望把显示区域调成顶部半屏后切换横屏也能自适应。",
+            contact = "123456789",
+            attachLog = true
+        )
+        val tempDir = Files.createTempDirectory("limbus-payload-log").toFile()
+        try {
+            File(tempDir, "LimbusLyric_Android_20261224.log").writeText(
+                "2026-12-24 14:00:00.000 [I] [App] test log line\n"
+            )
+            val bundle = FeedbackLogBundler.buildTodayBundle(tempDir, "2026-12-24")
+
+            val built = FeedbackPayloadBuilder.build(env, draft, bundle)
+            assertFalse(built.userTextTooLong)
+            assertTrue(built.attachedLog)
+            assertTrue(built.json.toByteArray(Charsets.UTF_8).size <= FeedbackPayloadBuilder.MAX_ATTACHED_BODY_BYTES)
+            val obj = JSONObject(built.json)
+            assertTrue(obj.getString("platform").contains("Android"))
+            assertEquals("显示与悬浮窗", obj.getString("category"))
+            assertEquals("v1.6.3", obj.getString("version"))
+            assertTrue(obj.getString("content").startsWith(draft.content))
+            assertTrue(obj.getString("content").contains("【设备与播放器信息】"))
+            assertEquals(bundle.gzipBase64, obj.getString("log_gzip_b64"))
+            assertTrue(obj.getString("log_summary").isNotBlank())
+
+            // Without log: total UTF-8 JSON must stay <= 8192 bytes even with huge detail suffix.
+            val hugeDetailEnv = env.copy(detailText = "诊断".repeat(5000))
+            val plain = FeedbackPayloadBuilder.build(hugeDetailEnv, draft.copy(attachLog = false), bundle)
+            assertFalse(plain.userTextTooLong)
+            assertFalse(plain.attachedLog)
+            assertTrue(plain.json.toByteArray(Charsets.UTF_8).size <= FeedbackPayloadBuilder.MAX_PLAIN_BODY_BYTES)
+            val plainObj = JSONObject(plain.json)
+            assertFalse(plainObj.has("log_gzip_b64"))
+            assertTrue(plainObj.getString("content").startsWith(draft.content))
+            assertTrue(plainObj.getString("content").length <= FeedbackPayloadBuilder.MAX_CONTENT_CHARS)
+
+            // Over-limit user text rejected rather than silently truncated.
+            val tooLong = FeedbackPayloadBuilder.build(env, draft.copy(content = "测".repeat(2005)), null)
+            assertTrue(tooLong.userTextTooLong)
+
+            // Server response parser checks.
+            assertEquals(
+                FeedbackSubmitResult.Success(42, true),
+                FeedbackPayloadBuilder.parseServerResponse(200, """{"ok":true,"id":42}""", true)
+            )
+            val rateErr = FeedbackPayloadBuilder.parseServerResponse(
+                429, """{"ok":false,"error":"提交太频繁啦，每小时最多提交 6 条，请稍后再试。"}""", false
+            )
+            assertTrue(rateErr is FeedbackSubmitResult.Failure && rateErr.message.contains("提交太频繁"))
+            val badJson = FeedbackPayloadBuilder.parseServerResponse(502, "<html>bad gateway</html>", false)
+            assertTrue(badJson is FeedbackSubmitResult.Failure)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

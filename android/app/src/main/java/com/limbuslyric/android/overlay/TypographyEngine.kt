@@ -97,7 +97,13 @@ data class LyricStyle(
     val entranceStyle: EntranceStyle = EntranceStyle.SMART,
     val exitStyle: ExitStyle = ExitStyle.FADE,
     val exitFlavor: Int = 20,
-    val desktopBarMotion: DesktopBarMotionStyle = DesktopBarMotionStyle.GLIDE
+    val desktopBarMotion: DesktopBarMotionStyle = DesktopBarMotionStyle.GLIDE,
+    val displayAreaAnchor: DisplayAreaAnchor = DisplayAreaAnchor.TOP,
+    val displayAreaPercent: Int = 100,
+    val displayAreaTop: Float = 0f,
+    val displayAreaBottom: Float = 1f,
+    val displayAreaLeft: Float = 0f,
+    val displayAreaRight: Float = 1f
 ) {
     val searchOrder: List<LyricSource>
         get() = if (mixedSource) LyricSource.normalize(sourcePriority) else listOf(primarySource)

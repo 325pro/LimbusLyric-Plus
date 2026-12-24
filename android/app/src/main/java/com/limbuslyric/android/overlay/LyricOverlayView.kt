@@ -27,15 +27,41 @@ class LyricOverlayView(context: Context) : View(context) {
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { strokeJoin = Paint.Join.ROUND }
     private val density = resources.displayMetrics.density
+    private val guideFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val guideDashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        pathEffect = DashPathEffect(floatArrayOf(8f * density, 6f * density), 0f)
+    }
+    private val guideCornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val guidePillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val guidePillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+    }
+    private val guideTextPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    private val guideInsetRect = RectF()
+    private val guideCornerPath = Path()
+    private val guidePillRect = RectF()
     private val insets = Rect()
     private val blocks = mutableMapOf<Int, Block>()
     private val controller = MinStayController()
     private var style = LyricStyle()
+    private var guideStyle = LyricStyle()
+    private var guideUntilMs = 0L
     private var song = ""
     private var lines: List<LyricLine> = emptyList()
     private var face = Typeface.DEFAULT_BOLD
     private var playing = false
-    private val wake = Runnable { if (playing) invalidate() }
+    private val wake = Runnable { if (playing || SystemClock.elapsedRealtime() < guideUntilMs) invalidate() }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -63,6 +89,15 @@ class LyricOverlayView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun showAreaGuide(settings: LyricStyle, durationMs: Long = 2400L) {
+        val now = SystemClock.elapsedRealtime()
+        guideStyle = settings
+        if (!playing) style = settings
+        guideUntilMs = now + durationMs.coerceAtLeast(600L)
+        removeCallbacks(wake)
+        invalidate()
+    }
+
     fun clearAll() {
         removeCallbacks(wake)
         val hadContent = playing || blocks.isNotEmpty() || lines.isNotEmpty()
@@ -71,10 +106,11 @@ class LyricOverlayView(context: Context) : View(context) {
         blocks.clear()
         lines = emptyList()
         song = ""
-        if (hadContent) invalidate()
+        if (hadContent || SystemClock.elapsedRealtime() < guideUntilMs) invalidate()
     }
 
     override fun onDetachedFromWindow() {
+        guideUntilMs = 0L
         removeCallbacks(wake)
         super.onDetachedFromWindow()
     }
@@ -535,41 +571,166 @@ class LyricOverlayView(context: Context) : View(context) {
         canvas.restoreToCount(checkpoint)
     }
 
+    private fun drawAreaGuide(canvas: Canvas, area: RectF, activeStyle: LyricStyle, guideAlpha: Float) {
+        val alpha = guideAlpha.coerceIn(0f, 1f)
+        if (alpha <= 0f) return
+        val cornerR = min(18f * density, min(area.width(), area.height()) * 0.25f)
+
+        // Subtle translucent rose tint inside the active display area; outside remains completely clean.
+        guideFillPaint.color = Color.argb((26f * alpha).roundToInt().coerceIn(0, 255), 227, 167, 179)
+        canvas.drawRoundRect(area, cornerR, cornerR, guideFillPaint)
+
+        // Dashed rose-pink outline inset by half stroke width so it stays crisp inside the area.
+        val dashInset = 0.9f * density
+        guideInsetRect.set(
+            area.left + dashInset,
+            area.top + dashInset,
+            area.right - dashInset,
+            area.bottom - dashInset
+        )
+        if (!guideInsetRect.isEmpty) {
+            guideDashPaint.color = Color.argb((215f * alpha).roundToInt().coerceIn(0, 255), 227, 167, 179)
+            canvas.drawRoundRect(guideInsetRect, cornerR, cornerR, guideDashPaint)
+        }
+
+        // Crisp solid ivory L-corner brackets (18dp legs, 3dp stroke).
+        val leg = min(18f * density, min(area.width(), area.height()) * 0.35f)
+        val bracketInset = 1.5f * density
+        val bl = area.left + bracketInset
+        val bt = area.top + bracketInset
+        val br = area.right - bracketInset
+        val bb = area.bottom - bracketInset
+        if (br > bl && bb > bt && leg > 0f) {
+            guideCornerPaint.color = Color.argb((240f * alpha).roundToInt().coerceIn(0, 255), 239, 233, 230)
+            guideCornerPath.reset()
+            // Top-left
+            guideCornerPath.moveTo(bl, bt + leg)
+            guideCornerPath.lineTo(bl, bt)
+            guideCornerPath.lineTo(bl + leg, bt)
+            // Top-right
+            guideCornerPath.moveTo(br - leg, bt)
+            guideCornerPath.lineTo(br, bt)
+            guideCornerPath.lineTo(br, bt + leg)
+            // Bottom-left
+            guideCornerPath.moveTo(bl, bb - leg)
+            guideCornerPath.lineTo(bl, bb)
+            guideCornerPath.lineTo(bl + leg, bb)
+            // Bottom-right
+            guideCornerPath.moveTo(br - leg, bb)
+            guideCornerPath.lineTo(br, bb)
+            guideCornerPath.lineTo(br, bb - leg)
+            canvas.drawPath(guideCornerPath, guideCornerPaint)
+        }
+
+        // Centered dark pill label strictly clamped inside the display area.
+        val innerMargin = 8f * density
+        val maxPillW = (area.width() - innerMargin * 2f).coerceAtLeast(0f)
+        val maxPillH = (area.height() - innerMargin * 2f).coerceAtLeast(0f)
+        if (maxPillW < 36f * density || maxPillH < 18f * density) return
+
+        val pillPadH = 12f * density
+        val pillPadV = 6f * density
+        val maxTextW = (maxPillW - pillPadH * 2f).coerceAtLeast(0f)
+        val shortLabel = DisplayAreaMath.shortBadge(activeStyle)
+        var label = "歌词显示区域 · $shortLabel"
+        guideTextPaint.textSize = sp(12.5f)
+        if (guideTextPaint.measureText(label) > maxTextW) {
+            guideTextPaint.textSize = sp(11f)
+        }
+        if (guideTextPaint.measureText(label) > maxTextW) {
+            label = shortLabel
+        }
+        if (guideTextPaint.measureText(label) > maxTextW && maxTextW > 0f) {
+            var end = label.length
+            while (end > 1 && guideTextPaint.measureText(label.substring(0, end) + "…") > maxTextW) {
+                end--
+            }
+            label = if (end > 1) label.substring(0, end) + "…" else label.take(1)
+        }
+
+        val textW = guideTextPaint.measureText(label)
+        val fm = guideTextPaint.fontMetrics
+        val textH = (fm.descent - fm.ascent).coerceAtLeast(1f)
+        val pillW = min(maxPillW, textW + pillPadH * 2f)
+        val pillH = min(maxPillH, textH + pillPadV * 2f)
+        val cx = area.centerX()
+        val cy = area.centerY()
+        guidePillRect.set(
+            (cx - pillW * 0.5f).coerceAtLeast(area.left),
+            (cy - pillH * 0.5f).coerceAtLeast(area.top),
+            (cx + pillW * 0.5f).coerceAtMost(area.right),
+            (cy + pillH * 0.5f).coerceAtMost(area.bottom)
+        )
+        val pillR = guidePillRect.height() * 0.5f
+        guidePillPaint.color = Color.argb((214f * alpha).roundToInt().coerceIn(0, 255), 20, 17, 25)
+        canvas.drawRoundRect(guidePillRect, pillR, pillR, guidePillPaint)
+        guidePillStrokePaint.color = Color.argb((150f * alpha).roundToInt().coerceIn(0, 255), 227, 167, 179)
+        canvas.drawRoundRect(guidePillRect, pillR, pillR, guidePillStrokePaint)
+
+        guideTextPaint.color = Color.argb((248f * alpha).roundToInt().coerceIn(0, 255), 239, 233, 230)
+        val baseline = guidePillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(label, guidePillRect.centerX(), baseline, guideTextPaint)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!playing) return
-        val margin = density * if (style.edgeGuard) 16f else 0f
-        val area = RectF(insets.left + margin, insets.top + margin,
-            width - insets.right - margin, height - insets.bottom - margin)
-        if (area.isEmpty) return
         val now = SystemClock.elapsedRealtime()
-        val visibleFadeMs = if (style.exitStyle == ExitStyle.INSTANT) 0
-            else maxOf(style.fadeMs, LyricMotionEngine.maxVisibleExitMs(style.exitStyle, style.fadeMs))
-        val rows = controller.visible(now, visibleFadeMs)
-        blocks.keys.retainAll(rows.map { it.index }.toSet())
+        val guideRemaining = guideUntilMs - now
+        val showGuide = guideRemaining > 0L
+        if (!playing && !showGuide) return
+
+        val activeStyle = if (playing) style else guideStyle
+        val margin = density * if (activeStyle.edgeGuard) 16f else 0f
+        val safeLeft = insets.left + margin
+        val safeTop = insets.top + margin
+        val safeRight = width - insets.right - margin
+        val safeBottom = height - insets.bottom - margin
+        val px = DisplayAreaMath.computePixelBounds(safeLeft, safeTop, safeRight, safeBottom, activeStyle)
+        val area = RectF(px.left, px.top, px.right, px.bottom)
+        if (area.isEmpty) return
+
         var animate = false
         var next = Long.MAX_VALUE
-        for (row in rows) {
-            if (row.index !in lines.indices) continue
-            val block = blocks.getOrPut(row.index) { layoutLine(row.index, area) }
-            val age = (now - row.born).coerceAtLeast(0L)
-            val fade = row.fadeAt
-            val exitDuration = block.exitMs
-            if (fade != null && now >= fade) {
-                if (block.exitStyle == ExitStyle.INSTANT || exitDuration <= 0L) continue
-                if (now >= fade + exitDuration) continue
+
+        if (playing) {
+            val visibleFadeMs = if (style.exitStyle == ExitStyle.INSTANT) 0
+                else maxOf(style.fadeMs, LyricMotionEngine.maxVisibleExitMs(style.exitStyle, style.fadeMs))
+            val rows = controller.visible(now, visibleFadeMs)
+            blocks.keys.retainAll(rows.map { it.index }.toSet())
+            for (row in rows) {
+                if (row.index !in lines.indices) continue
+                val block = blocks.getOrPut(row.index) { layoutLine(row.index, area) }
+                val age = (now - row.born).coerceAtLeast(0L)
+                val fade = row.fadeAt
+                val exitDuration = block.exitMs
+                if (fade != null && now >= fade) {
+                    if (block.exitStyle == ExitStyle.INSTANT || exitDuration <= 0L) continue
+                    if (now >= fade + exitDuration) continue
+                }
+                if (age < block.entryMs || (fade != null && now >= fade && now < fade + exitDuration)) {
+                    animate = true
+                }
+                if (fade != null && fade > now) next = min(next, fade)
+                val exitProgress = if (fade != null && now >= fade && exitDuration > 0L) {
+                    ((now - fade).toFloat() / exitDuration.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                drawBlock(canvas, block, age, exitProgress)
             }
-            if (age < block.entryMs || (fade != null && now >= fade && now < fade + exitDuration)) {
-                animate = true
-            }
-            if (fade != null && fade > now) next = min(next, fade)
-            val exitProgress = if (fade != null && now >= fade && exitDuration > 0L) {
-                ((now - fade).toFloat() / exitDuration.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-            drawBlock(canvas, block, age, exitProgress)
         }
+
+        if (showGuide) {
+            val fadeWindowMs = 450L
+            val guideAlpha = (guideRemaining.coerceAtMost(fadeWindowMs) / fadeWindowMs.toFloat()).coerceIn(0f, 1f)
+            drawAreaGuide(canvas, area, activeStyle, guideAlpha)
+            if (guideRemaining <= fadeWindowMs) {
+                animate = true
+            } else {
+                next = min(next, guideUntilMs - fadeWindowMs)
+            }
+        }
+
         removeCallbacks(wake)
         if (animate) postInvalidateOnAnimation()
-        else if (next != Long.MAX_VALUE) postDelayed(wake, (next - now).coerceAtLeast(1))
+        else if (next != Long.MAX_VALUE) postDelayed(wake, (next - now).coerceAtLeast(1L))
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.limbuslyric.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.6.2"
+        versionCode = 13
+        versionName = "1.6.3"
     }
     buildTypes {
         release {

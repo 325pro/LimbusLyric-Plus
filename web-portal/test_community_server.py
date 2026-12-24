@@ -60,6 +60,7 @@ class CommunityTests(unittest.TestCase):
             self.assertEqual("no-store", res.getheader("Cache-Control"))
             self.assertEqual("no-referrer", res.getheader("Referrer-Policy"))
             self.assertEqual("nosniff", res.getheader("X-Content-Type-Options"))
+            self.set_cookie = res.getheader("Set-Cookie")
             if page:
                 return body, res.getheader("Content-Security-Policy")
             result = json.loads(body)
@@ -233,6 +234,31 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual(tid, me["current_title"]["id"])
         self.assertEqual(2, len(me["titles"]))
         self.assertEqual(0, self.action("settle", period="month")["awarded"])
+
+    def test_admin_bookmark_cookie_login_logout(self):
+        login, csp = self.request("GET", "/admin", page=True)
+        self.assertIn("社区管理登录", login)
+        self.assertIn("default-src 'none'", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertNotIn("innerHTML", login)
+        self.assertNotIn(self.app.admin_token, login)
+        self.request("GET", "/admin/data", expected=403)
+        self.request("GET", "/admin" + self.admin, page=True)
+        cookie = "limbus_admin=" + self.app.admin_cookie_value
+        self.assertEqual(self.set_cookie, cookie + "; Path=/app/api/community/admin; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict")
+        self.assertNotIn(self.app.admin_token, self.set_cookie)
+        headers = {"Cookie": cookie}
+        page, _ = self.request("GET", "/admin", page=True, extra=headers)
+        self.assertIn("退出管理", page)
+        self.request("GET", "/admin/data", extra=headers)
+        self.request("GET", "/admin?token=wrong", extra=headers, expected=403)
+        self.request("POST", "/admin/logout", {}, extra=headers)
+        self.assertIn("Max-Age=0", self.set_cookie)
+        self.request("POST", "/admin/login", {"token": self.app.admin_token})
+        self.assertTrue(self.set_cookie.startswith(cookie + ";"))
+        for _ in range(9):
+            self.request("POST", "/admin/login", {"token": "wrong"}, expected=403)
+        self.request("POST", "/admin/login", {"token": "wrong"}, expected=429)
 
     def test_admin_dashboard_workshop_and_ban(self):
         self.request("GET", "/admin?token=no", expected=403)

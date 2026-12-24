@@ -22,6 +22,7 @@ import unicodedata
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -48,6 +49,7 @@ TITLES = (
     ("month2", "月榜星辉推手", "🌟", "violet", "月榜第二、三名"),
 )
 LIMITS = {
+    "admin_login": (10, 900),
     "avatar": (10, 3600),
     "captcha": (30, 600), "login": (15, 900), "password": (5, 900),
     "post": (10, 3600), "comment": (30, 3600), "like": (60, 3600), "report": (10, 3600),
@@ -487,6 +489,9 @@ class Community:
         root = Path(data_dir or os.environ.get("COMMUNITY_DATA_DIR", DATA_DIR))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.admin_token = admin_secret(root / "admin_token.txt")
+        self.admin_cookie_value = hmac.new(
+            self.admin_token.encode(), b"limbus_admin_cookie_v1", hashlib.sha256
+        ).hexdigest()
         self.path = root / "community.db"
         self.avatars = image_directory(root.resolve() / "avatars")
         self.covers = image_directory(root.resolve() / "covers")
@@ -621,11 +626,24 @@ class Community:
             db.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user["id"], digest(token)))
         return {}
 
-    def dispatch(self, method, path, q, data, ip, token, admin):
+    def valid_admin_token(self, value):
+        return isinstance(value, str) and secrets.compare_digest(value.encode(), self.admin_token.encode())
+
+    def dispatch(self, method, path, q, data, ip, token, admin, *, cookie_admin=False):
         now = int(self.clock())
+        if method == "POST" and path == "/admin/login":
+            # Commit the attempt before checking the secret so a 403 cannot undo it.
+            with self.transaction(True) as db:
+                throttle(db, "admin_login", ip, now)
+            require(self.valid_admin_token(data.get("token")), "管理口令不正确", 403)
+            return {}
+        if method == "POST" and path == "/admin/logout":
+            return {}
         admin_cover = re.fullmatch(r"/admin/cover/([0-9]+)", path)
         if path in ("/admin", "/admin/data", "/admin/action") or admin_cover:
-            require(secrets.compare_digest(admin.encode(), self.admin_token.encode()), "无管理权限", 403)
+            if admin is None and not cookie_admin and method == "GET" and path == "/admin":
+                return render_admin_login()
+            require(cookie_admin if admin is None else self.valid_admin_token(admin), "无管理权限", 403)
             if method == "GET" and admin_cover:
                 pid = number(admin_cover[1])
                 with self.transaction() as db:
@@ -1073,6 +1091,50 @@ def admin_data(db, q):
     return dict(stats=dict(stats), items=items[:limit], has_more=len(items) > limit, page=page)
 
 
+def render_admin_login():
+    nonce = secrets.token_urlsafe(24)
+    return ADMIN_LOGIN_HTML.replace("__NONCE__", html.escape(nonce)), nonce
+
+
+ADMIN_LOGIN_HTML = r"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>巴士提词器 · 社区管理登录</title>
+<style nonce="__NONCE__">
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;
+color:#fff1f4;background:radial-gradient(ellipse at 18% 10%,#48263e,transparent 58%),#110f19;
+font:15px/1.65 system-ui,sans-serif;color-scheme:dark}
+main{width:min(100%,410px);background:linear-gradient(145deg,#332335,#1b1929);
+border:1px solid #f4bce02e;border-radius:24px;padding:30px;box-shadow:0 20px 70px #0005}
+small{color:#f4b1c3;letter-spacing:.12em}h1{margin:6px 0 22px;font-size:24px}
+form{display:grid;gap:12px}input,button{font:inherit;border-radius:12px;padding:12px 15px;width:100%}
+input{background:#15111d;border:1px solid #775568}input:focus{outline:2px solid #ffc1d5}
+button{color:#291324;background:linear-gradient(115deg,#ffc4ba,#e0a8fc);border:0;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}p{color:#cbbcd5;font-size:13px;margin:0}#status{color:#ffafba}
+</style></head><body><main><small>✦　巴士提词器</small><h1>社区管理登录</h1>
+<form method="post"><label for="secret">管理口令</label>
+<input type="password" id="secret" required maxlength="128" autocomplete="current-password">
+<button type="submit">进入后台</button><p>登录后，本浏览器可在 30 天内直接访问收藏的管理页。共用设备上请使用「退出管理」。</p>
+<p role="alert" id="status"></p></form></main>
+<script nonce="__NONCE__">
+'use strict';
+const form=document.querySelector('form'),button=form.querySelector('button');
+const input=document.getElementById('secret'),statusText=document.getElementById('status');
+form.onsubmit=async event=>{
+ event.preventDefault();
+ if(button.disabled)return;
+ button.disabled=true;statusText.textContent='';
+ try{
+  const response=await fetch(location.pathname+'/login',{method:'POST',credentials:'same-origin',
+   headers:{'Content-Type':'application/json'},redirect:'error',cache:'no-store',
+   body:JSON.stringify({token:input.value.trim()})});
+  const result=await response.json();
+  if(!response.ok||!result.ok)throw Error(result.error||'登录未成功，请重试。');
+  input.value='';location.replace(location.pathname);
+ }catch(e){statusText.textContent=e.message;input.select();button.disabled=false}
+};
+</script></body></html>"""
+
+
 def render_admin():
     nonce = secrets.token_urlsafe(24)
     labels = ("幻彩流光", "星穹曜金", "绯红炽焰", "紫渊星纹", "极光青翠", "暗夜玫瑰", "周榜金冠")
@@ -1132,7 +1194,7 @@ background:linear-gradient(112deg,transparent 30%,#fff4,transparent 64%);transfo
 @media(max-width:700px){main{padding:20px 12px}#forge .layout{grid-template-columns:1fr}nav{gap:6px}nav button{padding:7px 9px}.tile{padding:12px}}
 </style></head><body>
 <main><header><div><small>✦　LIMBUSLYRIC　/　社区管理</small><h1>巴士提词器 · 荐曲社区</h1></div>
-<button id="refresh">刷新数据</button></header>
+<div class="tools"><button id="refresh">刷新数据</button><button id="logout">退出管理</button></div></header>
 <div id="stats"></div><nav id="nav" aria-label="管理栏目"></nav>
 <form id="search" class="row"><input id="query" maxlength="60" placeholder="账号、昵称或用户编号"><button>搜索用户</button></form>
 <section class="panel" id="forge" hidden><h2>✨ 酷炫头衔工坊</h2>
@@ -1168,9 +1230,10 @@ function button(text,fn,cls=''){
 function toast(text){
  $('toast').textContent=text;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',3800);
 }
+function adminHeaders(){return token?{'X-Admin-Token':token}:{}}
 async function api(path,data){
- const res=await fetch(location.pathname+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',
- headers:{'X-Admin-Token':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+ const res=await fetch(location.pathname+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',credentials:'same-origin',
+ headers:{...adminHeaders(),'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
  const result=await res.json();
  if(!result.ok)throw Error(result.error);return result;
 }
@@ -1215,7 +1278,7 @@ function assign(t,revoke){
 function date(ts){return new Date(ts*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}
 async function hiddenCover(pic,id){
  try{
-  const res=await fetch(location.pathname+'/cover/'+id,{headers:{'X-Admin-Token':token},cache:'no-store',redirect:'error'});
+  const res=await fetch(location.pathname+'/cover/'+id,{headers:adminHeaders(),credentials:'same-origin',cache:'no-store',redirect:'error'});
   if(!res.ok)throw Error();
   const blob=await res.blob();
   if(!pic.isConnected)return;
@@ -1301,6 +1364,12 @@ $('search').onsubmit=e=>{e.preventDefault();page=1;load()};
 $('refresh').onclick=load;$('prev').onclick=()=>{page--;load()};$('next').onclick=()=>{page++;load()};
 $('saveWords').onclick=()=>act('set_words',{words:$('terms').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},'保存并立即应用新词库？');
 $('settle').onclick=()=>act('settle',{period:'both'});
+$('logout').onclick=async()=>{
+ if(busy)return;
+ busy=true;
+ try{await api('/logout',{});location.replace(location.pathname)}
+ catch(e){toast(e.message);busy=false}
+};
 preview();go('users');
 </script></body></html>"""
 
@@ -1324,6 +1393,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def end_headers(self):
+        if getattr(self, "admin_cookie_header", None):
+            self.send_header("Set-Cookie", self.admin_cookie_header)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         age = getattr(self, "image_cache_age", 0)
@@ -1380,12 +1451,23 @@ class Handler(BaseHTTPRequestHandler):
         json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         return data
 
+    def valid_admin_cookie(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return False
+        found = cookies.get("limbus_admin")
+        return found is not None and secrets.compare_digest(
+            found.value.encode(), self.server.community.admin_cookie_value.encode())
+
     def route(self):
+        self.admin_cookie_header = None
         try:
             parsed = urlsplit(self.path)
             require(parsed.path.startswith(PREFIX + "/"), "接口不存在", 404)
             path = parsed.path[len(PREFIX):]
-            query = parse_qs(parsed.query, max_num_fields=16, errors="strict")
+            query = parse_qs(parsed.query, max_num_fields=16, errors="strict", keep_blank_values=path == "/admin")
             require(all(len(items) == 1 for items in query.values()), "请勿重复传递查询参数")
             q = {key: values[0] for key, values in query.items()}
             token = ""
@@ -1394,8 +1476,22 @@ class Handler(BaseHTTPRequestHandler):
                 match = re.fullmatch(r"Bearer ([a-zA-Z0-9_-]{43})", auth, re.ASCII | re.I)
                 require(match and len(self.headers.get_all("Authorization")) == 1, "登录凭据无效", 401)
                 token = match[1]
-            admin = self.headers.get("X-Admin-Token", q.get("token", ""))
-            result = self.server.community.dispatch(self.command, path, q, self.body(path), client_ip(self), token, admin)
+            admin_page = self.command == "GET" and path == "/admin"
+            admin_post = self.command == "POST" and path in ("/admin/login", "/admin/logout")
+            if admin_post:
+                require(self.headers.get_content_type() == "application/json", "请提交 JSON 数据", 415)
+            # An explicit bookmark token must be checked even when the browser has a valid cookie.
+            admin = q.get("token", self.headers.get("X-Admin-Token")) if admin_page else (
+                self.headers.get("X-Admin-Token", q.get("token")))
+            cookie_admin = admin is None and (admin_page or path.startswith("/admin/")) and self.valid_admin_cookie()
+            result = self.server.community.dispatch(self.command, path, q, self.body(path), client_ip(self), token,
+                                                    admin, cookie_admin=cookie_admin)
+            if (admin_page and "token" in q) or admin_post:
+                logout = path == "/admin/logout"
+                value = "" if logout else self.server.community.admin_cookie_value
+                lifetime = 0 if logout else 30 * 86400
+                self.admin_cookie_header = (f"limbus_admin={value}; Path={PREFIX}/admin; Max-Age={lifetime}; "
+                                            "HttpOnly; Secure; SameSite=Strict")
             if isinstance(result, tuple):
                 self.send_body(200, result[0], result[1])
             else:

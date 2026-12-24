@@ -2,6 +2,7 @@ package com.limbuslyric.android.community
 
 import android.content.Context
 import android.webkit.WebStorage
+import com.limbuslyric.android.feedback.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -188,15 +189,19 @@ class CommunityPluginManager(private val app: Context) {
         val before = mutable.value
         if (before.busy || !mutable.compareAndSet(before, before.copy(busy = true, message = label))) return
         scope.launch {
+            AppLogger.i("CommunityPlugin", "开始插件操作：$label")
             val message = try {
                 operation()
             } catch (e: Exception) {
+                AppLogger.w("CommunityPlugin", "插件操作失败：$label", e)
                 when (e) {
                     is java.io.IOException -> "操作失败，请检查网络和存储空间后重试。"
                     else -> "操作未完成，请检查插件包、版本和完整性后重试。"
                 }
             }
-            mutable.value = local().copy(message = message)
+            val updated = local()
+            AppLogger.i("CommunityPlugin", "插件操作结束 · installed=${updated.installed} · version=${updated.version} · msg=$message")
+            mutable.value = updated.copy(message = message)
         }
     }
 

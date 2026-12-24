@@ -3,10 +3,13 @@ package com.limbuslyric.android
 import android.app.Application
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import android.widget.Toast
 import com.limbuslyric.android.community.CommunityPluginManager
+import com.limbuslyric.android.feedback.AppLogger
+import com.limbuslyric.android.feedback.FeedbackClient
 import com.limbuslyric.android.lyrics.LyricRepository
 import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.MediaSessionTracker
@@ -32,9 +35,11 @@ data class AnnouncementPrefs(
 class LimbusApp : Application() {
     val updater by lazy { AppUpdater(this) }
     val communityPlugin by lazy { CommunityPluginManager(this) }
+    val feedbackClient by lazy { FeedbackClient() }
     val tracker by lazy { MediaSessionTracker(this) }
     val repository by lazy { LyricRepository(filesDir) }
     val style = MutableStateFlow(LyricStyle())
+    val displayAreaGuidePulse = MutableStateFlow(0L)
     val fonts = MutableStateFlow<Map<String, Typeface>>(emptyMap())
     val demo = MutableStateFlow(false)
     val status = MutableStateFlow(OverlayStatus())
@@ -58,6 +63,12 @@ class LimbusApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLogger.init(this)
+        AppLogger.i(
+            "App",
+            "LimbusLyric Android 启动 · SDK=${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE}) · " +
+                "device=${Build.MANUFACTURER} ${Build.MODEL}"
+        )
         offsets.value = runCatching {
             val json = JSONObject(offsetFile.readFully().toString(Charsets.UTF_8))
             buildMap<String, Int> {
@@ -80,8 +91,15 @@ class LimbusApp : Application() {
             }
         }
         val saved = runCatching { JSONObject(settings.readFully().toString(Charsets.UTF_8)) }
+            .onFailure {
+                if (File(filesDir, "settings.json").exists()) {
+                    AppLogger.w("App", "读取 settings.json 失败，使用默认设置", it)
+                }
+            }
             .getOrDefault(JSONObject())
-        style.value = runCatching { decode(saved) }.getOrDefault(LyricStyle())
+        style.value = runCatching { decode(saved) }
+            .onFailure { AppLogger.w("App", "解析悬浮样式配置失败，已回退默认配置", it) }
+            .getOrDefault(LyricStyle())
         val defaults = AppAppearance()
         appearance.value = AppAppearance(
             appBgThemeId = saved.optString("appBgThemeId", defaults.appBgThemeId).takeIf {
@@ -121,6 +139,10 @@ class LimbusApp : Application() {
     fun change(s: LyricStyle) {
         style.value = s
         saves.trySend(Unit)
+    }
+
+    fun flashDisplayAreaGuide() {
+        displayAreaGuidePulse.value = System.nanoTime()
     }
 
     fun changeAppearance(next: AppAppearance) {
@@ -274,6 +296,15 @@ class LimbusApp : Application() {
         put("desktopBarHighlightColor", s.desktopBarHighlightColor)
         put("desktopBarDualLine", s.desktopBarDualLine)
         put("desktopBarMotion", s.desktopBarMotion.name)
+        val customArea = DisplayAreaMath.sanitizeCustom(
+            s.displayAreaLeft, s.displayAreaTop, s.displayAreaRight, s.displayAreaBottom
+        )
+        put("displayAreaAnchor", s.displayAreaAnchor.name)
+        put("displayAreaPercent", s.displayAreaPercent.coerceIn(DisplayAreaMath.MIN_PERCENT, DisplayAreaMath.MAX_PERCENT))
+        put("displayAreaTop", customArea.top.toDouble())
+        put("displayAreaBottom", customArea.bottom.toDouble())
+        put("displayAreaLeft", customArea.left.toDouble())
+        put("displayAreaRight", customArea.right.toDouble())
     }
 
     private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, fallback: T): T =
@@ -285,6 +316,12 @@ class LimbusApp : Application() {
         val sources = (0 until priority.length()).mapNotNull { index ->
             LyricSource.entries.firstOrNull { it.name == priority.optString(index) }
         }
+        val customArea = DisplayAreaMath.sanitizeCustom(
+            optDouble("displayAreaLeft", d.displayAreaLeft.toDouble()).toFloat(),
+            optDouble("displayAreaTop", d.displayAreaTop.toDouble()).toFloat(),
+            optDouble("displayAreaRight", d.displayAreaRight.toDouble()).toFloat(),
+            optDouble("displayAreaBottom", d.displayAreaBottom.toDouble()).toFloat()
+        )
         LyricStyle(
             overlayMode = choice("overlayMode", d.overlayMode),
             desktopBarLocked = optBoolean("desktopBarLocked", d.desktopBarLocked),
@@ -294,6 +331,13 @@ class LimbusApp : Application() {
             desktopBarHighlightColor = optInt("desktopBarHighlightColor", d.desktopBarHighlightColor) or 0xFF000000.toInt(),
             desktopBarDualLine = optBoolean("desktopBarDualLine", d.desktopBarDualLine),
             desktopBarMotion = choice("desktopBarMotion", d.desktopBarMotion),
+            displayAreaAnchor = choice("displayAreaAnchor", d.displayAreaAnchor),
+            displayAreaPercent = optInt("displayAreaPercent", d.displayAreaPercent)
+                .coerceIn(DisplayAreaMath.MIN_PERCENT, DisplayAreaMath.MAX_PERCENT),
+            displayAreaTop = customArea.top,
+            displayAreaBottom = customArea.bottom,
+            displayAreaLeft = customArea.left,
+            displayAreaRight = customArea.right,
             mixedSource = optBoolean("mixedSource", d.mixedSource),
             primarySource = choice("primarySource", d.primarySource),
             sourcePriority = LyricSource.normalize(sources),

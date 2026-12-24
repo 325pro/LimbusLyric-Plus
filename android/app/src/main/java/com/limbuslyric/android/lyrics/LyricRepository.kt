@@ -2,6 +2,7 @@ package com.limbuslyric.android.lyrics
 
 import android.util.AtomicFile
 import android.util.Base64
+import com.limbuslyric.android.feedback.AppLogger
 import com.limbuslyric.android.media.PlaybackSnapshot
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
@@ -134,7 +135,7 @@ class LyricRepository(filesDir: File) {
         val order = style.searchOrder
         for (source in order.filterNot { it in skipSources }.ifEmpty { order }) {
             currentCoroutineContext().ensureActive()
-            val hit = attempt {
+            val hit = attempt(source) {
                 when (source) {
                     LyricSource.NETEASE -> netease(song)
                     LyricSource.QQ -> qq(song)
@@ -150,12 +151,22 @@ class LyricRepository(filesDir: File) {
             }
             return@withContext result
         }
+        AppLogger.i("LyricRepo", "全部词源均未命中 · order=${order.joinToString(",") { it.name }}")
         LyricResult("未找到同步歌词，可重新搜词")
     }
 
-    private suspend fun attempt(block: suspend () -> LyricResult?): LyricResult? = try {
-        withTimeoutOrNull(14000) { block() }
-    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    private suspend fun attempt(source: LyricSource, block: suspend () -> LyricResult?): LyricResult? = try {
+        val out = withTimeoutOrNull(14000) { block() }
+        if (out == null) {
+            AppLogger.i("LyricRepo", "词源无结果或超时 · source=${source.name}")
+        }
+        out
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLogger.w("LyricRepo", "词源请求失败 · source=${source.name}", e)
+        null
+    }
 
     private suspend fun get(url: String, vararg params: Pair<String, String>): String {
         val address = url.toHttpUrl().newBuilder().apply {

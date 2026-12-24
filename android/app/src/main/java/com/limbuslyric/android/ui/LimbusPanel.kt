@@ -35,13 +35,17 @@ import com.limbuslyric.android.*
 import com.limbuslyric.android.R
 import com.limbuslyric.android.community.CommunityActivity
 import com.limbuslyric.android.community.CommunityPluginState
+import com.limbuslyric.android.feedback.AppLogger
+import com.limbuslyric.android.feedback.FeedbackLogBundle
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.DesktopBarMotionStyle
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
 import com.limbuslyric.android.overlay.OverlayMode
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val Ivory = Color(0xFFEFE9E6)
 internal val Rose: Color
@@ -70,6 +74,14 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
     val announcementPrefs by app.announcementPrefs.collectAsState()
     var manualAnnouncementOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOpenCommunity by rememberSaveable { mutableStateOf(false) }
+    var feedbackOpen by rememberSaveable { mutableStateOf(false) }
+    var logViewerOpen by rememberSaveable { mutableStateOf(false) }
+    var logViewerBundle by remember { mutableStateOf<FeedbackLogBundle?>(null) }
+    LaunchedEffect(logViewerOpen) {
+        if (logViewerOpen) {
+            logViewerBundle = withContext(Dispatchers.IO) { AppLogger.buildTodayBundle() }
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val openCommunity = { CommunityActivity.open(context) }
     val launchOrInstallCommunity: () -> Unit = {
@@ -123,6 +135,19 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                 }
             )
         }
+        if (feedbackOpen) {
+            FeedbackModalDialog(
+                app = app,
+                access = access,
+                onDismiss = { feedbackOpen = false }
+            )
+        }
+        if (logViewerOpen) {
+            DailyLogViewerDialog(
+                bundle = logViewerBundle,
+                onDismiss = { logViewerOpen = false }
+            )
+        }
         Box(Modifier.fillMaxSize()) {
             AppBackdrop(theme, appearance, photo, Modifier.matchParentSize())
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -171,14 +196,29 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                         scope.launch { scrolls[3].scrollTo(0) }
                                     }
                                 }
-                                SyncCoverBanner(running, style.overlayMode)
+                                SyncCoverBanner(running, style.overlayMode) { feedbackOpen = true }
                                 CommunityEntryHeroCard(community, launchOrInstallCommunity)
-                                SyncPage(app, access, grant, toggle)
+                                SyncPage(
+                                    app = app,
+                                    access = access,
+                                    grant = grant,
+                                    toggle = toggle,
+                                    onOpenDisplayAreaAdvanced = {
+                                        tab = 2
+                                        scope.launch { scrolls[2].scrollTo(0) }
+                                    }
+                                )
                             }
                             1 -> FontPage(app, style)
                             2 -> {
-                                AppearanceCard(app, appearance, theme, photo, pickBackground)
+                                DisplayAreaCard(
+                                    style = style,
+                                    overlayRunning = running.running && style.overlayMode == OverlayMode.TELEPROMPTER,
+                                    onChange = app::change,
+                                    onPreviewGuide = app::flashDisplayAreaGuide
+                                )
                                 MotionPage(app, style)
+                                AppearanceCard(app, appearance, theme, photo, pickBackground)
                             }
                             3 -> SupportPage(
                                 updater = app.updater,
@@ -188,7 +228,9 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                 announcementPrefs = announcementPrefs,
                                 onSetSuppressAnnouncements = app::setSuppressAnnouncements,
                                 onOpenAnnouncement = { manualAnnouncementOpen = true },
-                                onLaunchOrInstallCommunity = launchOrInstallCommunity
+                                onLaunchOrInstallCommunity = launchOrInstallCommunity,
+                                onOpenFeedback = { feedbackOpen = true },
+                                onOpenLogViewer = { logViewerOpen = true }
                             )
                         }
                         Spacer(Modifier.height(12.dp))
@@ -299,7 +341,7 @@ private fun CommunityEntryHeroCard(community: CommunityPluginState, onLaunchOrIn
 }
 
 @Composable
-private fun SyncCoverBanner(status: OverlayStatus, mode: OverlayMode) {
+private fun SyncCoverBanner(status: OverlayStatus, mode: OverlayMode, onOpenFeedback: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Box(Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape)
         .border(1.dp, Rose.copy(alpha = 0.32f), shape)) {
@@ -307,6 +349,10 @@ private fun SyncCoverBanner(status: OverlayStatus, mode: OverlayMode) {
             contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             listOf(Color.Transparent, Color(0x40121116), Color(0xF7121016)))))
+        FeedbackEntryButton(
+            onClick = onOpenFeedback,
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+        )
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 17.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (mode == OverlayMode.DESKTOP_BAR) "巴士提词器 · 经典桌面歌词" else "巴士提词器 · 全屏悬浮艺术字",
@@ -382,7 +428,13 @@ internal fun Choices(labels: List<String>, selected: Int, change: (Int) -> Unit)
 }
 
 @Composable
-private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: () -> Unit) {
+private fun SyncPage(
+    app: LimbusApp,
+    access: Access,
+    grant: (Grant) -> Unit,
+    toggle: () -> Unit,
+    onOpenDisplayAreaAdvanced: () -> Unit
+) {
     val status by app.status.collectAsState()
     val song by app.tracker.playback.collectAsState()
     val demo by app.demo.collectAsState()
@@ -421,7 +473,17 @@ private fun SyncPage(app: LimbusApp, access: Access, grant: (Grant) -> Unit, tog
             }
         }
     }
-    if (style.overlayMode == OverlayMode.DESKTOP_BAR) DesktopBarSettings(app, style)
+    if (style.overlayMode == OverlayMode.DESKTOP_BAR) {
+        DesktopBarSettings(app, style)
+    } else {
+        DisplayAreaQuickCard(
+            style = style,
+            overlayRunning = status.running,
+            onChange = app::change,
+            onPreviewGuide = app::flashDisplayAreaGuide,
+            onOpenAdvanced = onOpenDisplayAreaAdvanced
+        )
+    }
     LyricTuning(app, song.songKey, song.title, status.running && !demo && song.title.isNotBlank())
     Glass("权限与后台体检") {
         Caption("屏幕演示只需悬浮窗。同步音乐还需要通知使用权，仅用于获取媒体会话，不读取通知正文。")

@@ -147,6 +147,13 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.6.3', date: '2026-12-24', title: '弹幕式歌词显示区域调节与一键带日志反馈',
+    notes: [
+      '3D 艺术提词新增弹幕式「显示区域」调节：支持 1/4 屏、半屏、3/4 屏、全屏快捷切换与 20%–100% 滑块，可选择顶部/居中/底部锚点或自定义上下左右范围，拖动时在手机缩略图与真实悬浮屏幕上同步实时亮框预览。',
+      '新增应用内一键反馈至官网功能：首页横幅与支持页双醒目入口，自动扫描设备型号、权限体检与当前播放器状态，默认附带今日脱敏排障日志（支持发送前预览、复制与文件分享），免开浏览器一键直达开发者反馈箱。',
+    ],
+  },
+  {
     version: '1.6.2', date: '2026-12-24', title: '移植 PC 全套歌词入场/退场动效与经典桌面歌词丝滑转场重做',
     notes: [
       '完整移植电脑端全部歌词入场与退场动效风格：3D 艺术提词支持 8 种入场（智能平滑、柔和淡入、打字机、轻轻上浮、侧滑淡入、轻弹入场、整句齐出、随机入场）与 10 种退场（整行淡出、逐字消失、从左到右、从右到左、快速收缩、轻跃下坠、柔和下沉、渐进失焦、直接消失、随机退场），内置随退场切换的专属「退场风味」滑块。',
@@ -205,9 +212,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.6.2',
-  release: { url: '/app/LimbusLyric_v1.6.2_install.apk', size: '11.5 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.6.2_update.apk', size: '11.5 MB' },
+  version: '1.6.3',
+  release: { url: '/app/LimbusLyric_v1.6.3_install.apk', size: '11.5 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.6.3_update.apk', size: '11.5 MB' },
   changelog: androidLog,
 }
 

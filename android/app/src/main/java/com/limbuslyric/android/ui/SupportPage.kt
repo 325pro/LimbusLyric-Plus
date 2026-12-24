@@ -35,6 +35,9 @@ import com.limbuslyric.android.update.UpdateState
 import kotlin.math.roundToInt
 
 private val builtInLog = listOf(
+    ReleaseEntry("1.6.3", "2026-12-24", "弹幕式歌词显示区域调节与一键带日志反馈", listOf(
+        "3D 艺术提词新增弹幕式「显示区域」调节：支持 1/4 屏、半屏、3/4 屏、全屏快捷切换与 20%–100% 滑块，支持顶部/居中/底部锚点与自定义上下左右范围，拖动时在手机缩略图和悬浮屏幕上同步实时亮框预览。",
+        "新增应用内一键反馈至官网功能：自动扫描设备型号、悬浮窗与权限体检及活跃播放器状态，默认附带今日脱敏排障日志（支持发送前预览、复制与文件分享），免开浏览器一键直达开发者反馈箱。")),
     ReleaseEntry("1.6.2", "2026-12-24", "全套入场/退场动效移植与经典桌面歌词丝滑转场", listOf(
         "3D 艺术提词完整移植电脑端 8 种入场（智能平滑、柔和淡入、打字机、轻轻上浮、侧滑淡入、轻弹入场、整句齐出、随机入场）与 10 种退场（整行淡出、逐字消失、从左到右、从右到左、快速收缩、轻跃下坠、柔和下沉、渐进失焦、直接消失、随机退场），并支持专属退场风味强度调节。",
         "重做经典桌面歌词转场引擎，告别硬切，新增丝滑上推接力、打字机、轻弹跃动、侧滑切换、柔光淡入与随机风格 6 种转场，消除描边发灰与暂停闪跳。",
@@ -93,7 +96,9 @@ internal fun SupportPage(
     announcementPrefs: AnnouncementPrefs,
     onSetSuppressAnnouncements: (Boolean) -> Unit,
     onOpenAnnouncement: () -> Unit,
-    onLaunchOrInstallCommunity: () -> Unit
+    onLaunchOrInstallCommunity: () -> Unit,
+    onOpenFeedback: () -> Unit,
+    onOpenLogViewer: () -> Unit
 ) {
     val context = LocalContext.current
     val openPage: () -> Unit = {
@@ -108,6 +113,10 @@ internal fun SupportPage(
         announcementPrefs = announcementPrefs,
         onSetSuppressAnnouncements = onSetSuppressAnnouncements,
         onOpenAnnouncement = onOpenAnnouncement
+    )
+    FeedbackSupportCard(
+        onOpenFeedback = onOpenFeedback,
+        onOpenLogViewer = onOpenLogViewer
     )
     Glass("扩展插件 · 巴士乐友广场（可选）", highlight = true) {
         if (community.installed) {

@@ -11,6 +11,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.limbuslyric.android.feedback.AppLogger
 import com.limbuslyric.android.service.LyricNotificationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,17 +121,21 @@ class MediaSessionTracker(context: Context) {
             if (!connected) {
                 sessions.addOnActiveSessionsChangedListener(changed, listener, handler)
                 connected = true
+                AppLogger.i("MediaSession", "已连接媒体会话监听器")
             }
             replace(sessions.getActiveSessions(listener))
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            AppLogger.w("MediaSession", "连接媒体会话失败（缺少通知使用权）", e)
             disconnect()
         }
     }
 
     fun disconnect() {
+        val wasConnected = connected
         connected = false
         runCatching { manager?.removeOnActiveSessionsChangedListener(changed) }
         replace(emptyList())
+        if (wasConnected) AppLogger.i("MediaSession", "已断开媒体会话监听")
     }
 
     private fun replace(list: List<MediaController>) {
@@ -190,6 +195,14 @@ class MediaSessionTracker(context: Context) {
         if (best.packageName.isNotBlank()) {
             lastActivePackageName = best.packageName
             lastActivePlayerName = best.playerName
+        }
+        if (best.packageName != old.packageName || best.isPlaying != old.isPlaying) {
+            AppLogger.i(
+                "MediaSession",
+                "活跃会话变更 · pkg=${best.packageName.ifBlank { "none" }} · " +
+                    "player=${best.playerName.ifBlank { "无" }} · playing=${best.isPlaying} · " +
+                    "controllers=${controllers.size}"
+            )
         }
         val jumped = best.songKey != old.songKey || best.packageName != old.packageName ||
             abs(best.currentPositionMs(now) - old.currentPositionMs(now)) > 700

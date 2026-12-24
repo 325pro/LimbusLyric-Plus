@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import com.limbuslyric.android.feedback.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -144,9 +145,16 @@ class AppUpdater(private val app: Application) {
                 mutableState.update { it.copy(manifest = manifest, selectedPackage = pkg,
                     downloadedFile = ready, progress = if (ready == null) 0f else 1f,
                     lastCheckedAt = System.currentTimeMillis()) }
+                AppLogger.i(
+                    "Updater",
+                    "更新检查完成 · current=${before.currentVersion}(${before.currentVersionCode}) · " +
+                        "latest=${manifest.latestVersion}(${manifest.latestVersionCode}) · " +
+                        "matched=${pkg?.signatureMatched == true}"
+                )
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.w("Updater", "检查更新失败", e)
                 // Startup checks never show a dialog or a toast.
                 mutableState.update { it.copy(errorMessage = "暂时无法获取最新版本，请检查网络后重试。") }
             } finally {
@@ -201,6 +209,7 @@ class AppUpdater(private val app: Application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppLogger.w("Updater", "下载或校验更新包失败", e)
                 val message = if (e is UpdateFailure) e.message else "更新包下载失败，请检查网络和剩余空间后重试。"
                 mutableState.update { it.copy(errorMessage = message, downloadedFile = null, progress = 0f) }
             } finally {

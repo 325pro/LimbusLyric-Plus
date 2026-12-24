@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.limbuslyric.android.feedback.AppLogger
 import com.limbuslyric.android.service.LyricNotificationListenerService
 import com.limbuslyric.android.service.LyricOverlayService
 import com.limbuslyric.android.ui.LimbusPanel
@@ -69,9 +70,17 @@ class MainActivity : ComponentActivity() {
             getSystemService(android.app.NotificationManager::class.java)
                 ?.isNotificationListenerAccessGranted(ComponentName(this, LyricNotificationListenerService::class.java)) == true
         } else packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
-        access = Access(Settings.canDrawOverlays(this), sessions,
+        val nextAccess = Access(Settings.canDrawOverlays(this), sessions,
             getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true,
             NotificationManagerCompat.from(this).areNotificationsEnabled())
+        if (nextAccess != access) {
+            AppLogger.i(
+                "Permission",
+                "权限状态更新 · overlay=${nextAccess.overlay}, sessions=${nextAccess.sessions}, " +
+                    "battery=${nextAccess.battery}, notifications=${nextAccess.notifications}"
+            )
+        }
+        access = nextAccess
     }
 
     private fun notice(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -107,8 +116,13 @@ class MainActivity : ComponentActivity() {
             }.onFailure { stopService(service) }
             !Settings.canDrawOverlays(this) -> grant(Grant.OVERLAY)
             !app.demo.value && !access.sessions -> grant(Grant.SESSIONS)
-            else -> runCatching { ContextCompat.startForegroundService(this, service) }
-                .onFailure { notice("无法启动前台服务，请检查系统权限") }
+            else -> runCatching {
+                AppLogger.i("MainActivity", "用户点击启动悬浮提词 · demo=${app.demo.value}")
+                ContextCompat.startForegroundService(this, service)
+            }.onFailure {
+                AppLogger.e("MainActivity", "启动悬浮提词前台服务失败", it)
+                notice("无法启动前台服务，请检查系统权限")
+            }
         }
     }
 }

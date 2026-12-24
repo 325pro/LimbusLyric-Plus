@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.widget.Toast
 import com.limbuslyric.android.*
+import com.limbuslyric.android.feedback.AppLogger
 import com.limbuslyric.android.lyrics.LyricLine
 import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.PlaybackSnapshot
@@ -104,6 +105,7 @@ class LyricOverlayService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == STOP || !scope.isActive) {
+            AppLogger.i("OverlayService", "收到停止悬浮提词请求")
             shutdown()
             stopSelf()
             return START_NOT_STICKY
@@ -112,19 +114,23 @@ class LyricOverlayService : Service() {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } else startForeground(ID, notification())
-            if (!Settings.canDrawOverlays(this)) throw SecurityException()
+            if (!Settings.canDrawOverlays(this)) throw SecurityException("缺少悬浮窗权限")
             if (overlay == null) {
-                attach(app.style.value)
+                val initial = app.style.value
+                attach(initial)
                 app.status.value = OverlayStatus(true)
+                AppLogger.i("OverlayService", "悬浮提词服务已启动 · mode=${initial.overlayMode.name}")
                 observe()
             }
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            AppLogger.e("OverlayService", "启动悬浮窗服务失败", e)
             windowFailure()
         }
         return START_NOT_STICKY
     }
 
     private fun windowFailure() {
+        AppLogger.w("OverlayService", "悬浮窗展示异常，正在停止服务")
         shutdown()
         Toast.makeText(this, "无法显示悬浮歌词，请检查悬浮窗权限和后台限制", Toast.LENGTH_LONG).show()
         stopSelf()
@@ -255,6 +261,7 @@ class LyricOverlayService : Service() {
     private fun syncWindow(style: LyricStyle) {
         val desktop = style.overlayMode == OverlayMode.DESKTOP_BAR
         if (desktop != (overlay is DesktopBarOverlayView)) {
+            AppLogger.i("OverlayService", "切换悬浮窗形态 -> ${style.overlayMode.name}")
             detach()
             attach(style)
         } else if (desktop) {
@@ -277,6 +284,17 @@ class LyricOverlayService : Service() {
     }
 
     private fun observe() {
+        scope.launch {
+            app.displayAreaGuidePulse
+                .drop(1)
+                .filter { it != 0L }
+                .collect {
+                    val currentStyle = app.style.value
+                    if (currentStyle.overlayMode == OverlayMode.TELEPROMPTER) {
+                        (overlay as? LyricOverlayView)?.showAreaGuide(currentStyle)
+                    }
+                }
+        }
         val clocks = combine(app.tracker.playback, app.demo) { snapshot, requested ->
             val real = snapshot.isPlaying && snapshot.title.isNotBlank()
             if (real && requested) app.demo.value = false
@@ -328,8 +346,16 @@ class LyricOverlayService : Service() {
                         app.repository.find(song, style, force = retry || switch || changingCustom,
                             skipSources = skipped.toSet(), ignoreCustom = switch)
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { LyricResult("搜词失败，请稍后重试") }
+                    catch (e: Exception) {
+                        AppLogger.w("OverlayService", "歌词查询异常", e)
+                        LyricResult("搜词失败，请稍后重试")
+                    }
                     currentCoroutineContext().ensureActive()
+                    if (result.lines.isEmpty()) {
+                        AppLogger.i("OverlayService", "歌词匹配未命中 · source=${result.source}")
+                    } else {
+                        AppLogger.i("OverlayService", "歌词匹配成功 · source=${result.source} · lines=${result.lines.size}")
+                    }
                     if (result.lines.isEmpty() && previous != null) {
                         skipped.clear()
                         publish(request.key, previous.copy(source = "未找到新版本 · 保留原词", loading = false))
@@ -347,7 +373,8 @@ class LyricOverlayService : Service() {
             }.collectLatest { (clock, data, style, face, offsetMs) ->
                 try {
                     syncWindow(style)
-                } catch (_: RuntimeException) {
+                } catch (e: RuntimeException) {
+                    AppLogger.e("OverlayService", "同步悬浮窗状态失败", e)
                     windowFailure()
                     return@collectLatest
                 }

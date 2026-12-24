@@ -41,6 +41,29 @@ internal data class VersionAnnouncement(
 )
 
 private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapOf(
+    "1.6.3" to VersionAnnouncement(
+        version = "1.6.3",
+        badge = "v1.6.3 体验升级公告",
+        title = "弹幕式显示区域调节 + 一键带日志反馈上线！",
+        subtitle = "听歌看视频再也不挡字幕；遇到问题一键直达官网，自动附带今日脱敏日志方便快速排障。",
+        highlights = listOf(
+            AnnouncementHighlight(
+                tag = "显示区域",
+                title = "3D 艺术提词：像弹幕一样自由限定歌词区域",
+                detail = "支持 1/4 屏、半屏、3/4 屏、全屏快捷切换与 20%–100% 滑块，可选择顶部、居中、底部锚点或自定义上下左右范围，调节时同步在缩略图与真实屏幕上实时亮框预览。"
+            ),
+            AnnouncementHighlight(
+                tag = "一键反馈",
+                title = "应用内一键提交反馈到官网 · 自动附带今日脱敏日志",
+                detail = "首页横幅右上角与「支持」页均有醒目入口，自动扫描设备型号、权限状态与当前播放器，默认附带已脱敏的今日运行日志，支持发送前查看、复制或导出分享。"
+            ),
+            AnnouncementHighlight(
+                tag = "全套动效",
+                title = "延续电脑端全套动效与巴士乐友广场 v1.3.0",
+                detail = "8 种入场、10 种退场、经典桌面歌词 6 种丝滑转场与可选乐友广场插件全部完整保留。"
+            )
+        )
+    ),
     "1.6.2" to VersionAnnouncement(
         version = "1.6.2",
         badge = "v1.6.2 全套动效更新",
