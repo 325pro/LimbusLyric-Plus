@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>巴士乐友广场</title>
+<style>
+:root{color-scheme:dark;--rose:#ffadc4;--text:#fff3f5;--muted:#b9afc6;--edge:#ffffff19;--glass:#282034ce}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;color:var(--text);font:15px/1.6 system-ui,sans-serif;background:#110f19;overflow-wrap:anywhere}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:
+ radial-gradient(ellipse at 0 10%,#7b345577,transparent 58%),radial-gradient(ellipse at 100% 60%,#44338a55,transparent 62%),
+ radial-gradient(#f7dafa42 .8px,transparent 1.1px) 0 0/69px 77px,radial-gradient(#fff4 .6px,transparent 1px) 11px 39px/113px 95px}
+main,.bar,.sheet{width:min(100%,680px);margin:auto}
+main{padding:0 14px 112px}
+header{position:sticky;top:0;z-index:3;background:#15101def;border-bottom:1px solid var(--edge);backdrop-filter:blur(16px)}
+.bar{padding:9px 14px 0}
+.row,.actions,.who,.song{display:flex;align-items:center;gap:9px;min-width:0}
+.grow{flex:1;min-width:0}
+.wrap,.actions,.who{flex-wrap:wrap}
+h1,h2,h3,p,blockquote{margin:0}
+h1{font-size:18px;letter-spacing:.035em}
+h2{font-size:18px}h3{font-size:16px}
+small,.muted,time{color:var(--muted);font-size:12px}
+button,input,textarea,select{font:inherit;color:inherit;border:1px solid var(--edge);border-radius:13px;background:#ffffff09;min-width:0}
+button{min-height:42px;cursor:pointer;padding:7px 13px;font-size:14px;font-weight:580;touch-action:manipulation}
+button:active{opacity:.75;transform:scale(.98)}
+button:disabled{opacity:.52}
+button:focus-visible,input:focus,textarea:focus,select:focus{outline:2px solid var(--rose);outline-offset:1px}
+button.icon{padding:2px;width:40px;flex:none;background:transparent;border:0;font-size:25px}
+#account{max-width:32%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--rose);border-radius:32px}
+#tabs{display:grid;grid-template-columns:repeat(4,1fr);margin-top:6px}
+#tabs button{padding:10px 0 13px;background:none;border:0;color:var(--muted);position:relative;white-space:nowrap}
+#tabs [aria-pressed=true]{color:#ffcbda}
+#tabs [aria-pressed=true]:after{content:"";position:absolute;bottom:0;left:24%;right:24%;height:3px;border-radius:5px;background:linear-gradient(90deg,#ee789a,#bd98ff);box-shadow:0 -3px 15px #ff78bb99}
+input,select,textarea{width:100%;padding:10px 12px;background:#130f1cb3;min-height:45px;font-size:16px}
+textarea{resize:vertical;display:block}
+label{display:grid;gap:5px;font-size:13px;color:#e9dceb}
+::placeholder{color:#988ca4}
+#search{margin:16px 0 12px}
+#search input{font-size:14px;background:#201927cc}
+#feed,.stack{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.card{padding:16px;background:linear-gradient(125deg,#382635eb,#211d31ec 75%);border:1px solid var(--edge);border-radius:21px;box-shadow:0 9px 26px #08061136,inset 0 1px #ffffff07}
+.card:nth-child(even){background:linear-gradient(135deg,#31263dcf,#201d2aef)}
+.avatar,.disc{display:grid;place-items:center;border-radius:50%;flex:none}
+.avatar{width:30px;height:30px;background:linear-gradient(135deg,#ffceb4,#f196c0 60%,#b38ff9);color:#35142d;font-size:14px;font-weight:bold}
+.who{font-size:13px;gap:6px}
+.who strong{max-width:100%}
+.badge,.tag,.platform{display:inline-block;padding:2px 8px;font-size:11px;border-radius:7px;line-height:1.7}
+.badge{color:#281327;background:linear-gradient(110deg,var(--a),var(--b),var(--a));font-weight:750;box-shadow:inset 0 0 0 1px #fff5,0 2px 10px #150c213d;background-size:210% 100%;animation:shine 7s ease-in-out infinite alternate}
+.prism{background-image:linear-gradient(105deg,#f69fce,#ffe2a5,#9fffdb,#8ad9ff,#cfabff,#ffabcb);box-shadow:0 0 14px #dfacff44;animation-duration:3s}
+.mythic{--a:#e89a52;--b:#fff6bc;box-shadow:0 0 12px #f9c8744d}
+.crimson{--a:#ff676a;--b:#ffba8a}.violet{--a:#b58df6;--b:#efe0ff}.mint{--a:#64ddc7;--b:#ceffde}
+.rose{--a:#ec91b1;--b:#ffd6db}.gold{--a:#f5b13a;--b:#fff6b1}
+@keyframes shine{to{background-position:100% 50%}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.tag{color:#f5bfd2;background:#ff99c012}.platform{background:#8ae6cf12;color:#a5ebd6}
+.song{margin:16px 0;gap:13px}
+.disc{width:56px;height:56px;transform:rotate(-14deg);background:repeating-radial-gradient(#2a2534 0px,#100e18 2px,#241e31 3px);box-shadow:0 5px 10px #0005,inset 0 0 0 1px #fff2}
+.disc:after{content:"";width:24px;height:24px;background:radial-gradient(#252034 13%,transparent 15%),linear-gradient(135deg,#fed1b7,#ff85ae 55%,#9162dc);border-radius:50%}
+.card:nth-child(even) .disc:after{filter:hue-rotate(275deg)}
+.song h2{line-height:1.35;margin-bottom:4px}
+blockquote{background:#100c184c;border-left:2px solid #e691ae;border-radius:0 12px 12px 0;color:#ffd9e5;padding:10px 13px;font-size:14px;margin:12px 0}
+p,blockquote{white-space:pre-wrap}
+.details{margin:10px 0 0;gap:6px}
+.actions{border-top:1px solid var(--edge);margin-top:14px;padding-top:7px;gap:3px}
+.actions button{background:transparent;border-color:transparent;font-size:13px;color:#d1bfd8;padding:6px 9px}
+.actions button.liked,.accent{color:var(--rose)}
+.actions .liked{background:#e9669814}
+.primary{color:#2e1123;background:linear-gradient(110deg,#ffd0bc,#ff9fc2 58%,#e0b0ff);font-weight:720;min-height:47px;border:0}
+#compose{position:fixed;bottom:calc(19px + env(safe-area-inset-bottom));right:max(17px,calc(50% - 321px));border-radius:40px;padding:10px 20px;box-shadow:0 8px 24px #08061299,0 0 22px #ff98c13b;z-index:4}
+#pager{justify-content:center;margin-top:16px}
+#overlay{position:fixed;inset:0;z-index:5;background:#090711be;display:flex;align-items:flex-end}
+[hidden]{display:none!important}
+.sheet{max-height:94%;overflow:auto;overscroll-behavior:contain;background:linear-gradient(150deg,#382338,#1a1725 54%);border:1px solid #ffffff25;border-radius:24px 24px 0 0;padding:8px 18px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -15px 70px #0005}
+.handle{width:40px;height:4px;border-radius:4px;background:#fff4;margin:3px auto 4px}
+.sheetTitle{margin:4px 0 13px}
+#toast{position:fixed;bottom:18%;left:50%;transform:translateX(-50%);width:max-content;max-width:87%;z-index:7;background:#493244;color:#fff6ed;border:1px solid #ffc6db66;box-shadow:0 9px 30px #0006;padding:11px 17px;border-radius:16px;pointer-events:none}
+.capture{flex:none;padding:0;overflow:hidden;border:0}.capture img{display:block;width:clamp(120px,39vw,164px);height:auto}
+.rank{padding:10px 0;border-bottom:1px solid var(--edge)}
+.rank:last-child{border:0}.rank b{font-size:18px;color:#ffd396;min-width:24px}
+.empty{padding:32px 10px;text-align:center;color:var(--muted)}
+@media(max-width:360px){.bar{padding-inline:9px}.row{gap:6px}h1{font-size:16px}.card{padding:12px}button{padding-inline:9px}#tabs button{font-size:13px}}
+.avatar[data-ring=gold]{--ring:#ffc55c}
+.avatar[data-ring=mythic]{--ring:#ffe798}
+.avatar[data-ring=violet]{--ring:#c19aff}
+.avatar[data-ring=mint]{--ring:#77eac8}
+.avatar[data-ring=crimson]{--ring:#ff705f}
+.avatar[data-ring=rose]{--ring:#ffa0bc}
+.avatar{--ring:#c293c2;position:relative;isolation:isolate;margin:3px;box-shadow:0 0 12px color-mix(in srgb,var(--ring) 45%,transparent)}
+.avatar::before,.avatar::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
+.avatar::before{inset:-3px;background:linear-gradient(140deg,#fff5e3,var(--ring) 38%,#694062);z-index:-2}
+.avatar::after{inset:-1px;border:1px solid #231529;background:linear-gradient(140deg,#ffc7d8,#aa8deb);z-index:-1}
+.avatar img{width:100%;height:100%;position:absolute;inset:0;border-radius:inherit;object-fit:cover}
+.avatar[data-ring=prism]::before{background:conic-gradient(#ff95b7,#ffe482,#72ffcf,#7cbcff,#da8cff,#ff95b7);box-shadow:0 0 11px #ca83ff77}
+@media(prefers-reduced-motion:no-preference){.avatar[data-ring=prism]::before{animation:avatar-orbit 4s linear infinite}}
+@keyframes avatar-orbit{to{transform:rotate(1turn)}}
+.sheet .card.stack>.who>.avatar{width:48px;height:48px;font-size:19px}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="row"><button id="exit" class="icon" aria-label="返回提词器">‹</button>
+    <h1 class="grow">巴士乐友广场</h1><button id="account">登录 / 注册</button></div>
+  <nav id="tabs" aria-label="广场分类"></nav>
+</div></header>
+<main>
+  <form class="row" id="search"><input class="grow" type="search" maxlength="100" placeholder="搜索歌曲、歌手或标签" aria-label="搜索推荐">
+    <button>搜索</button><button type="button" id="refresh" aria-label="刷新" class="icon">↻</button></form>
+  <div id="feed" aria-live="polite"></div><div class="row" id="pager"></div>
+</main>
+<button id="compose" class="primary">＋ 发布推歌</button>
+<div id="overlay" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetName">
+  <div class="handle"></div><div class="row sheetTitle"><h2 id="sheetName" class="grow"></h2>
+    <button id="close" class="icon" aria-label="关闭">×</button></div>
+  <div id="content" class="stack"></div>
+</section></div>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const platforms = ['网易云音乐','QQ音乐','酷狗音乐','SPlayer-Next','Spotify','Apple Music','其他'];
+const styles = new Set(['prism','mythic','crimson','violet','mint','rose','gold']);
+const tabs = ['latest','hot','week','month'];
+const storagePrefix = 'limbus.community.android.';
+const storageKey = storagePrefix + new URLSearchParams(location.search).get('install');
+let token = '', profile = null, tab = 0, page = 1, query = '', revision = 0, flashTimer;
+try {
+  for (let i = localStorage.length - 1; i >= 0; --i) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith(storagePrefix) && key !== storageKey) localStorage.removeItem(key);
+  }
+  token = localStorage.getItem(storageKey) || '';
+} catch (_) {}
+function flash(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => $('toast').hidden = true, 3200);
+}
+function node(tag, cls = '', text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+function group(cls, ...children) {
+  const el = node('div',cls);
+  el.append(...children);
+  return el;
+}
+function action(label, run, cls = '') {
+  const btn = node('button',cls,label);
+  btn.type = 'button';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await run(btn); } catch (error) { flash(error.message); }
+    finally { btn.disabled = false; }
+  };
+  return btn;
+}
+function field(form, label, max, options = {}) {
+  const input = node(options.rows ? 'textarea' : 'input');
+  if (options.rows) input.rows = options.rows;
+  else input.type = options.type || 'text';
+  input.maxLength = max;
+  input.placeholder = options.hint || '';
+  input.autocomplete = options.autocomplete || 'off';
+  input.required = Boolean(options.required);
+  if (options.min) input.minLength = options.min;
+  const box = node('label','',label);
+  box.append(input);
+  form.append(box);
+  return input;
+}
+function submit(form,label,fn) {
+  const btn = node('button','primary',label);
+  btn.type = 'submit';
+  form.append(btn);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { await fn(); } catch (error) { flash(error.message); }
+    finally { btn.disabled = false; }
+  };
+}
+function showSheet(name) {
+  if ($('overlay').hidden) history.pushState({sheet:true},'');
+  $('sheetName').textContent = name;
+  $('overlay').hidden = false;
+  document.body.style.overflow = 'hidden';
+  const box = node('div','stack');
+  $('content').replaceChildren(box);
+  $('overlay').firstElementChild.scrollTop = 0;
+  return box;
+}
+function hide() {
+  $('overlay').hidden = true;
+  $('content').replaceChildren();
+  document.body.style.overflow = '';
+}
+function dismiss() {
+  if ($('overlay').hidden) return;
+  hide();
+  if (history.state && history.state.sheet) history.back();
+}
+window.onpopstate = hide;
+$('close').onclick = dismiss;
+$('overlay').onclick = e => { if (e.target === $('overlay')) dismiss(); };
+$('exit').onclick = () => window.LimbusNative?.close();
+function session(value, data = null) {
+  token = value;
+  profile = data;
+  $('account').textContent = profile ? profile.user.display_name : '登录 / 注册';
+  try {
+    if (token) localStorage.setItem(storageKey, token);
+    else localStorage.removeItem(storageKey);
+  } catch (_) { flash('本次登录无法保存在本机。'); }
+}
+async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+  const headers = {};
+  const sent = token;
+  if (sent) headers.Authorization = 'Bearer ' + sent;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const control = new AbortController();
+  const timeout = setTimeout(() => control.abort(), 18000);
+  let response, data;
+  try {
+    response = await fetch('/app/api/community' + path, {
+      method, headers, body:JSON.stringify(body), credentials:'omit', cache:'no-store',
+      redirect:'error', signal:control.signal
+    });
+    data = await response.json();
+  } catch (_) { throw Error('暂时连不上广场，请检查网络并重试。'); }
+  finally { clearTimeout(timeout); }
+  if (response.status === 401 && sent && sent === token) {
+    session('');
+    dismiss();
+    load();
+  }
+  if (!response.ok || !data.ok) throw Error(data.error || '操作失败，请稍后再试。');
+  return data;
+}
+function badge(title) {
+  return node('span','badge ' + (styles.has(title.style) ? title.style : 'rose'),title.icon + ' ' + title.name);
+}
+function avatar(user) {
+  const initial = Array.from(user.display_name)[0];
+  const el = node('span','avatar',initial);
+  if (styles.has(user.title?.style)) el.dataset.ring = user.title.style;
+  if (/^\/app\/api\/community\/avatar\/[1-9]\d*\?v=\d+$/.test(user.avatar_url || '')) {
+    const image = node('img');
+    image.alt = '';
+    image.referrerPolicy = 'no-referrer';
+    image.loading = 'lazy';
+    image.onerror = () => { el.textContent = initial; };
+    image.src = user.avatar_url;
+    el.replaceChildren(image);
+  }
+  return el;
+}
+function author(user, title = user.title) {
+  const row = group('who',avatar(user),node('strong','',user.display_name));
+  if (user.is_admin) row.append(node('span','tag','管理员'));
+  if (title) row.append(badge(title));
+  return row;
+}
+function member() {
+  if (profile) return true;
+  if (token) $('account').click();
+  else login();
+  return false;
+}
+function owns(user) {
+  return profile && (profile.user.id === user.id || profile.user.is_admin);
+}
+function date(ts) {
+  const d = new Date(ts * 1000);
+  return node('time','',d.toLocaleDateString('zh-CN') + ' ' + d.toTimeString().slice(0,5));
+}
+function login(register = false) {
+  const box = showSheet(register ? '注册乐友账号' : '登录乐友广场');
+  const form = node('form','stack');
+  box.append(form);
+  const username = field(form,'用户名',20,{required:true,min:2,hint:'中文、字母、数字、_ 或 -',autocomplete:'username'});
+  const display = register && field(form,'昵称（选填）',24);
+  const password = field(form,'密码',64,{type:'password',required:true,min:register ? 8 : 1,
+    autocomplete:register ? 'new-password' : 'current-password',hint:'8～64 位，含字母和数字'});
+  let captchaId = '', code, reload;
+  if (register) {
+    const line = group('row');
+    code = field(line,'图形验证码',4,{required:true,hint:'输入图中字符'});
+    const picture = action('换一张',() => reload(),'capture');
+    picture.setAttribute('aria-label','点击更换验证码');
+    line.append(picture);
+    form.append(line,node('small','','看不清时，点图片换一张。'));
+    reload = async () => {
+      captchaId = '';
+      code.value = '';
+      picture.disabled = true;
+      picture.textContent = '正在加载…';
+      try {
+        const data = await api('/captcha');
+        const image = node('img');
+        image.alt = '刷新验证码';
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
+        picture.replaceChildren(image);
+        captchaId = data.captcha_id;
+      } catch (error) {
+        picture.textContent = '重新获取验证码';
+        flash(error.message);
+      } finally { picture.disabled = false; }
+    };
+    reload();
+  }
+  submit(form,register ? '注册并登录' : '登录',async () => {
+    const body = {username:username.value.trim(),password:password.value};
+    if (register) {
+      if (!captchaId) throw Error('请先获取验证码。');
+      if (display.value.trim()) body.display_name = display.value.trim();
+      body.captcha_id = captchaId;
+      body.captcha_code = code.value.trim();
+    }
+    let data;
+    try { data = await api(register ? '/auth/register' : '/auth/login',body); }
+    catch (error) {
+      if (register && box.isConnected) reload();
+      throw error;
+    }
+    if (!box.isConnected) return;
+    session(data.token,data);
+    dismiss();
+    load();
+    flash('欢迎，' + data.user.display_name);
+  });
+  box.append(action(register ? '已有账号，去登录' : '第一次来？注册账号',() => login(!register)));
+}
+async function avatarData(file) {
+  if (!file.size || file.size > 16 * 1024 * 1024) throw Error('请选择 16 MB 以内的照片。')
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+  const header = String.fromCharCode(...bytes)
+  if (!(header.startsWith('\x89PNG\r\n\x1a\n') || header.startsWith('\xff\xd8\xff') ||
+        (header.startsWith('RIFF') && header.slice(8) === 'WEBP'))) {
+    throw Error('请选择 PNG、JPG 或 WebP 图片。')
+  }
+  const picture = await createImageBitmap(file).catch(() => { throw Error('图片无法读取，请换一张试试。') })
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 128
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw Error('无法处理图片，请更新浏览器组件。')
+    const { width, height } = picture
+    const side = Math.min(width, height)
+    ctx.fillStyle = '#241829'
+    ctx.fillRect(0, 0, 128, 128)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(picture, (width - side) / 2, (height - side) / 2, side, side, 0, 0, 128, 128)
+    let encoded = canvas.toDataURL('image/webp', 0.84)
+    if (!encoded.startsWith('data:image/webp;')) encoded = canvas.toDataURL('image/jpeg', 0.86)
+    if (encoded.length > 128 * 1024 || !encoded.includes(';base64,')) throw Error('头像压缩失败，请换一张图片。')
+    return encoded.split(',')[1]
+  } finally { picture.close() }
+}
+function portraitControls(box,user) {
+  const picker = node('input');
+  picker.type = 'file';
+  picker.accept = 'image/*';
+  picker.hidden = true;
+  const choose = action('更换头像',() => picker.click(),'accent grow');
+  const reset = action('恢复默认',() => save(null),'grow');
+  const row = group('row',picker,choose);
+  if (user.avatar_url) row.append(reset);
+  box.append(row);
+  const face = box.querySelector('.avatar');
+  face.onclick = () => choose.click();
+  picker.onchange = () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (file) save(file);
+  };
+  async function save(file) {
+    const before = token;
+    choose.disabled = reset.disabled = true;
+    choose.textContent = '正在保存…';
+    try {
+      const body = file ? {image_b64:await avatarData(file)} : undefined;
+      if (!before || before !== token) return;
+      const data = await api('/me/avatar',body,file ? 'POST' : 'DELETE');
+      if (token !== before) return;
+      profile = data;
+      if (box.isConnected) account();
+      load(false);
+      flash(file ? '头像已更新。' : '已恢复默认头像。');
+    } catch (error) { flash(error.message); }
+    finally {
+      choose.disabled = reset.disabled = false;
+      choose.textContent = '更换头像';
+    }
+  }
+}
+function account() {
+  if (!member()) return;
+  const box = showSheet('我的乐友名片');
+  const {user,titles,stats} = profile;
+  box.append(group('card stack',author(user),node('small','','@' + user.username + '  ·  ' +
+    stats.posts + ' 首推歌  ·  ' + stats.likes + ' 次获赞  ·  ' + stats.comments + ' 条评论')));
+  portraitControls(box,user);
+  box.append(node('h3','','已解锁头衔 · ' + titles.length));
+  if (!titles.length) box.append(node('small','','分享喜欢的歌，周榜或月榜前三名可获得专属头衔。'));
+  const equip = async id => {
+    const data = await api('/me/title',{title_id:id});
+    if (!box.isConnected) return;
+    profile = data;
+    account();
+    load();
+  };
+  for (const title of titles) {
+    const active = profile.current_title?.id === title.id;
+    const info = group('grow',badge(title));
+    if (title.description) info.append(node('div','muted',title.description));
+    box.append(group('row',info,action(active ? '卸下' : '佩戴',() => equip(active ? null : title.id))));
+  }
+  box.append(action('修改密码',changePassword),action('退出登录',async () => {
+    let msg = '已退出登录。';
+    try { await api('/auth/logout',{}); }
+    catch (_) { msg = '已清除本机登录信息，服务器暂未确认登出。'; }
+    session('');
+    dismiss();
+    load();
+    flash(msg);
+  }));
+}
+function changePassword() {
+  const box = showSheet('修改密码');
+  const form = node('form','stack');
+  box.append(form);
+  const old = field(form,'当前密码',64,{type:'password',required:true,autocomplete:'current-password'});
+  const fresh = field(form,'新密码',64,{type:'password',min:8,required:true,autocomplete:'new-password',
+    hint:'8～64 位，含字母和数字'});
+  form.append(node('small','','修改成功后，其他设备需要重新登录。'));
+  submit(form,'保存新密码',async () => {
+    await api('/auth/password',{old_password:old.value,new_password:fresh.value});
+    if (box.isConnected) account();
+    flash('密码已更新。');
+  });
+}
+function compose() {
+  if (!member()) return;
+  const box = showSheet('发布推歌');
+  const form = node('form','stack');
+  const fill = action('✨ 一键填入当前正在听的歌',() => {
+    const song = JSON.parse(window.LimbusNative?.getCurrentTrackJson() || '{}');
+    if (!song.title) throw Error('暂未识别到歌曲，请先播放音乐或手动填写。');
+    title.value = song.title.slice(0,80);
+    artist.value = (song.artist || '').slice(0,80);
+    album.value = (song.album || '').slice(0,80);
+    platform.value = platforms.includes(song.platform) ? song.platform : '其他';
+    flash('已填入歌曲信息，确认后再发布。');
+  },'accent');
+  box.append(fill,form);
+  const title = field(form,'歌名',80,{required:true,hint:'想分享哪首歌？'});
+  const artist = field(form,'歌手（选填）',80);
+  const album = field(form,'专辑（选填）',80);
+  const platform = node('select');
+  for (const value of platforms) platform.append(new Option(value,value));
+  const label = node('label','','音乐平台');
+  label.append(platform);
+  form.append(label);
+  const tags = field(form,'标签（最多 3 个）',60,{hint:'例如 治愈、深夜，用空格或逗号隔开'});
+  const quote = field(form,'精选歌词（选填）',180,{rows:2,hint:'想和大家分享的那一句'});
+  const comment = field(form,'推荐理由',1000,{rows:4,min:4,required:true,hint:'这首歌让你想起了什么？至少 4 个字'});
+  submit(form,'发布到广场',async () => {
+    const list = tags.value.split(/[\s,，、]+/).filter(Boolean);
+    if (list.length > 3 || list.some(t => t.length > 16)) throw Error('最多 3 个标签，每个不超过 16 字。');
+    await api('/posts',{song_title:title.value.trim(),artist:artist.value.trim(),album:album.value.trim(),
+      platform:platform.value,tags:list,lyric_quote:quote.value.trim(),comment:comment.value.trim(),source_client:'android'});
+    if (box.isConnected) dismiss();
+    selectTab(0);
+    flash('推荐已发布。');
+  });
+}
+function report(kind,id) {
+  if (!member()) return;
+  const box = showSheet(kind === 'post' ? '举报推歌' : '举报评论');
+  const form = node('form','stack');
+  box.append(form);
+  const reason = field(form,'举报原因',200,{rows:4,required:true,min:2,hint:'请简要说明情况，方便管理员核实。'});
+  submit(form,'提交举报',async () => {
+    await api('/reports',{target_type:kind,target_id:id,reason:reason.value.trim()});
+    if (box.isConnected) dismiss();
+    flash('已收到举报，谢谢你的帮助。');
+  });
+}
+function removeItem(path,after) {
+  const box = showSheet('确认删除');
+  box.append(node('p','','这条内容删除后无法恢复。'),action('确认删除',async () => {
+    await api(path,undefined,'DELETE');
+    if (box.isConnected) after();
+    flash('已删除。');
+  },'primary'),action('取消',dismiss));
+}
+function pager(current,more,go) {
+  const row = group('row wrap');
+  if (current > 1) row.append(action('上一页',() => go(current-1)));
+  if (more || current > 1) row.append(node('small','','第 ' + current + ' 页'));
+  if (more) row.append(action('下一页',() => go(current+1)));
+  return row;
+}
+async function comments(post,number = 1) {
+  const box = showSheet('评论 · ' + post.song_title);
+  const path = '/posts/' + post.id + '/comments';
+  if (profile) {
+    const form = node('form','stack');
+    const message = field(form,'发表评论',400,{rows:2,required:true,min:2,hint:'分享你的听歌感受'});
+    submit(form,'发送评论',async () => {
+      await api(path,{content:message.value.trim()});
+      post.comment_count++;
+      if (box.isConnected) comments(post,Math.ceil(post.comment_count/20));
+      load(false);
+    });
+    box.append(form);
+  } else box.append(action('登录后参与评论',() => login()));
+  const status = node('small','','正在读取评论…');
+  box.append(status);
+  try {
+    const data = await api(path + '?page=' + number + '&limit=20');
+    if (!box.isConnected) return;
+    status.textContent = data.comments.length ? '乐友留言' : '这页还没有留言。';
+    for (const entry of data.comments) {
+      const actions = group('row',date(entry.created_at),node('span','grow'));
+      actions.append(action('举报',() => report('comment',entry.id)));
+      if (owns(entry.author)) actions.append(action('删除',() => removeItem('/comments/' + entry.id,() => {
+        post.comment_count = Math.max(0,post.comment_count - 1);
+        comments(post,data.comments.length === 1 ? Math.max(1,number-1) : number);
+        load(false);
+      })));
+      box.append(group('card stack',author(entry.author),node('p','',entry.content),actions));
+    }
+    box.append(pager(number,data.has_more,n => comments(post,n)));
+  } catch (error) { status.textContent = error.message; }
+}
+function postCard(post,rank) {
+  const card = node('article','card');
+  const info = group('row wrap',author(post.author),node('span','grow'),date(post.created_at));
+  const heading = group('grow',node('h2','',post.song_title));
+  const meta = [post.artist,post.album].filter(Boolean).join(' · ');
+  if (meta) heading.append(node('div','muted',meta));
+  const song = group('song',node('span','disc'),heading);
+  if (rank) song.prepend(node('strong','accent',String(rank).padStart(2,'0')));
+  const details = group('row wrap details');
+  if (post.pinned) details.append(node('span','tag','置顶'));
+  details.append(node('span','platform',post.platform),
+    node('small','',({web:'网页',pc:'PC 插件',android:'Android 插件'})[post.source_client] || '其他'));
+  for (const tag of post.tags) details.append(node('span','tag','#' + tag));
+  card.append(info,song);
+  if (post.lyric_quote) card.append(node('blockquote','','“ ' + post.lyric_quote + ' ”'));
+  card.append(node('p','',post.comment),details);
+  const like = action('',async () => {
+    if (!member()) return;
+    if (profile.user.id === post.author.id) return flash('这是你自己的推荐，可以给其他乐友的分享点赞。');
+    const data = await api('/posts/' + post.id + '/like',{});
+    post.liked = data.liked;
+    post.like_count = data.like_count;
+    paintLike();
+  });
+  function paintLike() {
+    like.textContent = (post.liked ? '♥ ' : '♡ ') + post.like_count;
+    like.classList.toggle('liked',post.liked);
+    like.setAttribute('aria-pressed',String(post.liked));
+    like.setAttribute('aria-label',post.liked ? '取消点赞' : '点赞');
+  }
+  paintLike();
+  const actions = group('actions',like,action('评论 ' + post.comment_count,() => comments(post)),
+    node('span','grow'),action('举报',() => report('post',post.id)));
+  if (owns(post.author)) actions.append(action('删除',() => removeItem('/posts/' + post.id,() => {
+    dismiss();
+    load(false);
+  })));
+  card.append(actions);
+  return card;
+}
+function rankings(data) {
+  const period = tab === 2 ? '本周' : '本月';
+  const top = group('card',node('h2','',period + '推荐者荣耀榜 · Top 10'));
+  const last = group('card',node('h3','','上期获奖头衔'));
+  for (const item of data.top_recommenders) {
+    const song = item.best_post;
+    const desc = node('div','muted','最佳推荐 · ' + [song.song_title,song.artist].filter(Boolean).join(' / '));
+    top.append(group('row rank',node('b','',String(item.rank).padStart(2,'0')),
+      group('grow',author(item.author),desc),node('strong','accent','♥ ' + item.like_count)));
+  }
+  if (!data.top_recommenders.length) top.append(node('p','muted','这一期还没有上榜的乐友。'));
+  for (const item of data.last_winners) {
+    last.append(group('row rank',node('b','',item.rank),author(item.author,item.title)));
+  }
+  if (!data.last_winners.length) last.append(node('p','muted','上期暂无获奖记录。'));
+  last.append(node('small','','北京时间每周一、每月 1 日 00:00 结算，前三名获得专属头衔。'));
+  return [top,last,node('h3','',period + '最受欢迎推歌 · Top 20')];
+}
+const search = $('search').querySelector('input');
+async function load(scroll = true) {
+  const id = ++revision;
+  const feed = $('feed');
+  const ranked = tab > 1;
+  const path = ranked ? '/leaderboard?period=' + tabs[tab] :
+    '/posts?' + new URLSearchParams({tab:tabs[tab],page,limit:20,q:query});
+  if (scroll) {
+    window.scrollTo(0,0);
+    feed.replaceChildren(node('p','empty','正在读取推荐…'));
+    $('pager').replaceChildren();
+  }
+  try {
+    const data = await api(path);
+    if (id !== revision) return;
+    const list = ranked ? data.top_posts : data.posts;
+    const children = ranked ? rankings(data) : [];
+    let shown = 0;
+    list.forEach((post,index) => {
+      if (ranked && query && ![post.song_title,post.artist,post.album,post.lyric_quote,post.comment,...post.tags]
+          .join(' ').toLowerCase().includes(query.toLowerCase())) return;
+      children.push(postCard(post,ranked ? index + 1 : 0));
+      shown++;
+    });
+    if (!shown) children.push(node('p','empty',query ? '没有匹配的歌曲，换个关键词试试。' : '还没有推荐，来分享你喜欢的第一首歌吧。'));
+    feed.replaceChildren(...children);
+    $('pager').replaceChildren(pager(page,data.has_more,n => {page=n;load();}));
+  } catch (error) {
+    if (id !== revision) return;
+    feed.replaceChildren(group('card stack',node('p','',error.message),action('重新加载',() => load())));
+  }
+}
+function selectTab(index) {
+  tab = index;
+  page = 1;
+  query = search.value = '';
+  search.placeholder = tab > 1 ? '在榜单 Top 20 中搜索' : '搜索歌曲、歌手或标签';
+  Array.from($('tabs').children).forEach((btn,i) => btn.setAttribute('aria-pressed',String(i === tab)));
+  load();
+}
+['最新','热门','🏆 周榜','👑 月榜'].forEach((name,i) => $('tabs').append(action(name,() => selectTab(i))));
+$('search').onsubmit = event => {
+  event.preventDefault();
+  search.blur();
+  query = search.value.trim();
+  page = 1;
+  load();
+};
+$('refresh').onclick = () => load();
+$('account').onclick = async () => {
+  if (!token) return login();
+  $('account').disabled = true;
+  try {
+    const data = await api('/me');
+    session(token,data);
+    account();
+  } catch (error) {
+    if (profile) account();
+    else if (token) {
+      const box = showSheet('无法读取账号');
+      box.append(node('p','',error.message),action('清除本机登录状态',() => {
+        session('');
+        dismiss();
+        load();
+      }));
+    }
+    flash(error.message);
+  } finally { $('account').disabled = false; }
+};
+$('compose').onclick = compose;
+async function start() {
+  if (token) {
+    $('account').disabled = $('compose').disabled = true;
+    try {
+      const data = await api('/me');
+      session(token,data);
+    }
+    catch (error) { flash(error.message); }
+    finally { $('account').disabled = $('compose').disabled = false; }
+  }
+  selectTab(0);
+}
+start();
+</script>
+</body>
+</html>

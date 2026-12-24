@@ -1,0 +1,20 @@
+{
+  "id": "community",
+  "name": "巴士乐友广场",
+  "updatedAt": "2026-12-24",
+  "apiBase": "https://aiwuxian.cc/app/api/community",
+  "pc": {
+    "version": "1.0.0",
+    "min_host": "2.0.0",
+    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_PC_v1.0.0.zip",
+    "sha256": "6b9ef70fdc5747203edf2e736f60b6d8b63b79d49db66d6e0917a93b7a199740",
+    "size": 13116
+  },
+  "android": {
+    "version": "1.0.0",
+    "min_host": 10,
+    "url": "https://aiwuxian.cc/app/plugins/LimbusLyric_Community_Android_v1.0.0.zip",
+    "sha256": "58889f86db0c5ca31ea6eb0f58e2219e705570eaf2a50e88da37a77d6be1afdb",
+    "size": 12273
+  }
+}

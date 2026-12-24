@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.18.6'
+EXT_VERSION = '1.19.0'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -965,6 +965,10 @@ def _post_init(panel):
         _cleanup_legacy_author_footer(panel)
     except Exception as exc:
         log('初始化官网发布页入口失败', exc=exc)
+    try:
+        _install_community_manager(panel)
+    except Exception as exc:
+        log('初始化可选插件管理失败', exc=exc)
     try:
         _install_typography_hierarchy_ui(panel)
     except Exception as exc:
@@ -16765,6 +16769,362 @@ def _typography_mute(label, muted):
 
 
 # limbus-official-footer-v1
+# Optional, first-party community extension. Do not check for updates on startup.
+_COMMUNITY_LIMIT = 4 * 1024 * 1024
+
+
+def _community_version(text):
+    if not isinstance(text, str) or not re.fullmatch(r'[0-9]{1,6}(?:\.[0-9]{1,6}){2}', text):
+        raise ValueError('插件版本格式无效')
+    return tuple(map(int, text.split('.')))
+
+
+def _community_metadata(raw):
+    info = json.loads(raw.decode('utf-8-sig'))
+    if (not isinstance(info, dict) or info.get('id') != 'community'
+            or info.get('entry') != 'community_plugin.py'):
+        raise ValueError('插件入口无效')
+    _community_version(info.get('version'))
+    if _community_version(info.get('min_host')) > _community_version(PROJECT_RELEASE_VERSION):
+        raise ValueError('请先升级巴士提词器，再安装此版本插件')
+    return info
+
+
+def _community_archive(data, item):
+    import hashlib
+    import stat
+    import zipfile
+    if not 0 < len(data) <= _COMMUNITY_LIMIT or len(data) != item['size']:
+        raise ValueError('插件大小不符')
+    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), item['sha256'].lower()):
+        raise ValueError('插件 SHA-256 校验失败')
+    # The distribution is flat. No extractall, session files, NTFS streams or aliases.
+    files, names = {}, set()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 64 or sum(z.file_size for z in entries) > 2 * _COMMUNITY_LIMIT:
+            raise ValueError('插件解压体积或文件数量超限')
+        for z in entries:
+            name = z.orig_filename
+            key = name.casefold()
+            if (not re.fullmatch(r'[\w-][\w.-]{0,118}\.(?:py|json|txt)', name)
+                    or '..' in name or key in names or key == 'session.json'
+                    or stat.S_IFMT(z.external_attr >> 16) not in (0, stat.S_IFREG)
+                    or z.external_attr & 0x410 or z.flag_bits & 1
+                    or re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[0-9¹²³]', key.split('.')[0])):
+                raise ValueError('插件压缩包包含不安全的文件')
+            names.add(key)
+        for z in entries:
+            files[z.filename] = archive.read(z)
+    if (not files.get('community_plugin.py') or not files.get('plugin.json')
+            or _community_metadata(files['plugin.json'])['version'] != item['version']):
+        raise ValueError('插件文件不完整或版本不符')
+    return files
+
+
+def _community_download(installed='', request_get=None):
+    if request_get is None:
+        from requests import get as request_get
+
+    def fetch(url, limit):
+        if not isinstance(url, str) or not re.fullmatch(
+                r'https://aiwuxian\.cc/app/plugins/(?:[\w-]+/)*[\w-][\w.-]*', url, re.ASCII):
+            raise ValueError('仅支持官网插件目录')
+        with request_get(url, stream=True, allow_redirects=False, timeout=(5, 15)) as resp:
+            if resp.status_code != 200:
+                raise ValueError('官网插件下载失败，请稍后再试')
+            buf = bytearray()
+            for chunk in resp.iter_content(65536):
+                if len(buf) + len(chunk) > limit:
+                    raise ValueError('插件下载超过大小限制')
+                buf.extend(chunk)
+            return bytes(buf)
+
+    manifest = json.loads(fetch(PROJECT_COMMUNITY_MANIFEST_URL, 65536).decode('utf-8-sig'))
+    item = manifest['pc']
+    version = _community_version(item['version'])
+    if installed and version <= _community_version(installed):
+        return None
+    if (type(item['size']) is not int or not 0 < item['size'] <= _COMMUNITY_LIMIT
+            or not re.fullmatch('[A-Fa-f0-9]{64}', item['sha256'])):
+        raise ValueError('官网插件清单无效')
+    return _community_archive(fetch(item['url'], item['size']), item)
+
+
+def _community_track(panel):
+    result = dict(title='', artist='', album='', platform='其他')
+    try:
+        player = panel.player_combo.currentText()
+    except Exception:
+        player = ''
+    try:
+        bridge = _SPLAYER.get('bridge')
+        if bridge and (_splayer_enabled_fast() or player == SPLAYER_PLAYER_NAME):
+            state = bridge.get_clock_snapshot() or {}
+            if state.get('title') and not state.get('is_finished'):
+                return dict(title=str(state['title']), artist=str(state.get('artist') or ''),
+                            album=str(state.get('album') or ''), platform='SPlayer-Next')
+    except Exception:
+        pass
+    try:
+        state = panel.media_sync.snapshot() or {}
+        if state.get('media_title'):
+            result.update(title=str(state['media_title']), artist=str(state.get('media_artist') or ''),
+                          album=str(state.get('media_album') or state.get('album') or ''))
+            player = str(state.get('media_source') or '') + ' ' + player
+    except Exception:
+        pass
+    try:
+        if not result['title']:
+            for name, attr in (('title', '_loaded_song'), ('artist', '_loaded_artist'), ('album', '_loaded_album')):
+                result[name] = str(getattr(panel, attr, '') or '')
+        for platform, aliases in (
+                ('SPlayer-Next', ('splayer',)), ('网易云音乐', ('网易云', 'cloudmusic')),
+                ('QQ音乐', ('qq音乐', 'qqmusic')), ('酷狗音乐', ('酷狗', 'kugou')),
+                ('Spotify', ('spotify',)), ('Apple Music', ('apple music', 'applemusic'))):
+            if any(alias in player.casefold() for alias in aliases):
+                result['platform'] = platform
+                break
+    except Exception:
+        pass
+    return result
+
+
+class _CommunityManager:
+    def __init__(self, panel):
+        from pathlib import Path
+        self.panel = panel
+        self.root = Path(_config_root()) / 'plugins' / 'community'
+        self.backup = self.root.with_name('.community-previous')
+        self.module = self.button = self.status = None
+        self.version = ''
+        self.busy = False
+        self._card()
+        try:
+            self._check_paths()
+            if (self.root / 'community_plugin.py').is_file():
+                self._load()
+            self._status()
+        except Exception as exc:
+            self._status('本地插件加载失败，可重新安装或卸载')
+            log('乐友广场本地加载失败', exc=exc)
+
+    def _check_paths(self):
+        for path in (self.root.parent, self.root, self.backup):
+            if path.is_symlink() or getattr(os.path, 'isjunction', lambda _: False)(path):
+                raise ValueError('插件目录不能是链接')
+
+    def _card(self):
+        W = _qt()['QtWidgets']
+        anchor = getattr(self.panel, 'h12_update_status', None)
+        if anchor is None:
+            return
+        update = anchor.parentWidget()
+        while update is not None and update.objectName() != 'settingsCard':
+            update = update.parentWidget()
+        layout, index = _layout_slot(update)
+        if not isinstance(layout, W.QVBoxLayout):
+            layout, index = _layout_slot(anchor)
+        if not isinstance(layout, W.QVBoxLayout):
+            return
+        card = W.QFrame()
+        card.setObjectName('settingsCard')
+        box = W.QVBoxLayout(card)
+        title = W.QLabel('扩展插件 · 巴士乐友广场（可选）')
+        title.setObjectName('cardTitle')
+        box.addWidget(title)
+        self.status = W.QLabel()
+        self.status.setTextFormat(_qt()['Qt'].PlainText)
+        self.status.setWordWrap(True)
+        box.addWidget(self.status)
+        row = W.QHBoxLayout()
+        box.addLayout(row)
+        self.buttons = []
+        for text, fn in (('下载并安装插件', self.download), ('打开乐友广场', self.open),
+                         ('检查插件更新', self.download), ('卸载插件', self.uninstall)):
+            button = W.QPushButton(text)
+            button.clicked.connect(_safe_slot(fn))
+            row.addWidget(button)
+            self.buttons.append(button)
+        row.addStretch()
+        layout.insertWidget(index + 1, card)
+
+    def _status(self, detail=''):
+        if self.status is None:
+            return
+        active = bool(self.module)
+        state = ('已安装 v' + self.version if active else
+                 '插件未加载' if self.root.exists() else '未安装（不影响正常听歌）')
+        self.status.setText(state + (' · ' + detail if detail else ''))
+        for button, visible in zip(self.buttons, (not active, active, active, self.root.exists() or self.backup.exists())):
+            button.setVisible(visible)
+            button.setEnabled(not self.busy)
+
+    def add_entry(self, callback):
+        if self.button is not None:
+            return
+        anchor = getattr(self.panel, '_ext_feedback_btn', None)
+        row, index = _layout_slot(anchor)
+        if row is None:
+            raise RuntimeError('找不到底部操作栏')
+        q = _qt()
+        self.button = q['QtWidgets'].QPushButton('🎵 乐友广场')
+        self.button.setObjectName('extCommunityEntryBtn')
+        self.button.setCursor(q['Qt'].PointingHandCursor)
+        self.button.clicked.connect(_safe_slot(callback))
+        row.insertWidget(index, self.button)
+        self.panel._ext_community_btn = self.button
+
+    def remove_entry(self):
+        button, self.button = self.button, None
+        if button is not None:
+            self.panel._ext_community_btn = None
+            button.hide()
+            button.setParent(None)
+            button.deleteLater()
+
+    def _load(self):
+        import importlib.util
+        if self.module:
+            return
+        entry = self.root / 'community_plugin.py'
+        info = self.root / 'plugin.json'
+        if entry.is_symlink() or info.is_symlink():
+            raise ValueError('插件文件不能是链接')
+        metadata = _community_metadata(info.read_bytes())
+        spec = importlib.util.spec_from_file_location('limbus_community_plugin', str(entry))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if not all(callable(getattr(module, name, None)) for name in ('install', 'uninstall', 'open_window')):
+            raise ValueError('缺少插件接口')
+        self.module = module
+        try:
+            module.install(dict(api_base=PROJECT_COMMUNITY_API_BASE, config_dir=str(self.root),
+                                qt=dict(_qt()), get_current_track=lambda: _community_track(self.panel),
+                                add_entry_button=self.add_entry, remove_entry_button=self.remove_entry))
+            self.version = metadata['version']
+        except Exception:
+            self._unload()
+            raise
+
+    def _unload(self):
+        module, self.module = self.module, None
+        self.version = ''
+        try:
+            if module:
+                module.uninstall()
+        except Exception as exc:
+            log('关闭可选插件失败', exc=exc)
+        finally:
+            self.remove_entry()
+
+    def open(self):
+        if self.module:
+            self.module.open_window()
+
+    @staticmethod
+    def _erase(path):
+        import shutil
+        if path.is_dir():
+            (path / 'session.json').unlink(missing_ok=True)
+            shutil.rmtree(path)
+
+    def _activate(self, files):
+        """Publish only a complete verified tree. Restore the old version on import failure."""
+        import tempfile
+        self._check_paths()
+        root, backup = self.root, self.backup
+        root.parent.mkdir(parents=True, exist_ok=True)
+        if backup.exists() and not root.exists():
+            os.replace(backup, root)
+        self._erase(backup)
+        with tempfile.TemporaryDirectory(dir=root.parent, prefix='.community-') as tmp:
+            for name, data in files.items():
+                with open(os.path.join(tmp, name), 'xb') as out:
+                    out.write(data)
+            previous = bool(self.module)
+            self._unload()
+            try:
+                if root.exists():
+                    os.replace(root, backup)
+                try:
+                    os.replace(tmp, root)
+                    self._load()
+                    # The plugin reads credentials only on open. Keep the original ACL.
+                    old_session = backup / 'session.json'
+                    if old_session.is_file() and not old_session.is_symlink():
+                        os.replace(old_session, root / 'session.json')
+                except Exception:
+                    self._unload()
+                    self._erase(root)
+                    if backup.exists():
+                        os.replace(backup, root)
+                    raise
+            except Exception:
+                if previous:
+                    self._load()
+                raise
+        self._erase(backup)
+        self._status('已生效')
+
+    def uninstall(self):
+        if self.busy:
+            return
+        self._unload()
+        try:
+            self._check_paths()
+            self._erase(self.root)
+            self._erase(self.backup)
+            self._status()
+        except Exception as exc:
+            log('删除可选插件失败', exc=exc)
+            self._status('文件未清理完毕，请关闭占用后重试卸载')
+
+    def download(self):
+        import queue
+        if self.busy:
+            return
+        installed = self.version
+        results = queue.SimpleQueue()
+
+        def worker():
+            try:
+                results.put((_community_download(installed), ''))
+            except Exception as exc:
+                message = str(exc) if type(exc) is ValueError else '下载失败，请检查网络或稍后再试'
+                results.put((None, message))
+
+        def poll():
+            try:
+                files, message = results.get_nowait()
+            except queue.Empty:
+                return
+            timer.stop()
+            timer.deleteLater()
+            self.busy = False
+            if files is None:
+                self._status(message or '已是最新版本')
+                return
+            try:
+                self._activate(files)
+            except Exception as exc:
+                log('安装可选插件失败', exc=exc)
+                self._status('安装失败，请检查目录权限和插件版本')
+
+        timer = _qt()['QtCore'].QTimer(self.panel)
+        timer.timeout.connect(_safe_slot(poll))
+        threading.Thread(target=worker, daemon=True, name='CommunityDownload').start()
+        self.busy = True
+        self._status('正在检查并校验官网插件…')
+        timer.start(100)
+
+
+def _install_community_manager(panel):
+    if getattr(panel, '_ext_community_manager', None) is None:
+        panel._ext_community_manager = _CommunityManager(panel)
+    return panel._ext_community_manager
+
+
 def _cleanup_legacy_author_footer(panel):
     q = _qt()
     W = q['QtWidgets']
@@ -20145,7 +20505,9 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '1.9.8'
+PROJECT_RELEASE_VERSION = '2.0.0'
+PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'
+PROJECT_COMMUNITY_API_BASE = 'https://aiwuxian.cc/app/api/community'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'

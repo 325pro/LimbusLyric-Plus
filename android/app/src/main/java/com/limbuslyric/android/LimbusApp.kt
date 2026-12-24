@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import android.widget.Toast
+import com.limbuslyric.android.community.CommunityPluginManager
 import com.limbuslyric.android.lyrics.LyricRepository
 import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.MediaSessionTracker
@@ -25,6 +26,7 @@ data class OverlayStatus(val running: Boolean = false, val source: String = "", 
 
 class LimbusApp : Application() {
     val updater by lazy { AppUpdater(this) }
+    val communityPlugin by lazy { CommunityPluginManager(this) }
     val tracker by lazy { MediaSessionTracker(this) }
     val repository by lazy { LyricRepository(filesDir) }
     val style = MutableStateFlow(LyricStyle())

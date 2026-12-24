@@ -1,5 +1,7 @@
 package com.limbuslyric.android
 
+import com.limbuslyric.android.community.CommunityPackage
+import com.limbuslyric.android.community.CommunityRelease
 import com.limbuslyric.android.lyrics.LyricLine
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.*
@@ -8,6 +10,65 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreEngineTest {
+    @Test fun communityManifestAndLocalAssetAllowlist() {
+        val url = "https://aiwuxian.cc/app/plugins/community-v1.0.0.zip"
+        val digest = "Ab".repeat(32)
+        val json = """{"android":{"url":"$url","version":"1.0.0","sha256":"$digest"}}"""
+        assertEquals(CommunityRelease("1.0.0", url, digest.lowercase()), CommunityPackage.manifest(json))
+        for (bad in listOf("http://aiwuxian.cc/app/plugins/a.zip", "$url?token=abc",
+            "https://aiwuxian.cc.invalid/app/plugins/a.zip", "https://aiwuxian.cc/app/plugins/../a.zip",
+            "https://aiwuxian.cc/app/plugins/%2e%2e/a.zip")) {
+            assertThrows(Exception::class.java) { CommunityPackage.manifest(json.replace(url, bad)) }
+        }
+        assertThrows(Exception::class.java) { CommunityPackage.manifest(json.replace(digest, "G".repeat(64))) }
+        assertThrows(Exception::class.java) { CommunityPackage.manifest(json.replace("1.0.0", "")) }
+        assertTrue(CommunityPackage.safePath("assets/logo.svg"))
+        for (bad in listOf("/index.html", "..\\evil.js", "a/../index.html", "a/%2F.js",
+            "C:/index.html", "classes.dex", "index.html\u0000.js", "a//b.css")) {
+            assertFalse(bad, CommunityPackage.safePath(bad))
+        }
+    }
+
+    @Test fun communityArchiveRejectsTraversalLinksAndBadDigest() {
+        val folder = java.nio.file.Files.createTempDirectory("community-test").toFile()
+        fun zip(name: String): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(out).use { z ->
+                fun put(path: String, body: String) {
+                    z.putNextEntry(java.util.zip.ZipEntry(path))
+                    z.write(body.toByteArray())
+                    z.closeEntry()
+                }
+                put("plugin.json", """{"id":"community","version":"1.0.0","min_host":10,"entry":"index.html"}""")
+                put("index.html", "<main>test</main>")
+                put(name, "test")
+            }
+            return out.toByteArray()
+        }
+        fun unpack(data: ByteArray, name: String, wrong: Boolean = false) {
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(data)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            CommunityPackage.unpack(data, CommunityRelease("1.0.0", "", if (wrong) "0".repeat(64) else hash),
+                folder.resolve(name))
+        }
+        try {
+            val valid = zip("assets/theme.css")
+            unpack(valid, "ok")
+            assertEquals("test", folder.resolve("ok/assets/theme.css").readText())
+            assertThrows(Exception::class.java) { unpack(valid, "wrong", true) }
+            assertThrows(Exception::class.java) { unpack(zip("../bad.js"), "traversal") }
+            assertFalse(folder.resolve("bad.js").exists())
+            assertThrows(Exception::class.java) { unpack(zip("classes.dex"), "executable") }
+            val link = valid.clone()
+            val buf = java.nio.ByteBuffer.wrap(link).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val central = buf.getInt(link.size - 22 + 16)
+            buf.putShort(central + 40, 0xa1ff.toShort())
+            assertThrows(Exception::class.java) { unpack(link, "symlink") }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun desktopBarDefaultsPreserveExistingStyles() {
         val defaults = LyricStyle()
         assertEquals(OverlayMode.TELEPROMPTER, defaults.overlayMode)

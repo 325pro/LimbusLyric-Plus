@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '1.9.8'
+export const pcVersion = '2.0.0'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,21 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v1.9.8.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v1.9.8_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.0.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v2.0.0_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-23', title: '内置反馈自动附带今日脱敏日志与主界面直达入口',
+    version: pcVersion, date: '2026-12-24', title: '全新可选插件化「巴士乐友广场」（推歌论坛、周月榜头衔与自定义头像）',
+    notes: [
+      '彻底插件化架构：未安装时主界面零社区入口、零后台社区联网，听歌与提词体验与 v1.9.8 完全一致；需要时可在设置页「扩展插件」一键按需下载（SHA-256 校验）并热加载启用，随时可一键卸载清空。',
+      '内置原生 PyQt5 乐友广场插件：支持账号注册登录（SVG 图形验证码 + scrypt 安全存储 + 本机 DPAPI 凭据加密）、自定义圆形头像与联动头衔光环、推歌发帖（支持「一键填入当前正在听的歌」）、点赞评论举报，以及东八区自动结算周榜/月榜荣誉头衔。',
+      '官网同步上线「乐友广场」（#/community），与 PC / Android 插件共享账号、推歌流、头像与周月榜单。',
+    ],
+  },
+  {
+    version: '1.9.8', date: '2026-12-23', title: '内置反馈自动附带今日脱敏日志与主界面直达入口',
     notes: [
       '内置反馈默认自动附带今日排障日志：自动采集主程序与扩展当日运行日志，智能折叠高频诊断噪声并完整保留启动头、崩溃堆栈与近期现场，自动脱敏用户目录与常见凭据后压缩上传；提供「查看今日日志」全文预览、复制、重新扫描及随时取消勾选。',
       '主界面显眼直达入口：在主面板底部常驻栏与首页顶部模式卡片均新增暖色高亮「💬 提交反馈」按钮，点击一步直达反馈页并动态切换窗口标题，让遇到问题的用户一眼就能找到。',
@@ -131,6 +139,13 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.6.0', date: '2026-12-24', title: '可选插件化「巴士乐友广场」（按需下载、一键填歌与自定义头像）',
+    notes: [
+      '彻底插件化：默认未安装时首页零社区入口、零社区后台联网，体验与 v1.5.0 完全一致；在「支持」页可按需下载 SHA-256 校验的离线社区插件包并随时一键卸载，无动态 DEX 安全风险。',
+      '插件内支持账号注册登录（SVG 验证码）、系统相册选图上传自定义头像、7 种流光头衔切换佩戴、推歌发帖（原生桥接「一键填入当前正在听的歌」）、点赞评论举报与周榜/月榜实时排行。',
+    ],
+  },
+  {
     version: '1.5.0', date: '2026-12-23', title: '经典桌面歌词模式与 6 套主题外观正式合流',
     notes: [
       '首页一键切换 3D 艺术提词与经典桌面歌词。解锁后可上下拖动歌词条，用迷你控条直接切歌、暂停和继续播放。',
@@ -167,9 +182,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.5.0',
-  release: { url: '/app/LimbusLyric_v1.5.0_install.apk', size: '11.4 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.5.0_update.apk', size: '11.4 MB' },
+  version: '1.6.0',
+  release: { url: '/app/LimbusLyric_v1.6.0_install.apk', size: '11.4 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.6.0_update.apk', size: '11.4 MB' },
   changelog: androidLog,
 }
 

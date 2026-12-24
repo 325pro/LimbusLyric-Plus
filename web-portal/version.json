@@ -1,23 +1,33 @@
 {
-  "latestVersion": "1.5.0",
-  "latestVersionCode": 9,
-  "releasedAt": "2026-12-23",
+  "latestVersion": "1.6.0",
+  "latestVersionCode": 10,
+  "releasedAt": "2026-12-24",
   "releasePage": "https://aiwuxian.cc/app/",
   "packages": {
     "release": {
       "certSha256": "D8FE3F072E63FBD1F0FEA7583FC25E75A5BDE793C392D4B52CE09C09503E885C",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.5.0_install.apk",
-      "sha256": "056FFEC6A734C1ED8C21BEC38DB72A01D1F66AA6E34CE733ADD8D8EED4F613F5",
-      "sizeBytes": 11912849
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.0_install.apk",
+      "sha256": "979FB4C823ADF648970CDCCBF55045FEACB63F02105931007E05B8287BEA321A",
+      "sizeBytes": 11945617
     },
     "legacy": {
       "certSha256": "02FAD9664C88DD8CEF9D2372D53DAFF95F6A1A170186613454975350154A3FF9",
-      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.5.0_update.apk",
-      "sha256": "D497EB0E2AF513CC9A34C2C71E0874F70B3FE1D46885184BF8B8DD4D7C1124CA",
-      "sizeBytes": 11912849
+      "url": "https://aiwuxian.cc/app/LimbusLyric_v1.6.0_update.apk",
+      "sha256": "1FCE3DBF38D870EE0CE7E8D9CD80A8DB763D5A1670FB331BDF0972FCE2862023",
+      "sizeBytes": 11945617
     }
   },
   "changelog": [
+    {
+      "version": "1.6.0",
+      "date": "2026-12-24",
+      "title": "可选插件化「巴士乐友广场」（按需下载、一键填歌与自定义头像）",
+      "notes": [
+        "彻底插件化：默认未安装时首页零社区入口、零社区后台联网，听歌与提词体验与 v1.5.0 完全一致；可在「支持」页一键按需下载 SHA-256 校验的离线社区插件包并随时卸载，无动态 DEX 风险；",
+        "乐友广场插件内置账号注册登录（SVG 验证码）、系统相册选图上传自定义头像、7 种流光头衔切换佩戴、推歌发帖（支持原生桥接「一键填入当前正在听的歌」）、点赞评论举报以及周榜/月榜实时排行；",
+        "与 Windows PC 插件版及官网乐友广场三端互通。"
+      ]
+    },
     {
       "version": "1.5.0",
       "date": "2026-12-23",

@@ -3,10 +3,11 @@ import { ArrowUpRight, ExternalLink, Github, Heart } from 'lucide-react'
 import { BrowserGuide, External, Feedback, Logo } from './components'
 import { androidFallback, feedbackRoute, getAndroid, getStats, repo, type Platform, type Stats } from './data'
 import Downloads from './Downloads'
+import Community from './Community'
 import { Beta, Changelog, FeedbackPage, Notice } from './Pages'
 
 const navigation = [
-  ['#/', '下载中心'], ['#/beta', '抢先体验'], ['#/changelog', '更新日志'], ['#/notice', '公告与权限'],
+  ['#/', '下载中心'], ['#/community', '乐友广场'], ['#/beta', '抢先体验'], ['#/changelog', '更新日志'], ['#/notice', '公告'],
 ] as const
 const views = [...navigation, [feedbackRoute, '反馈建议']] as const
 const embedded = /MicroMessenger|QQ\//i.test(navigator.userAgent)
@@ -92,12 +93,13 @@ function App() {
           </nav>
           <div className="tools">
             <Feedback className="tool feedback" active={route === feedbackRoute}>反馈建议</Feedback>
-            <External href={repo} className="tool repo"><Github /><span>GitHub</span></External>
+            <External href={repo} className="tool repo"><Github aria-label="GitHub" /><span>GitHub</span></External>
           </div>
         </div>
       </header>
       <main className="shell" key={route}>
         {route === '#/' && <Downloads android={android} stats={stats} platform={platform} />}
+        {route === '#/community' && <Community />}
         {route === '#/beta' && <Beta />}
         {route === '#/changelog' && <Changelog android={android} platform={platform} />}
         {route === '#/notice' && <Notice />}

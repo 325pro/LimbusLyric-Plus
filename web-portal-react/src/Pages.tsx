@@ -102,9 +102,9 @@ export function Notice() {
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
       <section className="glass card pc release-notice" id="latest-release">
         <h2><Megaphone />最新更新公告 · Windows 与 Android 正式版</h2>
-        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.18.6）与 Android v{androidFallback.version} 正式版均已上线</span>
+        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.19.0）与 Android v{androidFallback.version} 正式版均已上线</span>
         <ul className="feature-list">
-          <li><Smartphone /><span>Android 新增经典桌面歌词，可拖动、切歌、锁定穿透，支持 6 套主题和自定义底图。</span></li>
+          <li><Smartphone /><span>PC 与 Android 均新增彻底插件化的可选「巴士乐友广场」推歌社区（默认不安装不影响纯听歌），支持账号安全登录、自定义头像、一键填入当前歌曲及周/月榜头衔。</span></li>
           {latestPc.notes.map((note, i) => (
             <li key={i}><Check /><span>{note}</span></li>
           ))}

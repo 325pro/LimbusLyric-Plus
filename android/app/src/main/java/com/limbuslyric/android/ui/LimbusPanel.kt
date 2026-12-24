@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.limbuslyric.android.*
 import com.limbuslyric.android.R
+import com.limbuslyric.android.community.CommunityActivity
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
@@ -62,6 +63,9 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
     val running by app.status.collectAsState()
     val scope = rememberCoroutineScope()
     val update by app.updater.state.collectAsState()
+    val community by app.communityPlugin.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val openCommunity = { CommunityActivity.open(context) }
     val labels = listOf("同步", "字号字体", "动效词源", "支持")
     val icons = listOf(Icons.Rounded.GraphicEq, Icons.Rounded.TextFields, Icons.Rounded.Tune,
         Icons.Rounded.SystemUpdateAlt)
@@ -79,15 +83,25 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
         Box(Modifier.fillMaxSize()) {
             AppBackdrop(theme, appearance, photo, Modifier.matchParentSize())
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (community.installed) 14.dp else 22.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Image(painter = painterResource(R.drawable.app_logo), contentDescription = "LimbusLyric",
                         contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp)
                             .clip(RoundedCornerShape(13.dp))
                             .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(13.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Text("LimbusLyric", fontSize = 23.sp, color = Ivory, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(if (community.installed) 8.dp else 12.dp))
+                    Text("LimbusLyric", fontSize = if (community.installed) 19.sp else 23.sp,
+                        color = Ivory, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        maxLines = if (community.installed) 1 else Int.MAX_VALUE)
+                    if (community.installed) {
+                        FilledTonalButton(onClick = openCommunity, enabled = !community.busy,
+                            shape = CircleShape, contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(36.dp).border(1.dp, Rose.copy(alpha = 0.5f), CircleShape)) {
+                            Text("广场", color = Rose, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     BadgeText(if (running.running) "悬浮中" else "待机", if (running.running) Mint else Mist)
                 }
                 key(tab) {
@@ -110,7 +124,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                 AppearanceCard(app, appearance, theme, photo, pickBackground)
                                 MotionPage(app, style)
                             }
-                            3 -> SupportPage(app.updater, update)
+                            3 -> SupportPage(app.updater, update, app.communityPlugin, community, openCommunity)
                         }
                         Spacer(Modifier.height(12.dp))
                     }

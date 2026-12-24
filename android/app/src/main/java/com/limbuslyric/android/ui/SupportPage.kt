@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.limbuslyric.android.community.CommunityPluginManager
+import com.limbuslyric.android.community.CommunityPluginState
 import com.limbuslyric.android.update.AppUpdater
 import com.limbuslyric.android.update.RELEASE_PAGE_URL
 import com.limbuslyric.android.update.ReleaseEntry
@@ -68,7 +70,8 @@ internal fun UpdateBanner(state: UpdateState, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SupportPage(updater: AppUpdater, state: UpdateState) {
+internal fun SupportPage(updater: AppUpdater, state: UpdateState, plugins: CommunityPluginManager,
+                         community: CommunityPluginState, openCommunity: () -> Unit) {
     val context = LocalContext.current
     val openPage: () -> Unit = {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE_URL))) }
@@ -76,6 +79,28 @@ internal fun SupportPage(updater: AppUpdater, state: UpdateState) {
     }
     val entries = state.manifest?.changelog.orEmpty()
     VersionCard(updater, state, openPage)
+    Glass("扩展插件 · 巴士乐友广场（可选）") {
+        if (community.installed) {
+            BadgeText("已安装 v" + community.version, Rose)
+            Button(onClick = openCommunity, enabled = !community.busy, modifier = Modifier.fillMaxWidth()) {
+                Text("打开乐友广场")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = plugins::installOrUpdate, enabled = !community.busy,
+                    modifier = Modifier.weight(1f)) { Text("检查更新") }
+                OutlinedButton(onClick = plugins::uninstall, enabled = !community.busy,
+                    modifier = Modifier.weight(1f)) { Text("卸载插件") }
+            }
+            Caption("卸载会清除本机的广场登录状态，保留账号和已发布的内容。")
+        } else {
+            Caption("未安装 · 不影响正常听歌与悬浮提词")
+            Caption("与乐友分享歌曲、参与评论和榜单。安装后可从顶部「广场」进入。")
+            FilledTonalButton(onClick = plugins::installOrUpdate, enabled = !community.busy,
+                modifier = Modifier.fillMaxWidth()) { Text("下载并安装插件") }
+        }
+        if (community.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Rose)
+        if (community.message.isNotBlank()) Caption(community.message)
+    }
     Glass("官网发布页与分享") {
         Text(RELEASE_PAGE_URL, color = Rose, fontWeight = FontWeight.Medium)
         Caption("分享网页链接，让朋友在浏览器里直接下载，避免聊天软件把文件名改成 .apk.1。")
