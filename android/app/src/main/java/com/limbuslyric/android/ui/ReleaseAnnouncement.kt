@@ -41,6 +41,29 @@ internal data class VersionAnnouncement(
 )
 
 private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapOf(
+    "1.6.2" to VersionAnnouncement(
+        version = "1.6.2",
+        badge = "v1.6.2 全套动效更新",
+        title = "电脑端全套入场/退场动效登陆安卓！",
+        subtitle = "3D 艺术提词完整移植 8 种入场与 10 种退场特效，经典桌面歌词同步重做 6 种丝滑转场风格。",
+        highlights = listOf(
+            AnnouncementHighlight(
+                tag = "全套动效",
+                title = "3D 艺术提词：电脑端 8 种入场 + 10 种退场完整移植",
+                detail = "完整支持智能平滑、柔和淡入、打字机、轻轻上浮、侧滑淡入、轻弹入场、整句齐出与随机入场，以及整行淡出、逐字消失、从左到右、从右到左、快速收缩、轻跃下坠、柔和下沉、渐进失焦、直接消失与随机退场，并配备专属退场风味强度调节。"
+            ),
+            AnnouncementHighlight(
+                tag = "丝滑转场",
+                title = "经典桌面歌词重做转场引擎 · 6 种风格自由切换",
+                detail = "彻底告别生硬跳切，内置丝滑上推接力、打字机、轻弹跃动、侧滑切换、柔光淡入与随机风格，采用独立合成层淡化，消除描边发灰与暂停闪跳。"
+            ),
+            AnnouncementHighlight(
+                tag = "乐友广场",
+                title = "延续巴士乐友广场插件 v1.3.0 全部升级",
+                detail = "首页大入口、三大推荐源、自动读封面、卡片内联评论、活跃播放器原生一键收听与主题同步全部保留。"
+            )
+        )
+    ),
     "1.6.1" to VersionAnnouncement(
         version = "1.6.1",
         badge = "v1.6.1 重磅更新公告",

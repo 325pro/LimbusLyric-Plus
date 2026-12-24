@@ -9,6 +9,39 @@ enum class Palette { WARM, COOL, ALL, FIXED }
 enum class Display { BOTH, ORIGINAL, TRANSLATION }
 enum class OverlayMode { TELEPROMPTER, DESKTOP_BAR }
 
+enum class EntranceStyle(val label: String, val hint: String) {
+    SMART("智能平滑", "推荐 · 柔润丝滑逐字浮现"),
+    SOFT("柔和淡入", "全字原地柔光渐显"),
+    TYPEWRITER("打字机", "清脆逐字敲击显现"),
+    RISE("轻轻上浮", "从下方轻盈浮起"),
+    SLIDE("侧滑淡入", "从左侧流畅滑入"),
+    BOUNCE("轻弹入场", "轻跃回落更有律动"),
+    TOKEN("整句齐出", "不拆分 · 整行同步浮现"),
+    RANDOM("随机入场", "每句自动轮换入场风格")
+}
+
+enum class ExitStyle(val label: String, val hint: String, val flavorLabel: String) {
+    FADE("整行淡出", "经典舒缓原地或微升淡出", "上升距离"),
+    PER_CHAR("逐字消失", "错落飘散柔化消隐", "离散度"),
+    WIPE_LTR("从左到右", "字形自左向右波浪渐隐", "拖尾"),
+    WIPE_RTL("从右到左", "字形自右向左波浪渐隐", "拖尾"),
+    SHRINK("快速收缩", "利落收拢淡出", "蓄力"),
+    HOP_DROP("轻跃下坠", "上抛弧线轻盈下坠", "弹性"),
+    SOFT_DRIFT("柔和下沉", "重力舒缓下沉淡出", "重力感"),
+    BLUR_DECAY("渐进失焦", "景深光学扩散消隐", "景深扩散"),
+    INSTANT("直接消失", "零拖影瞬间切换", ""),
+    RANDOM("随机退场", "每句自动轮换退场风格", "风味强度")
+}
+
+enum class DesktopBarMotionStyle(val label: String, val hint: String) {
+    GLIDE("丝滑上推", "推荐 · 下一句无缝接力上浮"),
+    TYPEWRITER("打字机", "主句逐字清脆敲击显现"),
+    BOUNCE("轻弹跃动", "微弹接力 · 律动更鲜明"),
+    SLIDE("侧滑切换", "从右侧优雅滑入接替"),
+    FADE("柔光淡入", "极简原地交叉淡化"),
+    RANDOM("随机风格", "每句自动变换转场风格")
+}
+
 enum class LyricSource(val label: String) {
     NETEASE("网易云音乐"), QQ("QQ音乐"), KUGOU("酷狗音乐"), LRCLIB("LRCLIB");
 
@@ -60,7 +93,11 @@ data class LyricStyle(
     val desktopBarYFraction: Float = 0.14f,
     val desktopBarFontSp: Int = 20,
     val desktopBarHighlightColor: Int = 0xFFEF6B6B.toInt(),
-    val desktopBarDualLine: Boolean = true
+    val desktopBarDualLine: Boolean = true,
+    val entranceStyle: EntranceStyle = EntranceStyle.SMART,
+    val exitStyle: ExitStyle = ExitStyle.FADE,
+    val exitFlavor: Int = 20,
+    val desktopBarMotion: DesktopBarMotionStyle = DesktopBarMotionStyle.GLIDE
 ) {
     val searchOrder: List<LyricSource>
         get() = if (mixedSource) LyricSource.normalize(sourcePriority) else listOf(primarySource)

@@ -77,7 +77,18 @@ class CoreEngineTest {
         assertEquals(20, defaults.desktopBarFontSp)
         assertEquals(0xFFEF6B6B.toInt(), defaults.desktopBarHighlightColor)
         assertTrue(defaults.desktopBarDualLine)
-        val desktop = defaults.copy(overlayMode = OverlayMode.DESKTOP_BAR, desktopBarLocked = true)
+        assertEquals(EntranceStyle.SMART, defaults.entranceStyle)
+        assertEquals(ExitStyle.FADE, defaults.exitStyle)
+        assertEquals(20, defaults.exitFlavor)
+        assertEquals(DesktopBarMotionStyle.GLIDE, defaults.desktopBarMotion)
+        val desktop = defaults.copy(
+            overlayMode = OverlayMode.DESKTOP_BAR,
+            desktopBarLocked = true,
+            entranceStyle = EntranceStyle.BOUNCE,
+            exitStyle = ExitStyle.BLUR_DECAY,
+            exitFlavor = 65,
+            desktopBarMotion = DesktopBarMotionStyle.TYPEWRITER
+        )
         assertEquals(OverlayMode.DESKTOP_BAR, desktop.overlayMode)
         assertEquals(defaults.routeKey, desktop.routeKey)
     }
@@ -94,6 +105,47 @@ class CoreEngineTest {
         assertEquals("Next" to "", at(1, bar.copy(display = Display.ORIGINAL)))
         val noTranslation = listOf(LyricLine(1000, "First"), lines.last())
         assertEquals("First" to "Next", desktopBarLines(noTranslation, 0, bar, "歌名", "歌手"))
+    }
+
+    @Test fun desktopBarTransitionClassifiesPromoteCrossSlideAndReveal() {
+        assertEquals(
+            DesktopBarTransitionKind.REVEAL,
+            DesktopBarMotion.classify("", "", "第一句", "第二句", reset = false)
+        )
+        assertEquals(
+            DesktopBarTransitionKind.REVEAL,
+            DesktopBarMotion.classify("旧歌A", "旧歌B", "旧歌B", "新歌C", reset = true)
+        )
+        assertEquals(
+            DesktopBarTransitionKind.PROMOTE,
+            DesktopBarMotion.classify("那道光直叫人作呕", "我一次又一次攀登", "我一次又一次攀登", "我一次又一次坠落", reset = false)
+        )
+        assertEquals(
+            DesktopBarTransitionKind.CROSS_SLIDE,
+            DesktopBarMotion.classify("First", "第一句", "Next", "下一句", reset = false)
+        )
+        assertEquals(
+            DesktopBarTransitionKind.NONE,
+            DesktopBarMotion.classify("同句", "次句", "同句", "次句", reset = false)
+        )
+
+        val start = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0f, 40f)
+        val mid = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0.5f, 40f)
+        val end = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 1f, 40f)
+        assertEquals(1f, start.outMainAlpha, 0.001f)
+        assertEquals(0f, start.inMainProgress, 0.001f)
+        assertEquals(0f, start.inSecondAlpha, 0.001f)
+        assertTrue(mid.inMainProgress > 0.7f && mid.inMainProgress < 1f)
+        assertTrue(mid.outMainAlpha in 0f..0.4f)
+        assertTrue(mid.outMainOffset < 0f && mid.inSecondOffset > 0f)
+        assertEquals(0f, end.outMainAlpha, 0.001f)
+        assertEquals(1f, end.inMainProgress, 0.001f)
+        assertEquals(1f, end.inSecondAlpha, 0.001f)
+        assertEquals(0f, end.inSecondOffset, 0.001f)
+
+        assertEquals(0xFF102030.toInt(), DesktopBarMotion.blendColor(0xFF102030.toInt(), 0xFF506070.toInt(), 0f))
+        assertEquals(0xFF506070.toInt(), DesktopBarMotion.blendColor(0xFF102030.toInt(), 0xFF506070.toInt(), 1f))
+        assertEquals(0xFF304050.toInt(), DesktopBarMotion.blendColor(0xFF102030.toInt(), 0xFF506070.toInt(), 0.5f))
     }
 
     private val versionJson = """
@@ -339,5 +391,225 @@ class CoreEngineTest {
         state.change(0, 0, 0)
         state.change(1, 100, 0)
         assertEquals(1, state.visible(100, 0).single().index)
+    }
+
+    @Test fun entranceStylesCoverAllEightModesAndBilingualLock() {
+        val density = 2f
+        // Attack durations & stagger rules.
+        assertEquals(75L, LyricMotionEngine.attackDurationMs(EntranceStyle.TYPEWRITER))
+        assertEquals(220L, LyricMotionEngine.attackDurationMs(EntranceStyle.SMART))
+        assertEquals(240L, LyricMotionEngine.attackDurationMs(EntranceStyle.SOFT))
+        assertEquals(240L, LyricMotionEngine.attackDurationMs(EntranceStyle.RISE))
+        assertEquals(240L, LyricMotionEngine.attackDurationMs(EntranceStyle.SLIDE))
+        assertEquals(280L, LyricMotionEngine.attackDurationMs(EntranceStyle.BOUNCE))
+        assertEquals(220L, LyricMotionEngine.attackDurationMs(EntranceStyle.TOKEN))
+
+        assertEquals(0L, LyricMotionEngine.glyphDelayMs(EntranceStyle.TOKEN, 7, 45))
+        assertEquals(5 * 28L, LyricMotionEngine.glyphDelayMs(EntranceStyle.TYPEWRITER, 5, 0))
+        assertEquals(5 * 45L, LyricMotionEngine.glyphDelayMs(EntranceStyle.SMART, 5, 45))
+
+        // SMART: vertical lift & scale settle smoothly.
+        val smartStart = LyricMotionEngine.sampleEntrance(EntranceStyle.SMART, 0L, 220L, density, false, false)
+        val smartEnd = LyricMotionEngine.sampleEntrance(EntranceStyle.SMART, 220L, 220L, density, false, false)
+        assertEquals(0.24f, smartStart.alpha, 0.001f)
+        assertEquals(12f, smartStart.dy, 0.001f)
+        assertEquals(0.86f, smartStart.scale, 0.001f)
+        assertEquals(1f, smartEnd.alpha, 0.001f)
+        assertEquals(0f, smartEnd.dy, 0.001f)
+        assertEquals(1f, smartEnd.scale, 0.001f)
+
+        // SOFT: pure fade in place.
+        val softMid = LyricMotionEngine.sampleEntrance(EntranceStyle.SOFT, 120L, 240L, density, false, false)
+        assertEquals(0f, softMid.dx, 0.001f)
+        assertEquals(0f, softMid.dy, 0.001f)
+        assertEquals(1f, softMid.scale, 0.001f)
+        assertTrue(softMid.alpha in 0.5f..0.95f)
+
+        // TYPEWRITER: caret only on leading glyph while typing (< 95%).
+        val typeLeading = LyricMotionEngine.sampleEntrance(EntranceStyle.TYPEWRITER, 30L, 75L, density, false, true)
+        val typeTrailing = LyricMotionEngine.sampleEntrance(EntranceStyle.TYPEWRITER, 30L, 75L, density, false, false)
+        val typeDone = LyricMotionEngine.sampleEntrance(EntranceStyle.TYPEWRITER, 75L, 75L, density, false, true)
+        assertTrue(typeLeading.showCaret)
+        assertFalse(typeTrailing.showCaret)
+        assertFalse(typeDone.showCaret)
+
+        // RISE & SLIDE directional offsets.
+        val riseStart = LyricMotionEngine.sampleEntrance(EntranceStyle.RISE, 0L, 240L, density, false, false)
+        assertEquals(0f, riseStart.dx, 0.001f)
+        assertEquals(26f, riseStart.dy, 0.001f)
+        val slideStart = LyricMotionEngine.sampleEntrance(EntranceStyle.SLIDE, 0L, 240L, density, false, false)
+        assertEquals(-30f, slideStart.dx, 0.001f)
+        assertEquals(0f, slideStart.dy, 0.001f)
+
+        // BOUNCE overshoots slightly past rest before settling.
+        val bouncePeak = LyricMotionEngine.sampleEntrance(EntranceStyle.BOUNCE, 182L, 280L, density, false, false)
+        val bounceEnd = LyricMotionEngine.sampleEntrance(EntranceStyle.BOUNCE, 280L, 280L, density, false, false)
+        assertTrue(bouncePeak.scale > 1f)
+        assertTrue(bouncePeak.dy < 0f)
+        assertEquals(1f, bounceEnd.scale, 0.001f)
+        assertEquals(0f, bounceEnd.dy, 0.001f)
+
+        // TOKEN starts at zero alpha and lifts subtly together.
+        val tokenStart = LyricMotionEngine.sampleEntrance(EntranceStyle.TOKEN, 0L, 220L, density, false, false)
+        val tokenEnd = LyricMotionEngine.sampleEntrance(EntranceStyle.TOKEN, 220L, 220L, density, false, false)
+        assertEquals(0f, tokenStart.alpha, 0.001f)
+        assertEquals(8f, tokenStart.dy, 0.001f)
+        assertEquals(1f, tokenEnd.alpha, 0.001f)
+        assertEquals(0f, tokenEnd.dy, 0.001f)
+
+        // Bilingual subtitle stays spatially locked across every style.
+        for (style in EntranceStyle.entries) {
+            val sub = LyricMotionEngine.sampleEntrance(style, 60L, 220L, density, isSub = true, isLeadingTyping = true)
+            assertEquals(0f, sub.dx, 0.001f)
+            assertEquals(0f, sub.dy, 0.001f)
+            assertEquals(1f, sub.scale, 0.001f)
+            assertFalse(sub.showCaret)
+            assertTrue(sub.alpha in 0f..1f)
+        }
+
+        // RANDOM determinism & coverage.
+        val resolved = (0..64).map { LyricMotionEngine.resolveEntrance(EntranceStyle.RANDOM, it) }
+        assertEquals(resolved, (0..64).map { LyricMotionEngine.resolveEntrance(EntranceStyle.RANDOM, it) })
+        assertTrue(resolved.none { it == EntranceStyle.RANDOM })
+        assertTrue(resolved.distinct().size >= 5)
+    }
+
+    @Test fun exitStylesCoverAllTenModesWithPcFaithfulPhysics() {
+        val density = 2f
+        // INSTANT
+        assertEquals(0L, LyricMotionEngine.effectiveExitDurationMs(ExitStyle.INSTANT, 520))
+        assertEquals(0, LyricMotionEngine.maxVisibleExitMs(ExitStyle.INSTANT, 520))
+        assertEquals(0f, LyricMotionEngine.sampleBlockExit(ExitStyle.INSTANT, 0.2f, 50, 1, density).alpha, 0.001f)
+
+        // FADE upward drift scales with flavor.
+        val fadeFlat = LyricMotionEngine.sampleBlockExit(ExitStyle.FADE, 0.5f, 0, 1, density)
+        val fadeLift = LyricMotionEngine.sampleBlockExit(ExitStyle.FADE, 0.5f, 80, 1, density)
+        assertEquals(0f, fadeFlat.dy, 0.001f)
+        assertTrue(fadeLift.dy < -20f)
+        assertEquals(0.5f, fadeLift.alpha, 0.01f)
+
+        // SHRINK pre-tension swell followed by compact shrink.
+        assertTrue(LyricMotionEngine.effectiveExitDurationMs(ExitStyle.SHRINK, 520) < 520L)
+        val shrinkSwell = LyricMotionEngine.sampleBlockExit(ExitStyle.SHRINK, 0.17f, 80, 1, density)
+        val shrinkLate = LyricMotionEngine.sampleBlockExit(ExitStyle.SHRINK, 0.85f, 80, 1, density)
+        assertTrue(shrinkSwell.scale > 1f)
+        assertTrue(shrinkLate.scale < 0.9f)
+        assertTrue(shrinkLate.dy > 0f)
+
+        // HOP_DROP arcs up with full early alpha, then drops down with deterministic tilt sign.
+        val hopDuration = LyricMotionEngine.effectiveExitDurationMs(ExitStyle.HOP_DROP, 520)
+        assertTrue(hopDuration > 520L)
+        val hopEarly = LyricMotionEngine.sampleBlockExit(ExitStyle.HOP_DROP, 0.15f, 60, 0, density)
+        val hopApex = LyricMotionEngine.sampleBlockExit(ExitStyle.HOP_DROP, 0.30f, 60, 0, density)
+        val hopLateEven = LyricMotionEngine.sampleBlockExit(ExitStyle.HOP_DROP, 0.90f, 60, 0, density)
+        val hopLateOdd = LyricMotionEngine.sampleBlockExit(ExitStyle.HOP_DROP, 0.90f, 60, 1, density)
+        assertEquals(1f, hopEarly.alpha, 0.001f)
+        assertTrue(hopApex.dy < -50f)
+        assertTrue(hopLateEven.dy > 50f)
+        assertTrue(hopLateEven.rotDeg * hopLateOdd.rotDeg < 0f)
+
+        // SOFT_DRIFT gravity curve deepens with flavor.
+        val driftLow = LyricMotionEngine.sampleBlockExit(ExitStyle.SOFT_DRIFT, 0.7f, 0, 1, density)
+        val driftHigh = LyricMotionEngine.sampleBlockExit(ExitStyle.SOFT_DRIFT, 0.7f, 80, 1, density)
+        assertTrue(driftLow.dy > 0f && driftHigh.dy > driftLow.dy * 3f)
+        assertTrue(driftHigh.scale < 1f)
+
+        // BLUR_DECAY scatter radius grows monotonically and scales with flavor.
+        assertTrue(LyricMotionEngine.effectiveExitDurationMs(ExitStyle.BLUR_DECAY, 520) > 520L)
+        val blurStart = LyricMotionEngine.sampleBlockExit(ExitStyle.BLUR_DECAY, 0f, 60, 1, density)
+        val blurMid = LyricMotionEngine.sampleBlockExit(ExitStyle.BLUR_DECAY, 0.5f, 60, 1, density)
+        val blurEnd = LyricMotionEngine.sampleBlockExit(ExitStyle.BLUR_DECAY, 1f, 60, 1, density)
+        assertEquals(0f, blurStart.scatterRadiusPx, 0.001f)
+        assertTrue(blurMid.scatterRadiusPx > 1f && blurEnd.scatterRadiusPx > blurMid.scatterRadiusPx)
+        assertTrue(blurEnd.scale > 1f)
+
+        // PER_CHAR shuffled ranks, per-glyph stagger, rotation, and echo ghost.
+        assertTrue(LyricMotionEngine.isPerGlyphExit(ExitStyle.PER_CHAR))
+        val ranksA = LyricMotionEngine.shuffleRanks(8, 1234)
+        val ranksB = LyricMotionEngine.shuffleRanks(8, 1234)
+        assertArrayEquals(ranksA, ranksB, 0.0001f)
+        assertTrue(ranksA.all { it in 0f..1f })
+        assertEquals(8, ranksA.toSet().size)
+        val charEarly = LyricMotionEngine.sampleGlyphExit(ExitStyle.PER_CHAR, 0.28f, 60, 0f, 0.1f, 42, density)
+        val charLate = LyricMotionEngine.sampleGlyphExit(ExitStyle.PER_CHAR, 0.28f, 60, 1f, 0.9f, 43, density)
+        assertTrue(charEarly.alpha < charLate.alpha)
+        assertTrue(charEarly.ghostAlpha > 0f)
+        assertTrue(kotlin.math.abs(charEarly.rotDeg) <= 7.5f)
+        assertEquals(0f, LyricMotionEngine.sampleGlyphExit(ExitStyle.PER_CHAR, 1f, 60, 0f, 0.1f, 42, density).ghostAlpha, 0.001f)
+
+        // WIPE_LTR & WIPE_RTL directional mirror symmetry.
+        assertTrue(LyricMotionEngine.isPerGlyphExit(ExitStyle.WIPE_LTR))
+        assertTrue(LyricMotionEngine.isPerGlyphExit(ExitStyle.WIPE_RTL))
+        val ltr = LyricMotionEngine.sampleGlyphExit(ExitStyle.WIPE_LTR, 0.40f, 50, 0f, 0.25f, 9, density)
+        val rtl = LyricMotionEngine.sampleGlyphExit(ExitStyle.WIPE_RTL, 0.40f, 50, 0f, 0.75f, 9, density)
+        assertEquals(ltr.alpha, rtl.alpha, 0.0001f)
+        assertEquals(-ltr.dx, rtl.dx, 0.0001f)
+        assertEquals(ltr.scale, rtl.scale, 0.0001f)
+        assertEquals(ltr.ghostAlpha, rtl.ghostAlpha, 0.0001f)
+        assertEquals(-ltr.ghostDx, rtl.ghostDx, 0.0001f)
+        assertTrue(ltr.dx > 0f && rtl.dx < 0f)
+        assertTrue(ltr.ghostAlpha > 0f)
+        val ltrEnd = LyricMotionEngine.sampleGlyphExit(ExitStyle.WIPE_LTR, 1f, 50, 0f, 0.25f, 9, density)
+        assertTrue(ltrEnd.dx in (6f * density)..(7.1f * density))
+        assertEquals(0f, ltrEnd.ghostAlpha, 0.0001f)
+
+        // RANDOM never returns INSTANT or RANDOM, and maxVisibleExitMs protects longest style.
+        val randomExits = (0..80).map { LyricMotionEngine.resolveExit(ExitStyle.RANDOM, it) }
+        assertEquals(randomExits, (0..80).map { LyricMotionEngine.resolveExit(ExitStyle.RANDOM, it) })
+        assertTrue(randomExits.none { it == ExitStyle.INSTANT || it == ExitStyle.RANDOM })
+        assertTrue(randomExits.distinct().size >= 6)
+        assertTrue(LyricMotionEngine.maxVisibleExitMs(ExitStyle.RANDOM, 520) >= hopDuration.toInt())
+    }
+
+    @Test fun desktopBarMotionStylesCoverAllSixModes() {
+        // Adaptive TYPEWRITER duration & progressive reveal fraction.
+        val shortDur = DesktopBarMotion.durationFor(DesktopBarTransitionKind.PROMOTE, DesktopBarMotionStyle.TYPEWRITER, 4)
+        val longDur = DesktopBarMotion.durationFor(DesktopBarTransitionKind.PROMOTE, DesktopBarMotionStyle.TYPEWRITER, 24)
+        assertEquals(300L, shortDur)
+        assertEquals(976L, longDur)
+        val twStart = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0f, 40f, DesktopBarMotionStyle.TYPEWRITER)
+        val twMid = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0.55f, 40f, DesktopBarMotionStyle.TYPEWRITER)
+        val twEnd = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 1f, 40f, DesktopBarMotionStyle.TYPEWRITER)
+        assertEquals(0f, twStart.inMainRevealFraction, 0.001f)
+        assertTrue(twMid.inMainRevealFraction in 0.4f..0.6f)
+        assertEquals(1f, twEnd.inMainRevealFraction, 0.001f)
+
+        // BOUNCE spring overshoot on PROMOTE and CROSS_SLIDE.
+        assertEquals(440L, DesktopBarMotion.durationFor(DesktopBarTransitionKind.PROMOTE, DesktopBarMotionStyle.BOUNCE))
+        assertEquals(400L, DesktopBarMotion.durationFor(DesktopBarTransitionKind.CROSS_SLIDE, DesktopBarMotionStyle.BOUNCE))
+        assertEquals(300L, DesktopBarMotion.durationFor(DesktopBarTransitionKind.REVEAL, DesktopBarMotionStyle.BOUNCE))
+        val bouncePromoPeak = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0.62f, 40f, DesktopBarMotionStyle.BOUNCE)
+        val bouncePromoEnd = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 1f, 40f, DesktopBarMotionStyle.BOUNCE)
+        assertTrue(bouncePromoPeak.inMainProgress > 1f)
+        assertEquals(1f, bouncePromoEnd.inMainProgress, 0.001f)
+        val bounceCrossPeak = DesktopBarMotion.sample(DesktopBarTransitionKind.CROSS_SLIDE, 0.65f, 40f, DesktopBarMotionStyle.BOUNCE)
+        assertTrue(bounceCrossPeak.inMainOffset < 0f && bounceCrossPeak.inMainScale > 1f)
+
+        // SLIDE horizontal translation with zero vertical travel.
+        assertEquals(380L, DesktopBarMotion.durationFor(DesktopBarTransitionKind.PROMOTE, DesktopBarMotionStyle.SLIDE))
+        val slideMid = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 0.30f, 40f, DesktopBarMotionStyle.SLIDE, slidePx = 60f)
+        val slideEnd = DesktopBarMotion.sample(DesktopBarTransitionKind.PROMOTE, 1f, 40f, DesktopBarMotionStyle.SLIDE, slidePx = 60f)
+        assertTrue(slideMid.outMainOffsetX < 0f && slideMid.inMainOffsetX > 0f)
+        assertEquals(0f, slideMid.outMainOffset, 0.001f)
+        assertEquals(0f, slideMid.inMainOffset, 0.001f)
+        assertEquals(0f, slideEnd.inMainOffsetX, 0.001f)
+
+        // FADE pure opacity cross-dissolve in place.
+        assertEquals(320L, DesktopBarMotion.durationFor(DesktopBarTransitionKind.CROSS_SLIDE, DesktopBarMotionStyle.FADE))
+        val fadeMid = DesktopBarMotion.sample(DesktopBarTransitionKind.CROSS_SLIDE, 0.40f, 40f, DesktopBarMotionStyle.FADE)
+        assertEquals(0f, fadeMid.outMainOffset, 0.001f)
+        assertEquals(0f, fadeMid.inMainOffset, 0.001f)
+        assertEquals(0f, fadeMid.outMainOffsetX, 0.001f)
+        assertEquals(0f, fadeMid.inMainOffsetX, 0.001f)
+        assertEquals(1f, fadeMid.outMainScale, 0.001f)
+        assertEquals(1f, fadeMid.inMainScale, 0.001f)
+        assertTrue(fadeMid.outMainAlpha in 0.05f..0.95f && fadeMid.inMainAlpha in 0.05f..0.95f)
+
+        // RANDOM determinism & concrete coverage.
+        val seeds = (0..40).map { "line-$it|next-${it + 1}" }
+        val resolved = seeds.map { DesktopBarMotion.resolveStyle(DesktopBarMotionStyle.RANDOM, it) }
+        assertEquals(resolved, seeds.map { DesktopBarMotion.resolveStyle(DesktopBarMotionStyle.RANDOM, it) })
+        assertTrue(resolved.none { it == DesktopBarMotionStyle.RANDOM })
+        assertTrue(resolved.distinct().size >= 4)
     }
 }

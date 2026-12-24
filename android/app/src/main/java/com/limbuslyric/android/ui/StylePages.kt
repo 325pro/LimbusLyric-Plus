@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -255,10 +256,103 @@ private fun RgbSlider(label: String, tint: Color, color: Int, shift: Int, app: L
 }
 
 @Composable
+internal fun MotionStyleChip(
+    label: String,
+    hint: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val fill = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+    } else {
+        Color(0x440C0B10)
+    }
+    val stroke = if (selected) Rose.copy(alpha = 0.85f) else Color(0x19FFFFFF)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(fill)
+            .border(1.dp, stroke, shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Rose else Ivory,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = hint,
+            color = Mist,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 internal fun MotionPage(app: LimbusApp, style: LyricStyle) {
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
-    Glass("3D 倾角与出场", true) {
+    Glass("入场与退场动效", true) {
+        Text("入场风格", color = Ivory, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+        Caption("选择歌词每一句的出场动画，包含电脑端同款打字机、上浮、侧滑、轻弹与随机轮换。")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pair in EntranceStyle.entries.chunked(2)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (item in pair) {
+                        MotionStyleChip(
+                            label = item.label,
+                            hint = item.hint,
+                            selected = style.entranceStyle == item,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            app.change(style.copy(entranceStyle = item))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        HorizontalDivider(color = Color(0x22FFFFFF))
+        Text("退场风格", color = Ivory, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+        Caption("选择歌词停留结束后的消失方式，支持电脑端全部 9 种退场特效与随机退场。")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pair in ExitStyle.entries.chunked(2)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (item in pair) {
+                        MotionStyleChip(
+                            label = item.label,
+                            hint = item.hint,
+                            selected = style.exitStyle == item,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            app.change(style.copy(exitStyle = item))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        if (style.exitStyle != ExitStyle.INSTANT) {
+            val flavorTitle = if (style.exitStyle.flavorLabel.isNotBlank()) {
+                "退场风味 · ${style.exitStyle.flavorLabel}"
+            } else "退场风味"
+            Adjust(flavorTitle, style.exitFlavor, 0, 100, "%") {
+                app.change(style.copy(exitFlavor = it.coerceIn(0, 100)))
+            }
+        }
+    }
+    Glass("3D 倾角与出场") {
         Toggle("每句随机倾角", style.tiltEnabled) { app.change(style.copy(tiltEnabled = it)) }
         if (style.tiltEnabled) {
             Adjust("最大倾角", style.maxTiltDeg, 0, 35, "°") { app.change(style.copy(maxTiltDeg = it)) }

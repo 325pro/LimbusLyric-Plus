@@ -15,11 +15,15 @@ import kotlin.random.Random
 class LyricOverlayView(context: Context) : View(context) {
     private data class Glyph(
         val text: String, val size: Float, val x: Float, val baseline: Float,
-        val centerOffset: Float, val sub: Boolean, val delayMs: Long
+        val centerOffset: Float, val glyphWidth: Float, val sub: Boolean, val delayMs: Long,
+        val index: Int = 0, val total: Int = 1, val geomX: Float = 0.5f,
+        val shuffleOrder: Float = 0f, val glyphSeed: Int = 0
     )
     private data class Block(
         val box: RectF, val transform: Matrix, val color: Int,
-        val glyphs: List<Glyph>, val entryMs: Long
+        val glyphs: List<Glyph>, val width: Float, val height: Float,
+        val seed: Int, val enterStyle: EntranceStyle, val exitStyle: ExitStyle,
+        val attackMs: Long, val exitMs: Long, val entryMs: Long
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { strokeJoin = Paint.Join.ROUND }
     private val density = resources.displayMetrics.density
@@ -224,7 +228,11 @@ class LyricOverlayView(context: Context) : View(context) {
         var widest = 0f
         var y = 0f
         var order = 0
-        val stagger = style.staggerMs.coerceIn(0, 120).toLong()
+        val lineSeed = TypographyEngine.songSeed(song, style) * 31 + index
+        val enterStyle = LyricMotionEngine.resolveEntrance(style.entranceStyle, lineSeed)
+        val exitStyle = LyricMotionEngine.resolveExit(style.exitStyle, lineSeed)
+        val attackMs = LyricMotionEngine.attackDurationMs(enterStyle)
+        val exitMs = LyricMotionEngine.effectiveExitDurationMs(exitStyle, style.fadeMs)
 
         fun paragraph(units: List<String>, secondary: Boolean) {
             val gap = style.spacing * density * if (secondary) 0.6f else 1f
@@ -241,7 +249,10 @@ class LyricOverlayView(context: Context) : View(context) {
                 measured.add(Measure(text, size, left, advance, max(-paint.ascent(), -bounds.top.toFloat()),
                     max(paint.descent(), bounds.bottom.toFloat()), start))
             }
-            val translationDelay = minOf(200L, (order - 1).coerceAtLeast(0) * stagger / 2)
+            val translationDelay = minOf(
+                200L,
+                LyricMotionEngine.glyphDelayMs(enterStyle, (order - 1).coerceAtLeast(0), style.staggerMs) / 2L
+            )
             for (range in balancedRows(measured, limit)) {
                 val start = output.size
                 val top = range.maxOf { measured[it].ascent }
@@ -252,9 +263,10 @@ class LyricOverlayView(context: Context) : View(context) {
                 for (i in range) {
                     val m = measured[i]
                     if (m.text.isBlank()) continue
-                    val delay = if (secondary) translationDelay else (order++).toLong() * stagger
+                    val delay = if (secondary) translationDelay
+                        else LyricMotionEngine.glyphDelayMs(enterStyle, order++, style.staggerMs)
                     output.add(Glyph(m.text, m.size, m.start - origin - m.left, y + top,
-                        m.left + m.width / 2f, secondary, delay))
+                        m.left + m.width / 2f, m.width, secondary, delay))
                 }
                 widths.add(Triple(start, output.size, rowWidth))
                 widest = max(widest, rowWidth)
@@ -271,6 +283,28 @@ class LyricOverlayView(context: Context) : View(context) {
                 val glyph = output[i]
                 output[i] = glyph.copy(x = pad + glyph.x + (widest - rowWidth) / 2, baseline = pad + glyph.baseline)
             }
+        }
+        val totalGlyphs = output.size
+        val shuffleOrders = LyricMotionEngine.shuffleRanks(totalGlyphs, lineSeed)
+        var minCenter = Float.POSITIVE_INFINITY
+        var maxCenter = Float.NEGATIVE_INFINITY
+        for (g in output) {
+            val c = g.x + g.centerOffset
+            if (c < minCenter) minCenter = c
+            if (c > maxCenter) maxCenter = c
+        }
+        val centerSpan = if (minCenter.isFinite() && maxCenter.isFinite()) max(1f, maxCenter - minCenter) else 1f
+        for (i in 0 until totalGlyphs) {
+            val g = output[i]
+            val geomX = if (totalGlyphs <= 1) 0.5f
+                else (((g.x + g.centerOffset) - minCenter) / centerSpan).coerceIn(0f, 1f)
+            output[i] = g.copy(
+                index = i,
+                total = totalGlyphs,
+                geomX = geomX,
+                shuffleOrder = shuffleOrders[i],
+                glyphSeed = lineSeed * 31 + i
+            )
         }
         val w = widest + pad * 2
         val h = y + pad * 2 + 6f * density
@@ -319,28 +353,143 @@ class LyricOverlayView(context: Context) : View(context) {
                 }
             }
         }
-        val duration = (output.maxOfOrNull { it.delayMs } ?: 0L) + ENTRY_MS
-        return Block(box, matrix, type.color, output, duration)
+        val entryMs = (output.maxOfOrNull { it.delayMs } ?: 0L) + attackMs
+        return Block(box, matrix, type.color, output, w, h, lineSeed, enterStyle, exitStyle, attackMs, exitMs, entryMs)
     }
 
-    private fun drawBlock(canvas: Canvas, block: Block, age: Long, exitAlpha: Float) {
+    private fun drawSoftGlyph(
+        canvas: Canvas, glyph: Glyph, color: Int, opacity: Int,
+        dx: Float, dy: Float, scaleX: Float, scaleY: Float, rotDeg: Float
+    ) {
+        if (opacity <= 0) return
+        val pivotX = glyph.x + glyph.centerOffset
+        val pivotY = glyph.baseline - glyph.size * 0.18f
+        val transformed = abs(dx) > 0.05f || abs(dy) > 0.05f ||
+            abs(scaleX - 1f) > 0.001f || abs(scaleY - 1f) > 0.001f || abs(rotDeg) > 0.01f
+        if (transformed) {
+            canvas.save()
+            if (dx != 0f || dy != 0f) canvas.translate(dx, dy)
+            if (abs(rotDeg) > 0.01f) canvas.rotate(rotDeg, pivotX, pivotY)
+            if (abs(scaleX - 1f) > 0.001f || abs(scaleY - 1f) > 0.001f) {
+                canvas.scale(scaleX, scaleY, pivotX, pivotY)
+            }
+        }
+        paint.textSize = glyph.size
+        paint.clearShadowLayer()
+        paint.style = Paint.Style.FILL
+        paint.color = if (glyph.sub) Color.WHITE else color
+        paint.alpha = opacity
+        canvas.drawText(glyph.text, glyph.x, glyph.baseline, paint)
+        if (transformed) canvas.restore()
+    }
+
+    private fun drawBlock(canvas: Canvas, block: Block, age: Long, exitProgress: Float) {
+        val perGlyphExit = exitProgress > 0f && LyricMotionEngine.isPerGlyphExit(block.exitStyle)
+        val blockPose = if (exitProgress > 0f && !perGlyphExit) {
+            if (block.exitStyle == ExitStyle.INSTANT) return
+            LyricMotionEngine.sampleBlockExit(
+                block.exitStyle, exitProgress, style.exitFlavor, block.seed, density
+            ).also { if (it.alpha <= 0.002f) return }
+        } else null
+
         val checkpoint = canvas.save()
         canvas.translate(block.box.left, block.box.top)
         canvas.concat(block.transform)
+        if (blockPose != null) {
+            val cx = block.width / 2f
+            val cy = block.height / 2f
+            if (blockPose.dx != 0f || blockPose.dy != 0f) canvas.translate(blockPose.dx, blockPose.dy)
+            if (abs(blockPose.rotDeg) > 0.01f) canvas.rotate(blockPose.rotDeg, cx, cy)
+            if (abs(blockPose.scale - 1f) > 0.001f) canvas.scale(blockPose.scale, blockPose.scale, cx, cy)
+        }
         paint.typeface = face
+
+        val blurActive = blockPose != null &&
+            block.exitStyle == ExitStyle.BLUR_DECAY &&
+            blockPose.scatterRadiusPx > 0.5f
+        val blurMix = if (blurActive) {
+            LyricMotionEngine.smoothstep((exitProgress / 0.45f).coerceIn(0f, 1f))
+        } else 0f
+
+        if (blurActive && blockPose != null) {
+            val d = blockPose.scatterRadiusPx * 0.72f
+            for (dir in 0 until 4) {
+                val ox = if ((dir and 1) == 0) -d else d
+                val oy = if (dir < 2) -d else d
+                canvas.save()
+                canvas.translate(ox, oy)
+                for (glyph in block.glyphs) {
+                    val elapsed = age - glyph.delayMs
+                    if (elapsed <= 0L) continue
+                    val enterPose = LyricMotionEngine.sampleEntrance(
+                        block.enterStyle, elapsed, block.attackMs, density, glyph.sub, false
+                    )
+                    val scatterOpacity = (enterPose.alpha * blockPose.alpha * 0.22f * blurMix *
+                        if (glyph.sub) 218f else 255f).roundToInt().coerceIn(0, 255)
+                    drawSoftGlyph(
+                        canvas, glyph, block.color, scatterOpacity,
+                        enterPose.dx, enterPose.dy, enterPose.scale, enterPose.scale, 0f
+                    )
+                }
+                canvas.restore()
+            }
+        }
+
+        val leadingPrimaryIndex = if (block.enterStyle == EntranceStyle.TYPEWRITER && exitProgress <= 0f) {
+            var lastIdx = -1
+            for (g in block.glyphs) {
+                if (!g.sub && age - g.delayMs > 0L) lastIdx = g.index
+            }
+            lastIdx
+        } else -1
+
+        val coreAlphaFactor = if (blurActive) (1f - 0.55f * blurMix) else 1f
+
         for (glyph in block.glyphs) {
             val elapsed = age - glyph.delayMs
             if (elapsed <= 0L) continue
-            val remaining = 1f - (elapsed.toFloat() / ENTRY_MS).coerceAtMost(1f)
-            val ease = 1f - remaining * remaining * remaining
-            val opacity = (ease * exitAlpha * if (glyph.sub) 218f else 255f).roundToInt().coerceIn(0, 255)
+            val enterPose = LyricMotionEngine.sampleEntrance(
+                block.enterStyle, elapsed, block.attackMs, density,
+                glyph.sub, glyph.index == leadingPrimaryIndex
+            )
+            val glyphExitPose = if (perGlyphExit) {
+                LyricMotionEngine.sampleGlyphExit(
+                    block.exitStyle, exitProgress, style.exitFlavor,
+                    glyph.shuffleOrder, glyph.geomX, glyph.glyphSeed, density
+                )
+            } else null
+
+            if (glyphExitPose != null && glyphExitPose.ghostAlpha > 0.01f) {
+                val ghostOpacity = (enterPose.alpha * glyphExitPose.ghostAlpha *
+                    if (glyph.sub) 218f else 255f).roundToInt().coerceIn(0, 255)
+                drawSoftGlyph(
+                    canvas, glyph, block.color, ghostOpacity,
+                    enterPose.dx + glyphExitPose.dx + glyphExitPose.ghostDx,
+                    enterPose.dy + glyphExitPose.dy + glyphExitPose.ghostDy,
+                    enterPose.scale * glyphExitPose.ghostScaleX,
+                    enterPose.scale * glyphExitPose.ghostScaleY,
+                    glyphExitPose.ghostRotDeg
+                )
+            }
+
+            val exitAlpha = glyphExitPose?.alpha ?: blockPose?.alpha ?: 1f
+            val totalAlpha = enterPose.alpha * exitAlpha * coreAlphaFactor
+            val opacity = (totalAlpha * if (glyph.sub) 218f else 255f).roundToInt().coerceIn(0, 255)
             if (opacity == 0) continue
-            val animated = !glyph.sub && elapsed < ENTRY_MS
-            if (animated) {
+
+            val dx = enterPose.dx + (glyphExitPose?.dx ?: 0f)
+            val dy = enterPose.dy + (glyphExitPose?.dy ?: 0f)
+            val scale = enterPose.scale * (glyphExitPose?.scale ?: 1f)
+            val rotDeg = glyphExitPose?.rotDeg ?: 0f
+            val pivotX = glyph.x + glyph.centerOffset
+            val pivotY = glyph.baseline - glyph.size * 0.18f
+            val transformed = abs(dx) > 0.05f || abs(dy) > 0.05f ||
+                abs(scale - 1f) > 0.001f || abs(rotDeg) > 0.01f
+            if (transformed) {
                 canvas.save()
-                canvas.translate(0f, (1f - ease) * 6f * density)
-                val zoom = 0.80f + 0.20f * ease
-                canvas.scale(zoom, zoom, glyph.x + glyph.centerOffset, glyph.baseline)
+                if (dx != 0f || dy != 0f) canvas.translate(dx, dy)
+                if (abs(rotDeg) > 0.01f) canvas.rotate(rotDeg, pivotX, pivotY)
+                if (abs(scale - 1f) > 0.001f) canvas.scale(scale, scale, pivotX, pivotY)
             }
             paint.textSize = glyph.size
             paint.clearShadowLayer()
@@ -367,7 +516,21 @@ class LyricOverlayView(context: Context) : View(context) {
                 paint.setShadowLayer(5f * density, 0f, 0f, halo)
             }
             canvas.drawText(glyph.text, glyph.x, glyph.baseline, paint)
-            if (animated) canvas.restore()
+            if (enterPose.showCaret && exitProgress <= 0f) {
+                val caretX = glyph.x + glyph.centerOffset + glyph.glyphWidth * 0.5f + 2f * density
+                val caretTop = glyph.baseline - glyph.size * 0.82f
+                val caretBottom = glyph.baseline + glyph.size * 0.10f
+                val caretW = max(1.6f * density, glyph.size * 0.055f)
+                paint.clearShadowLayer()
+                paint.style = Paint.Style.FILL
+                paint.color = block.color
+                paint.alpha = opacity
+                canvas.drawRoundRect(
+                    caretX, caretTop, caretX + caretW, caretBottom,
+                    caretW * 0.5f, caretW * 0.5f, paint
+                )
+            }
+            if (transformed) canvas.restore()
         }
         canvas.restoreToCount(checkpoint)
     }
@@ -380,7 +543,9 @@ class LyricOverlayView(context: Context) : View(context) {
             width - insets.right - margin, height - insets.bottom - margin)
         if (area.isEmpty) return
         val now = SystemClock.elapsedRealtime()
-        val rows = controller.visible(now, style.fadeMs)
+        val visibleFadeMs = if (style.exitStyle == ExitStyle.INSTANT) 0
+            else maxOf(style.fadeMs, LyricMotionEngine.maxVisibleExitMs(style.exitStyle, style.fadeMs))
+        val rows = controller.visible(now, visibleFadeMs)
         blocks.keys.retainAll(rows.map { it.index }.toSet())
         var animate = false
         var next = Long.MAX_VALUE
@@ -389,20 +554,22 @@ class LyricOverlayView(context: Context) : View(context) {
             val block = blocks.getOrPut(row.index) { layoutLine(row.index, area) }
             val age = (now - row.born).coerceAtLeast(0L)
             val fade = row.fadeAt
-            if (age < block.entryMs || (fade != null && now >= fade)) animate = true
-            if (fade != null && fade > now) next = min(next, fade)
-            val alpha = if (fade == null || now <= fade) 1f else {
-                val t = ((now - fade).toFloat() / style.fadeMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-                1f - t * t * (3f - 2f * t)
+            val exitDuration = block.exitMs
+            if (fade != null && now >= fade) {
+                if (block.exitStyle == ExitStyle.INSTANT || exitDuration <= 0L) continue
+                if (now >= fade + exitDuration) continue
             }
-            drawBlock(canvas, block, age, alpha)
+            if (age < block.entryMs || (fade != null && now >= fade && now < fade + exitDuration)) {
+                animate = true
+            }
+            if (fade != null && fade > now) next = min(next, fade)
+            val exitProgress = if (fade != null && now >= fade && exitDuration > 0L) {
+                ((now - fade).toFloat() / exitDuration.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            drawBlock(canvas, block, age, exitProgress)
         }
         removeCallbacks(wake)
         if (animate) postInvalidateOnAnimation()
         else if (next != Long.MAX_VALUE) postDelayed(wake, (next - now).coerceAtLeast(1))
-    }
-
-    private companion object {
-        const val ENTRY_MS = 220L
     }
 }

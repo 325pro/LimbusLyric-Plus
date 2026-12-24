@@ -362,7 +362,7 @@ class LyricOverlayService : Service() {
                 if (!playing) {
                     art?.clearAll()
                     bar?.render(song.title, song.artist, false, lines,
-                        lineIndex(lines, song.currentPositionMs() + offsetMs), style, face)
+                        lineIndex(lines, song.currentPositionMs() + offsetMs), style, face, reset = true)
                     lastPlaying = false
                     lastLines = null
                     resumeAt = 0L
@@ -381,7 +381,6 @@ class LyricOverlayService : Service() {
                         (clock.demo && live.isPlaying && live.title.isNotBlank()) ||
                         (!clock.demo && (!live.isPlaying || live.songKey != key))) {
                         art?.clearAll()
-                        bar?.visibility = View.INVISIBLE
                         lastPlaying = false
                         lastLines = null
                         resumeAt = 0L
@@ -397,7 +396,7 @@ class LyricOverlayService : Service() {
                     if (reset || index != lastIndex || lastPlaying != playing || lastAppearance != appearance) {
                         art?.render(key, lines, index, playing, style, face, reset)
                         bar?.render(if (clock.demo) "月光练习曲" else song.title,
-                            if (clock.demo) "屏幕演示" else song.artist, playing, lines, index, style, face)
+                            if (clock.demo) "屏幕演示" else song.artist, playing, lines, index, style, face, reset = reset)
                         lastKey = key
                         lastSerial = serial
                         lastIndex = index

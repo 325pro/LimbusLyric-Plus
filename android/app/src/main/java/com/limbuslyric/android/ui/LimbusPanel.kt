@@ -36,6 +36,7 @@ import com.limbuslyric.android.R
 import com.limbuslyric.android.community.CommunityActivity
 import com.limbuslyric.android.community.CommunityPluginState
 import com.limbuslyric.android.lyrics.LyricParser
+import com.limbuslyric.android.overlay.DesktopBarMotionStyle
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
 import com.limbuslyric.android.overlay.OverlayMode
@@ -445,6 +446,24 @@ private fun DesktopBarSettings(app: LimbusApp, style: LyricStyle) {
         }
         Adjust("桌面歌词字号", style.desktopBarFontSp, 14, 34, "sp") {
             app.change(app.style.value.copy(desktopBarFontSp = it))
+        }
+        Text("切句转场风格", color = Ivory, fontSize = 14.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pair in DesktopBarMotionStyle.entries.chunked(2)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (item in pair) {
+                        MotionStyleChip(
+                            label = item.label,
+                            hint = item.hint,
+                            selected = style.desktopBarMotion == item,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            app.change(app.style.value.copy(desktopBarMotion = item))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
         Text("当前句高亮色", color = Ivory, fontSize = 14.sp)
         val colors = remember {

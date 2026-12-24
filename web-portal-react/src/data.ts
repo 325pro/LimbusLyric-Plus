@@ -140,6 +140,13 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.6.2', date: '2026-12-24', title: '移植 PC 全套歌词入场/退场动效与经典桌面歌词丝滑转场重做',
+    notes: [
+      '完整移植电脑端全部歌词入场与退场动效风格：3D 艺术提词支持 8 种入场（智能平滑、柔和淡入、打字机、轻轻上浮、侧滑淡入、轻弹入场、整句齐出、随机入场）与 10 种退场（整行淡出、逐字消失、从左到右、从右到左、快速收缩、轻跃下坠、柔和下沉、渐进失焦、直接消失、随机退场），内置随退场切换的专属「退场风味」滑块。',
+      '经典桌面歌词转场引擎全面重做告别生硬硬切：提供 6 种切句风格（丝滑上推接力、打字机逐字敲击、轻弹跃动、侧滑切换、柔光淡入、随机风格），引入独立图层合成淡化消除描边发灰与暂停闪跳。',
+    ],
+  },
+  {
     version: '1.6.1', date: '2026-12-24', title: '乐友广场深度重构（首页大入口、自动读封面、内联评论、活跃播放器一键收听与版本公告）',
     notes: [
       '首页新增大号高亮「巴士乐友广场」入口卡片（支持一键安装并自动打开，未安装前零后台社区联网），并新增每版本一次更新公告弹窗（支持「以后不再接收版本更新公告」与支持页随时开关/回看）。',
@@ -191,9 +198,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.6.1',
-  release: { url: '/app/LimbusLyric_v1.6.1_install.apk', size: '11.4 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.6.1_update.apk', size: '11.4 MB' },
+  version: '1.6.2',
+  release: { url: '/app/LimbusLyric_v1.6.2_install.apk', size: '11.5 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.6.2_update.apk', size: '11.5 MB' },
   changelog: androidLog,
 }
 

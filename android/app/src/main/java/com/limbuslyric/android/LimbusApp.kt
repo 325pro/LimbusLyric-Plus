@@ -260,6 +260,9 @@ class LimbusApp : Application() {
         put("tiltEnabled", s.tiltEnabled); put("maxTiltDeg", s.maxTiltDeg)
         put("perspectiveEnabled", s.perspectiveEnabled); put("perspectiveStrength", s.perspectiveStrength)
         put("staggerMs", s.staggerMs)
+        put("entranceStyle", s.entranceStyle.name)
+        put("exitStyle", s.exitStyle.name)
+        put("exitFlavor", s.exitFlavor.coerceIn(0, 100))
         put("mixedSource", s.mixedSource)
         put("primarySource", s.primarySource.name)
         put("sourcePriority", JSONArray(LyricSource.normalize(s.sourcePriority).map { it.name }))
@@ -270,6 +273,7 @@ class LimbusApp : Application() {
         put("desktopBarFontSp", s.desktopBarFontSp.coerceIn(14, 34))
         put("desktopBarHighlightColor", s.desktopBarHighlightColor)
         put("desktopBarDualLine", s.desktopBarDualLine)
+        put("desktopBarMotion", s.desktopBarMotion.name)
     }
 
     private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, fallback: T): T =
@@ -289,6 +293,7 @@ class LimbusApp : Application() {
             desktopBarFontSp = optInt("desktopBarFontSp", d.desktopBarFontSp).coerceIn(14, 34),
             desktopBarHighlightColor = optInt("desktopBarHighlightColor", d.desktopBarHighlightColor) or 0xFF000000.toInt(),
             desktopBarDualLine = optBoolean("desktopBarDualLine", d.desktopBarDualLine),
+            desktopBarMotion = choice("desktopBarMotion", d.desktopBarMotion),
             mixedSource = optBoolean("mixedSource", d.mixedSource),
             primarySource = choice("primarySource", d.primarySource),
             sourcePriority = LyricSource.normalize(sources),
@@ -310,6 +315,9 @@ class LimbusApp : Application() {
             perspectiveEnabled = optBoolean("perspectiveEnabled", d.perspectiveEnabled),
             perspectiveStrength = optInt("perspectiveStrength", d.perspectiveStrength).coerceIn(0, 55),
             staggerMs = optInt("staggerMs", d.staggerMs).coerceIn(0, 120),
+            entranceStyle = choice("entranceStyle", d.entranceStyle),
+            exitStyle = choice("exitStyle", d.exitStyle),
+            exitFlavor = optInt("exitFlavor", d.exitFlavor).coerceIn(0, 100),
             stroke = optBoolean("stroke", d.stroke), glow = optBoolean("glow", true), display = choice("display", d.display)
         )
     }
