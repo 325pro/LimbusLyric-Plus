@@ -456,6 +456,67 @@ class CommunityTests(unittest.TestCase):
                 self.assertEqual(err.exception.status, 429)
                 api.throttle(db, kind, "quota", self.now + duration)
 
+    def test_platform_allowlist_and_legacy_platform_compatibility(self):
+        owner = self.register("平台作者")
+        reader = self.register("平台听众")
+        allowed = ("网易云音乐", "QQ音乐", "酷狗音乐")
+        removed = ("SPlayer-Next", "Spotify", "Apple Music", "其他")
+
+        self.assertEqual(api.PLATFORMS, allowed)
+        for index, platform in enumerate(allowed):
+            res = self.post(owner, f"支持曲目{index}", platform=platform, expected=200)
+            self.assertGreater(res["id"], 0)
+        for index, platform in enumerate(removed):
+            res = self.post(owner, f"移除曲目{index}", platform=platform, expected=400)
+            self.assertIn("不支持的平台", res["error"])
+
+        legacy_platforms = ("其他", "Spotify")
+        legacy_ids = {}
+        with self.app.transaction(True) as db:
+            for index, platform in enumerate(legacy_platforms):
+                title = f"历史曲目{index}"
+                artist = f"历史歌手{index}"
+                comment = f"旧版平台 {platform} 的历史推歌记录"
+                song_key = api.compact(title + artist)
+                search_text = api.normalize(f"{title} {artist} {comment}")
+                pid = db.execute(
+                    """INSERT INTO posts(user_id,created_at,song_title,artist,album,platform,tags,
+                       lyric_quote,comment,source_client,song_key,search_text)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (owner["user"]["id"], self.now, title, artist, "", platform, "[]",
+                     "", comment, "web", song_key, search_text),
+                ).lastrowid
+                legacy_ids[platform] = pid
+
+        feed = {p["id"]: p for p in self.request("GET", "/posts")["posts"]}
+        for platform, pid in legacy_ids.items():
+            self.assertIn(pid, feed)
+            self.assertEqual(feed[pid]["platform"], platform)
+
+            liked = self.like(reader, pid, expected=200)
+            self.assertTrue(liked["liked"])
+            self.assertEqual(liked["like_count"], 1)
+
+            cid = self.request("POST", f"/posts/{pid}/comments",
+                               {"content": f"兼容评论-{platform}"}, reader["token"], expected=200)["id"]
+            comments = self.request("GET", f"/posts/{pid}/comments")["comments"]
+            self.assertEqual([c["id"] for c in comments], [cid])
+            self.assertEqual(comments[0]["content"], f"兼容评论-{platform}")
+
+        for period in ("week", "month"):
+            board = self.request("GET", f"/leaderboard?period={period}")
+            top_posts = {p["id"]: p for p in board["top_posts"]}
+            for platform, pid in legacy_ids.items():
+                self.assertIn(pid, top_posts)
+                self.assertEqual(top_posts[pid]["platform"], platform)
+                self.assertEqual(top_posts[pid]["like_count"], 1)
+            self.assertEqual(board["top_recommenders"][0]["author"]["id"], owner["user"]["id"])
+            self.assertEqual(board["top_recommenders"][0]["like_count"], len(legacy_ids))
+
+        admin_posts = {p["id"] for p in self.request("GET", "/admin/data" + self.admin + "&section=posts")["items"]}
+        for pid in legacy_ids.values():
+            self.assertIn(pid, admin_posts)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.limbuslyric.android.AnnouncementPrefs
 import com.limbuslyric.android.community.CommunityPluginManager
 import com.limbuslyric.android.community.CommunityPluginState
 import com.limbuslyric.android.update.AppUpdater
@@ -34,6 +35,16 @@ import com.limbuslyric.android.update.UpdateState
 import kotlin.math.roundToInt
 
 private val builtInLog = listOf(
+    ReleaseEntry("1.6.1", "2026-12-24", "巴士乐友广场全新升级与版本公告", listOf(
+        "发布推歌聚焦网易云、QQ 音乐、酷狗三大推荐源，并自动读取当前正在播放的歌曲与专辑封面。",
+        "首页新增醒目「巴士乐友广场」入口卡片，未安装时零联网打扰，一键安装后自动直达广场。",
+        "新增每版本更新公告弹窗与退订开关，随时可在支持页重新回顾版本亮点。")),
+    ReleaseEntry("1.6.0", "2026-12-22", "主题色板深度一致、内联评论与原生一键收听", listOf(
+        "乐友广场实时同步提词器主题配色，推歌卡片支持原地内联展开与发表评论。",
+        "一键收听优先联动当前活跃音乐播放器原生播放或搜索，并支持歌曲封面裁切上传。")),
+    ReleaseEntry("1.5.0", "2026-12-19", "经典桌面歌词模式与自定义背景", listOf(
+        "新增经典桌面歌词悬浮形态，支持双行显示、点击穿透锁定与上下拖动定位。",
+        "新增多套内置主题、自定义背景图与可选巴士乐友广场扩展插件。")),
     ReleaseEntry("1.3.0", "2026-12-15", "在线更新与支持中心", listOf(
         "启动时自动检查新版，按本机签名选择对应的覆盖更新包。",
         "新增支持页，可查看历史更新、打开官网或分享下载链接。")),
@@ -70,20 +81,49 @@ internal fun UpdateBanner(state: UpdateState, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SupportPage(updater: AppUpdater, state: UpdateState, plugins: CommunityPluginManager,
-                         community: CommunityPluginState, openCommunity: () -> Unit) {
+internal fun SupportPage(
+    updater: AppUpdater,
+    state: UpdateState,
+    plugins: CommunityPluginManager,
+    community: CommunityPluginState,
+    announcementPrefs: AnnouncementPrefs,
+    onSetSuppressAnnouncements: (Boolean) -> Unit,
+    onOpenAnnouncement: () -> Unit,
+    onLaunchOrInstallCommunity: () -> Unit
+) {
     val context = LocalContext.current
     val openPage: () -> Unit = {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE_URL))) }
             .onFailure { Toast.makeText(context, "无法打开浏览器，请复制链接后访问", Toast.LENGTH_SHORT).show() }
     }
     val entries = state.manifest?.changelog.orEmpty()
-    VersionCard(updater, state, openPage)
-    Glass("扩展插件 · 巴士乐友广场（可选）") {
+    VersionCard(
+        updater = updater,
+        state = state,
+        openPage = openPage,
+        announcementPrefs = announcementPrefs,
+        onSetSuppressAnnouncements = onSetSuppressAnnouncements,
+        onOpenAnnouncement = onOpenAnnouncement
+    )
+    Glass("扩展插件 · 巴士乐友广场（可选）", highlight = true) {
         if (community.installed) {
             BadgeText("已安装 v" + community.version, Rose)
-            Button(onClick = openCommunity, enabled = !community.busy, modifier = Modifier.fillMaxWidth()) {
-                Text("打开乐友广场")
+            Caption("推歌分享 · 自动读封面 · 周/月榜头衔 · 原生一键收听")
+            Button(
+                onClick = onLaunchOrInstallCommunity,
+                enabled = !community.busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Rose,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text(
+                    if (community.busy) "正在准备乐友广场…" else "✦ 立即进入巴士乐友广场",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = plugins::installOrUpdate, enabled = !community.busy,
@@ -93,10 +133,24 @@ internal fun SupportPage(updater: AppUpdater, state: UpdateState, plugins: Commu
             }
             Caption("卸载会清除本机的广场登录状态，保留账号和已发布的内容。")
         } else {
-            Caption("未安装 · 不影响正常听歌与悬浮提词")
-            Caption("与乐友分享歌曲、参与评论和榜单。安装后可从顶部「广场」进入。")
-            FilledTonalButton(onClick = plugins::installOrUpdate, enabled = !community.busy,
-                modifier = Modifier.fillMaxWidth()) { Text("下载并安装插件") }
+            Caption("未安装 · 零联网打扰，不影响正常听歌与悬浮提词")
+            Caption("与乐友分享歌曲、自动读取当前歌曲封面、参与内联评论和周/月榜单。")
+            Button(
+                onClick = onLaunchOrInstallCommunity,
+                enabled = !community.busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Rose,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text(
+                    if (community.busy) "正在安装乐友广场…" else "✦ 免费安装并进入乐友广场",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
         if (community.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Rose)
         if (community.message.isNotBlank()) Caption(community.message)
@@ -130,7 +184,14 @@ internal fun SupportPage(updater: AppUpdater, state: UpdateState, plugins: Commu
 }
 
 @Composable
-private fun VersionCard(updater: AppUpdater, state: UpdateState, openPage: () -> Unit) {
+private fun VersionCard(
+    updater: AppUpdater,
+    state: UpdateState,
+    openPage: () -> Unit,
+    announcementPrefs: AnnouncementPrefs,
+    onSetSuppressAnnouncements: (Boolean) -> Unit,
+    onOpenAnnouncement: () -> Unit
+) {
     val manifest = state.manifest
     val selected = state.selectedPackage
     Glass("版本与在线更新", highlight = true) {
@@ -189,6 +250,13 @@ private fun VersionCard(updater: AppUpdater, state: UpdateState, openPage: () ->
             OutlinedButton(onClick = updater::checkForUpdates, modifier = Modifier.fillMaxWidth()) {
                 Text("立即检查更新")
             }
+        }
+        HorizontalDivider(color = Color(0x22FFFFFF))
+        Toggle("每次更新后弹出版本公告", !announcementPrefs.suppressAnnouncements) {
+            onSetSuppressAnnouncements(!it)
+        }
+        OutlinedButton(onClick = onOpenAnnouncement, modifier = Modifier.fillMaxWidth()) {
+            Text("查看 v${state.currentVersion} 更新公告")
         }
     }
 }

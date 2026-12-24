@@ -12,6 +12,13 @@
         <package android:name="com.tencent.qqmusic" />
         <package android:name="com.kugou.android" />
         <package android:name="com.spotify.music" />
+        <package android:name="com.apple.android.music" />
+        <package android:name="cn.kuwo.player" />
+        <package android:name="com.salt.music" />
+        <package android:name="com.tencent.blackkey" />
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
     </queries>
     <application
         android:name=".LimbusApp"

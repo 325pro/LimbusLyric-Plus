@@ -12,7 +12,7 @@ import './community.css'
 const base = '/app/api/community'
 const tokenKey = 'limbus_community_token'
 const tags = ['燃曲', '治愈', '日语', '二次元', '纯音乐', '深夜', '怀旧', '欧美']
-const platforms = ['网易云音乐', 'QQ音乐', '酷狗音乐', 'SPlayer-Next', 'Spotify', 'Apple Music', '其他']
+const platforms = ['网易云音乐', 'QQ音乐', '酷狗音乐']
 const sources = { web: '网页', pc: 'PC 插件', android: 'Android 插件' }
 const tabs = [
   ['latest', '最新推荐', Sparkles], ['hot', '热门推歌', Flame],

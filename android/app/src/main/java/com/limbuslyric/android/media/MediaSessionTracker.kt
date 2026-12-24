@@ -2,6 +2,7 @@ package com.limbuslyric.android.media
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -36,6 +37,8 @@ data class PlaybackSnapshot(
     }
 }
 
+data class TrackCoverSource(val songKey: String, val bitmap: Bitmap?, val uri: String)
+
 class MediaSessionTracker(context: Context) {
     private val app = context.applicationContext
     private val manager = app.getSystemService(MediaSessionManager::class.java)
@@ -43,17 +46,62 @@ class MediaSessionTracker(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val mutable = MutableStateFlow(PlaybackSnapshot())
     val playback: StateFlow<PlaybackSnapshot> = mutable
+    @Volatile
+    var lastActivePackageName: String = ""
+        private set
+    @Volatile
+    var lastActivePlayerName: String = ""
+        private set
+    val lastActivePlayer: Pair<String, String>
+        get() = lastActivePackageName to lastActivePlayerName
     private val players = linkedMapOf(
         "com.netease.cloudmusic" to "网易云音乐",
         "com.tencent.qqmusic" to "QQ音乐",
-        "com.kugou.android" to "酷狗音乐"
+        "com.kugou.android" to "酷狗音乐",
+        "com.spotify.music" to "Spotify",
+        "com.apple.android.music" to "Apple Music",
+        "cn.kuwo.player" to "酷我音乐",
+        "com.salt.music" to "椒盐音乐",
+        "com.tencent.blackkey" to "汽水音乐"
     )
     private val controllers = linkedMapOf<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private val changed = MediaSessionManager.OnActiveSessionsChangedListener { list ->
         if (connected) replace(list.orEmpty())
     }
     private var connected = false
+    @Volatile
     private var selected: MediaController? = null
+
+    fun readCurrentCoverSource(): TrackCoverSource? {
+        val controller = selected ?: return null
+        return runCatching {
+            val meta = controller.metadata ?: return null
+            val title = (meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: meta.description.title?.toString()).orEmpty().trim()
+            if (title.isBlank()) return null
+            val artist = (meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty().trim()
+            val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+            val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
+            val songKey = listOf(title, artist, album, durationMs / 1000).joinToString("\u001f")
+
+            fun validBitmap(bmp: Bitmap?): Bitmap? =
+                bmp?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            val bitmap = validBitmap(runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) }.getOrNull())
+                ?: validBitmap(runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_ART) }.getOrNull())
+                ?: validBitmap(runCatching { meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) }.getOrNull())
+                ?: validBitmap(runCatching { meta.description.iconBitmap }.getOrNull())
+
+            fun nonBlank(value: String?): String? = value?.trim()?.takeIf(String::isNotEmpty)
+            val uri = nonBlank(runCatching { meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) }.getOrNull())
+                ?: nonBlank(runCatching { meta.getString(MediaMetadata.METADATA_KEY_ART_URI) }.getOrNull())
+                ?: nonBlank(runCatching { meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI) }.getOrNull())
+                ?: nonBlank(runCatching { meta.description.iconUri?.toString() }.getOrNull())
+                ?: ""
+
+            TrackCoverSource(songKey, bitmap, uri)
+        }.getOrNull()
+    }
 
     fun skipPrevious() { runCatching { selected?.transportControls?.skipToPrevious() } }
     fun skipNext() { runCatching { selected?.transportControls?.skipToNext() } }
@@ -139,6 +187,10 @@ class MediaSessionTracker(context: Context) {
         }.maxWithOrNull { a, b -> priority.compare(a.second, b.second) }
         selected = choice?.first
         val best = choice?.second ?: PlaybackSnapshot()
+        if (best.packageName.isNotBlank()) {
+            lastActivePackageName = best.packageName
+            lastActivePlayerName = best.playerName
+        }
         val jumped = best.songKey != old.songKey || best.packageName != old.packageName ||
             abs(best.currentPositionMs(now) - old.currentPositionMs(now)) > 700
         mutable.value = best.copy(discontinuity = old.discontinuity + if (jumped) 1L else 0L)

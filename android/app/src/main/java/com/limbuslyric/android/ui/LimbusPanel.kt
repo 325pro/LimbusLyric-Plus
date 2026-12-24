@@ -28,11 +28,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.limbuslyric.android.*
 import com.limbuslyric.android.R
 import com.limbuslyric.android.community.CommunityActivity
+import com.limbuslyric.android.community.CommunityPluginState
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
@@ -64,8 +66,28 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
     val scope = rememberCoroutineScope()
     val update by app.updater.state.collectAsState()
     val community by app.communityPlugin.state.collectAsState()
+    val announcementPrefs by app.announcementPrefs.collectAsState()
+    var manualAnnouncementOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingOpenCommunity by rememberSaveable { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val openCommunity = { CommunityActivity.open(context) }
+    val launchOrInstallCommunity: () -> Unit = {
+        if (community.installed && !community.busy) {
+            pendingOpenCommunity = false
+            openCommunity()
+        } else if (!community.busy) {
+            pendingOpenCommunity = true
+            app.communityPlugin.installOrUpdate()
+        }
+    }
+    LaunchedEffect(community.installed, community.busy, pendingOpenCommunity) {
+        if (pendingOpenCommunity && !community.busy) {
+            pendingOpenCommunity = false
+            if (community.installed) {
+                openCommunity()
+            }
+        }
+    }
     val labels = listOf("同步", "字号字体", "动效词源", "支持")
     val icons = listOf(Icons.Rounded.GraphicEq, Icons.Rounded.TextFields, Icons.Rounded.Tune,
         Icons.Rounded.SystemUpdateAlt)
@@ -80,28 +102,60 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                 dismissButton = { TextButton(onClick = app.updater::dismissPermission) { Text("稍后安装") } }
             )
         }
+        val shouldShowAutoAnnouncement = update.currentVersion.isNotBlank() &&
+            !announcementPrefs.suppressAnnouncements &&
+            announcementPrefs.lastSeenVersion != update.currentVersion
+        if (!update.needsInstallPermission && (manualAnnouncementOpen || shouldShowAutoAnnouncement)) {
+            ReleaseAnnouncementDialog(
+                version = update.currentVersion,
+                changelog = update.manifest?.changelog.orEmpty(),
+                community = community,
+                initialSuppressed = announcementPrefs.suppressAnnouncements,
+                onDismiss = { suppressFuture ->
+                    manualAnnouncementOpen = false
+                    app.markAnnouncementSeen(update.currentVersion, suppressFuture)
+                },
+                onOpenOrInstallCommunity = { suppressFuture ->
+                    manualAnnouncementOpen = false
+                    app.markAnnouncementSeen(update.currentVersion, suppressFuture)
+                    launchOrInstallCommunity()
+                }
+            )
+        }
         Box(Modifier.fillMaxSize()) {
             AppBackdrop(theme, appearance, photo, Modifier.matchParentSize())
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = if (community.installed) 14.dp else 22.dp, vertical = 15.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Image(painter = painterResource(R.drawable.app_logo), contentDescription = "LimbusLyric",
-                        contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(13.dp)))
-                    Spacer(Modifier.width(if (community.installed) 8.dp else 12.dp))
-                    Text("LimbusLyric", fontSize = if (community.installed) 19.sp else 23.sp,
+                        contentScale = ContentScale.Crop, modifier = Modifier.size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(12.dp)))
+                    Spacer(Modifier.width(8.dp))
+                    Text("LimbusLyric", fontSize = 18.sp,
                         color = Ivory, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        maxLines = if (community.installed) 1 else Int.MAX_VALUE)
-                    if (community.installed) {
-                        FilledTonalButton(onClick = openCommunity, enabled = !community.busy,
-                            shape = CircleShape, contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier.height(36.dp).border(1.dp, Rose.copy(alpha = 0.5f), CircleShape)) {
-                            Text("广场", color = Rose, fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(Modifier.width(8.dp))
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                        maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalButton(
+                        onClick = launchOrInstallCommunity,
+                        enabled = !community.busy,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = theme.scheme.primaryContainer.copy(alpha = 0.85f),
+                            contentColor = Rose
+                        ),
+                        modifier = Modifier.height(34.dp).border(1.dp, Rose.copy(alpha = 0.5f), CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = Rose,
+                            modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("乐友广场", color = Rose, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, softWrap = false)
                     }
+                    Spacer(Modifier.width(6.dp))
                     BadgeText(if (running.running) "悬浮中" else "待机", if (running.running) Mint else Mist)
                 }
                 key(tab) {
@@ -117,6 +171,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                     }
                                 }
                                 SyncCoverBanner(running, style.overlayMode)
+                                CommunityEntryHeroCard(community, launchOrInstallCommunity)
                                 SyncPage(app, access, grant, toggle)
                             }
                             1 -> FontPage(app, style)
@@ -124,7 +179,16 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                                 AppearanceCard(app, appearance, theme, photo, pickBackground)
                                 MotionPage(app, style)
                             }
-                            3 -> SupportPage(app.updater, update, app.communityPlugin, community, openCommunity)
+                            3 -> SupportPage(
+                                updater = app.updater,
+                                state = update,
+                                plugins = app.communityPlugin,
+                                community = community,
+                                announcementPrefs = announcementPrefs,
+                                onSetSuppressAnnouncements = app::setSuppressAnnouncements,
+                                onOpenAnnouncement = { manualAnnouncementOpen = true },
+                                onLaunchOrInstallCommunity = launchOrInstallCommunity
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                     }
@@ -136,6 +200,99 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CommunityEntryHeroCard(community: CommunityPluginState, onLaunchOrInstall: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        colors.primaryContainer.copy(alpha = 0.94f),
+                        colors.surfaceVariant.copy(alpha = 0.90f),
+                        colors.surface.copy(alpha = 0.92f)
+                    )
+                )
+            )
+            .border(1.5.dp, Rose.copy(alpha = 0.55f), shape)
+            .padding(17.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Rose.copy(alpha = 0.16f))
+                    .border(1.dp, Rose.copy(alpha = 0.42f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.LibraryMusic,
+                    contentDescription = null,
+                    tint = Rose,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("巴士乐友广场", color = Ivory, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    BadgeText(if (community.installed) "v${community.version}" else "可选插件", Rose)
+                }
+                Text(
+                    "推歌分享 · 自动读封面 · 周/月榜头衔 · 原生一键收听",
+                    color = Mist,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+        if (community.busy) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                color = Rose,
+                trackColor = Rose.copy(alpha = 0.22f)
+            )
+        }
+        if (community.message.isNotBlank()) {
+            Caption(community.message)
+        }
+        Button(
+            onClick = onLaunchOrInstall,
+            enabled = !community.busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            shape = RoundedCornerShape(15.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Rose,
+                contentColor = colors.onPrimary
+            )
+        ) {
+            Text(
+                text = when {
+                    community.busy -> "正在准备乐友广场…"
+                    community.installed -> "✦ 立即进入巴士乐友广场"
+                    else -> "✦ 免费安装并进入乐友广场"
+                },
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

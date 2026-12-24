@@ -5220,7 +5220,7 @@ class _SPlayerStatusServer(object):
             return {'online': self._ai_command_is_online(now), 'revision': self._ai_command_revision,
                     'command': public or None}
 
-    def request_ai_command(self, action, force_refresh):
+    def request_ai_command(self, action, force_refresh, payload=None):
         with self._ai_command_changed:
             now = time.monotonic()
             self._expire_ai_command(now)
@@ -5228,10 +5228,12 @@ class _SPlayerStatusServer(object):
                 return {'ok': False, 'message': 'AI 插件离线。请确认 SPlayer-Next 与提词器直连已开启。'}
             if self._ai_command and self._ai_command['status'] in ('pending', 'claimed', 'running'):
                 return {'ok': False, 'message': '已有 AI 请求正在处理。'}
+            ttl = 20 if action == 'play_song' else 60
             self._ai_command = {'id': uuid.uuid4().hex, 'action': action, 'forceRefresh': bool(force_refresh),
-                                'status': 'pending', 'created_at': now, 'expires_at': now + 60,
-                                'pending_until': now + 60, 'origin': None, 'claim_token': '',
-                                'trackTitle': '', 'message': ''}
+                                'payload': dict(payload) if isinstance(payload, dict) else None,
+                                'status': 'pending', 'created_at': now, 'expires_at': now + ttl,
+                                'pending_until': now + ttl, 'origin': None, 'claim_token': '',
+                                'trackTitle': '', 'track': None, 'error': '', 'message': ''}
             self._ai_command_revision += 1
             self._ai_command_changed.notify_all()
             return {'ok': True, 'id': self._ai_command['id']}
@@ -5259,6 +5261,8 @@ class _SPlayerStatusServer(object):
                                        claim_token=secrets.token_urlsafe(32))
                         self._ai_command_revision += 1
                         delivery = {key: command[key] for key in ('id', 'action', 'forceRefresh')}
+                        if command.get('payload') is not None:
+                            delivery['payload'] = command['payload']
                         return {'ok': True, 'command': dict(delivery, claimToken=command['claim_token'])}
                     if now >= deadline:
                         self._ai_last_plugin_seen = now
@@ -5268,6 +5272,30 @@ class _SPlayerStatusServer(object):
             finally:
                 self._ai_command_waiters.discard(owner)
             return {'ok': True, 'command': None}
+
+    def wait_ai_command(self, command_id, timeout=6.0):
+        with self._ai_command_changed:
+            deadline = time.monotonic() + max(0.1, float(timeout))
+            while True:
+                now = time.monotonic()
+                self._expire_ai_command(now)
+                command = self._ai_command
+                if not command or command.get('id') != command_id:
+                    return None
+                if command['status'] in ('done', 'error'):
+                    return dict(command)
+                remaining = deadline - now
+                if remaining <= 0:
+                    return dict(command)
+                self._ai_command_changed.wait(min(remaining, 0.25))
+
+    def cancel_pending_ai_command(self, command_id):
+        with self._ai_command_changed:
+            command = self._ai_command
+            if command and command.get('id') == command_id and command.get('status') == 'pending':
+                command.update(status='error', ok=False, error='timeout', message='SPlayer 播放请求已超时。')
+                self._ai_command_revision += 1
+                self._ai_command_changed.notify_all()
 
     def _ai_command_remaining(self, command, now):
         return max(0, int((command['expires_at'] - now) * 1000))
@@ -5300,17 +5328,31 @@ class _SPlayerStatusServer(object):
                 self._ai_command.update(status='done', ok=True, recordId=record_id,
                                         trackTitle=title, message=message)
                 self._ai_command_revision += 1
+                self._ai_command_changed.notify_all()
 
     def report_ai_command(self, client, origin, token, payload):
         phase = payload.get('status')
         message, title = payload.get('message', ''), payload.get('trackTitle', '')
+        error_text = payload.get('error', '')
+        raw_track = payload.get('track')
         if (not isinstance(payload.get('id'), str) or not re.fullmatch(r'[a-f0-9]{32}', payload['id'])
-                or payload.get('action') not in ('generate_review', 'translate_lyric')
+                or payload.get('action') not in ('generate_review', 'translate_lyric', 'play_song')
                 or phase not in ('running', 'done', 'error') or payload.get('ok') is not (phase != 'error')
                 or not isinstance(message, str) or len(message) > 1000
                 or not isinstance(title, str) or len(title) > 512
-                or any(0xd800 <= ord(char) <= 0xdfff for char in message + title)):
+                or not isinstance(error_text, str) or len(error_text) > 1000
+                or any(0xd800 <= ord(char) <= 0xdfff for char in message + title + error_text)):
             raise _SPlayerRequestError(400, 'invalid-ai-command-result')
+        clean_track = None
+        if raw_track is not None:
+            if not isinstance(raw_track, dict):
+                raise _SPlayerRequestError(400, 'invalid-ai-command-result')
+            clean_track = {}
+            for key, limit in (('title', 256), ('artist', 256), ('source', 64)):
+                val = raw_track.get(key, '')
+                if not isinstance(val, str) or len(val) > limit or any(0xd800 <= ord(c) <= 0xdfff for c in val):
+                    raise _SPlayerRequestError(400, 'invalid-ai-command-result')
+                clean_track[key] = val
         with self._ai_command_changed:
             if not self.authorized(client, origin, token):
                 raise _SPlayerRequestError(401, 'invalid-pairing')
@@ -5321,17 +5363,25 @@ class _SPlayerStatusServer(object):
             command = self._ai_command
             previous = command['status']
             if previous == 'claimed' and phase == 'running':
-                seconds = payload.get('timeoutSec')
-                seconds = seconds if type(seconds) is int and 15 <= seconds <= 600 else 60
-                duration = (max(120.0, seconds + 30.0) if command['action'] == 'generate_review'
-                            else max(240.0, min(1800.0, seconds * 3.0 + 60.0)))
+                if command['action'] == 'play_song':
+                    duration = 20.0
+                else:
+                    seconds = payload.get('timeoutSec')
+                    seconds = seconds if type(seconds) is int and 15 <= seconds <= 600 else 60
+                    duration = (max(120.0, seconds + 30.0) if command['action'] == 'generate_review'
+                                else max(240.0, min(1800.0, seconds * 3.0 + 60.0)))
                 command['expires_at'] = now + duration
             if ((previous == 'claimed' and phase in ('running', 'error'))
                     or (previous == 'running' and phase in ('running', 'error', 'done'))
                     or (previous == 'done' and phase == 'done')):
                 command.update(status=phase, ok=payload['ok'], message=message or command['message'],
                                trackTitle=title or command['trackTitle'])
+                if clean_track is not None:
+                    command['track'] = clean_track
+                if error_text:
+                    command['error'] = error_text
                 self._ai_command_revision += 1
+                self._ai_command_changed.notify_all()
                 return {'ok': True, 'accepted': True, 'remainingMs': self._ai_command_remaining(command, now)}
             return {'ok': True, 'accepted': False}
 
@@ -6205,7 +6255,9 @@ class SPlayerDirectBridge(object):
         release = track.get('album') if isinstance(track.get('album'), dict) else {}
         album = str(release.get('name') or '').strip()
         cover_url = next((url.strip() for url in (
-            release.get('cover'), release.get('picUrl'), track.get('cover'), track.get('picUrl'))
+            release.get('cover'), release.get('coverUrl'), release.get('picUrl'), release.get('albumPic'),
+            track.get('cover'), track.get('coverUrl'), track.get('picUrl'), track.get('albumPic'),
+            track.get('artwork'), payload.get('cover'), payload.get('coverUrl'))
             if isinstance(url, str) and url.strip()), '')
         if not track_id:
             track_id = '|'.join((title, artist_text, str(duration_ms)))
@@ -8750,6 +8802,7 @@ def _show_beginner_tutorial(panel, initial_tab=0):
     tabs.setCurrentIndex(max(0, min(_as_int(initial_tab, 0), tabs.count() - 1)))
     tabs.currentChanged.connect(_safe_slot(change_page))
     change_page(tabs.currentIndex())
+    _apply_themed_window_frame(dialog, panel)
     try:
         dialog.exec_()
     finally:
@@ -8894,6 +8947,7 @@ def _splayer_compare_modes(panel):
     switch.clicked.connect(_safe_slot(toggle))
     reflect(_splayer_is_super_mode(panel))
     panel._ext_sync_compare_refresh = reflect
+    _apply_themed_window_frame(dialog, panel)
     try:
         dialog.exec_()
     finally:
@@ -10597,105 +10651,165 @@ _SPLAYER_AI_PLUGIN_B64 = (
     'fQp9Cgpjb25zdCBjb21tYW5kRXhlY3V0aW9uTGltaXRzID0gewogIGdlbmVyYXRlX3JldmlldzogKHRpbWVvdXRTZWMpID0+'
     'IE1hdGgubWF4KDEyMDAwMCwgKHRpbWVvdXRTZWMgKyAzMCkgKiAxMDAwKSwKICB0cmFuc2xhdGVfbHlyaWM6ICh0aW1lb3V0'
     'U2VjKSA9PiBNYXRoLm1heCgyNDAwMDAsIE1hdGgubWluKDE4MDAwMDAsICh0aW1lb3V0U2VjICogMyArIDYwKSAqIDEwMDAp'
-    'KSwKfTsKCmZ1bmN0aW9uIHJlbGVhc2VEZXNrdG9wQ29tbWFuZChydW4pIHsKICBpZiAoYWN0aXZlRGVza3RvcENvbW1hbmQg'
-    'PT09IHJ1bikgewogICAgY2xlYXJUaW1lb3V0KHJ1bi50aW1lcik7CiAgICBhY3RpdmVEZXNrdG9wQ29tbWFuZCA9IHVuZGVm'
-    'aW5lZDsKICB9Cn0KCmFzeW5jIGZ1bmN0aW9uIHJ1bkRlc2t0b3BDb21tYW5kKHNlc3Npb24sIGdlbmVyYXRpb24sIGNvbW1h'
-    'bmQpIHsKICBjb25zdCBjb25uZWN0ZWQgPSAoKSA9PiBnZW5lcmF0aW9uID09PSBjb21tYW5kUG9sbEdlbmVyYXRpb24gJiYg'
-    'YnJpZGdlSXNDdXJyZW50KHNlc3Npb24pOwogIGlmICghY29ubmVjdGVkKCkgfHwgdHlwZW9mIGNvbW1hbmQ/LmlkICE9PSAi'
-    'c3RyaW5nIiB8fCAhL15bYS1mMC05XXszMn0kLy50ZXN0KGNvbW1hbmQuaWQpIHx8CiAgICAgIHR5cGVvZiBjb21tYW5kLmNs'
-    'YWltVG9rZW4gIT09ICJzdHJpbmciIHx8ICEvXltBLVphLXowLTlfLV17NDN9JC8udGVzdChjb21tYW5kLmNsYWltVG9rZW4p'
-    'IHx8CiAgICAgICFPYmplY3QuaGFzT3duKGNvbW1hbmRFeGVjdXRpb25MaW1pdHMsIGNvbW1hbmQuYWN0aW9uKSkgcmV0dXJu'
-    'OwogIGlmIChhY3RpdmVEZXNrdG9wQ29tbWFuZD8uaWQgPT09IGNvbW1hbmQuaWQgJiYgYWN0aXZlRGVza3RvcENvbW1hbmQu'
-    'Y2xhaW1Ub2tlbiA9PT0gY29tbWFuZC5jbGFpbVRva2VuKSByZXR1cm47CiAgaWYgKGFjdGl2ZURlc2t0b3BDb21tYW5kPy5p'
-    'ZCA9PT0gY29tbWFuZC5pZCAmJiBhY3RpdmVEZXNrdG9wQ29tbWFuZC5kZWFkbGluZSA9PT0gSW5maW5pdHkpIHsKICAgIHJl'
-    'bGVhc2VEZXNrdG9wQ29tbWFuZChhY3RpdmVEZXNrdG9wQ29tbWFuZCk7CiAgfQogIGlmIChhY3RpdmVEZXNrdG9wQ29tbWFu'
-    'ZCkgewogICAgYXdhaXQgcmVwb3J0RGVza3RvcENvbW1hbmQoc2Vzc2lvbiwgY29tbWFuZCwgewogICAgICBvazogZmFsc2Us'
-    'IHN0YXR1czogImVycm9yIiwgbWVzc2FnZTogIuS4iuS4gOmhuSBBSSDku7vliqHku43lnKjov5DooYzvvIzor7fnqI3lkI7l'
-    'ho3or5XjgIIiLAogICAgfSwgY29ubmVjdGVkKTsKICAgIHJldHVybjsKICB9CiAgY29uc3QgcnVuID0geyBpZDogY29tbWFu'
-    'ZC5pZCwgY2xhaW1Ub2tlbjogY29tbWFuZC5jbGFpbVRva2VuLCBkZWFkbGluZTogSW5maW5pdHkgfTsKICBhY3RpdmVEZXNr'
-    'dG9wQ29tbWFuZCA9IHJ1bjsKICBjb25zdCBpc1N0aWxsVmFsaWQgPSAoKSA9PiBjb25uZWN0ZWQoKSAmJiBhY3RpdmVEZXNr'
-    'dG9wQ29tbWFuZCA9PT0gcnVuICYmIERhdGUubm93KCkgPCBydW4uZGVhZGxpbmU7CiAgbGV0IHRyYWNrVGl0bGUgPSAiIiwg'
-    'bWVzc2FnZSA9ICIiLCBvayA9IGZhbHNlOwogIHRyeSB7CiAgICBjb25zdCBjb25maWd1cmVkID0gbW9kZWxDb25maWcoKTsK'
-    'ICAgIGNvbnN0IHRpbWVvdXRTZWMgPSBjb25maWd1cmVkPy5lbmRwb2ludCA/IGNvbmZpZ3VyZWQudGltZW91dFNlYyA6IHVu'
-    'ZGVmaW5lZDsKICAgIGNvbnN0IGFjayA9IGF3YWl0IHJlcG9ydERlc2t0b3BDb21tYW5kKHNlc3Npb24sIGNvbW1hbmQsIHsK'
-    'ICAgICAgb2s6IHRydWUsIHN0YXR1czogInJ1bm5pbmciLCBtZXNzYWdlOiAi5q2j5Zyo6K+75Y+W5b2T5YmN5q2M5puy4oCm'
-    'IiwgdGltZW91dFNlYywKICAgIH0sIGlzU3RpbGxWYWxpZCk7CiAgICBpZiAoIWFjayB8fCAhaXNTdGlsbFZhbGlkKCkgfHwg'
-    'IU51bWJlci5pc0Zpbml0ZShhY2sucmVtYWluaW5nTXMpIHx8IGFjay5yZW1haW5pbmdNcyA8PSAwKSByZXR1cm47CiAgICBj'
-    'b25zdCBkdXJhdGlvbiA9IE1hdGgubWluKGNvbW1hbmRFeGVjdXRpb25MaW1pdHNbY29tbWFuZC5hY3Rpb25dKHRpbWVvdXRT'
-    'ZWMgPz8gNjApLCBhY2sucmVtYWluaW5nTXMpOwogICAgcnVuLmRlYWRsaW5lID0gRGF0ZS5ub3coKSArIGR1cmF0aW9uOwog'
-    'ICAgcnVuLnRpbWVyID0gc2V0VGltZW91dCgoKSA9PiByZWxlYXNlRGVza3RvcENvbW1hbmQocnVuKSwgZHVyYXRpb24pOwog'
-    'ICAgcnVuLnRpbWVyPy51bnJlZj8uKCk7CiAgICBjb25zdCB0cmFjayA9IGF3YWl0IG5vd1BsYXlpbmdUcmFjaygpOwogICAg'
-    'dHJhY2tUaXRsZSA9IEFycmF5LmZyb20obXVzaWNJbmZvKHRyYWNrKS50aXRsZSkuc2xpY2UoMCwgNTEyKS5qb2luKCIiKTsK'
-    'ICAgIGlmICghdHJhY2tLZXkodHJhY2spIHx8ICF0cmFja1RpdGxlKSB0aHJvdyBuZXcgQXNzaXN0YW50RXJyb3IoIuW9k+WJ'
-    'jeayoeacieaSreaUvuatjOabsiIpOwogICAgY29uc3QgY29uZmlnID0gcmVxdWlyZU1vZGVsQ29uZmlnKGNvbmZpZ3VyZWQp'
-    'OwogICAgaWYgKCFpc1N0aWxsVmFsaWQoKSkgcmV0dXJuOwogICAgY29uc3Qgb3B0aW9ucyA9IHsgY29tbWFuZCwgZm9yY2VS'
-    'ZWZyZXNoOiBjb21tYW5kLmZvcmNlUmVmcmVzaCA9PT0gdHJ1ZSwgaXNTdGlsbFZhbGlkIH07CiAgICBtZXNzYWdlID0gY29t'
-    'bWFuZC5hY3Rpb24gPT09ICJnZW5lcmF0ZV9yZXZpZXciID8KICAgICAgYXdhaXQgc29uZ0luc2lnaHQodHJhY2ssIGNvbmZp'
-    'ZywgaXNTdGlsbFZhbGlkLCBvcHRpb25zKSA6IGF3YWl0IG1hbnVhbFRyYW5zbGF0aW9uKHRyYWNrLCBjb25maWcsIG9wdGlv'
-    'bnMpOwogICAgb2sgPSBCb29sZWFuKG1lc3NhZ2UpOwogIH0gY2F0Y2ggKGVycm9yKSB7CiAgICBtZXNzYWdlID0gdGFza0Zh'
-    'aWx1cmUoY29tbWFuZC5hY3Rpb24gPT09ICJnZW5lcmF0ZV9yZXZpZXciID8gIkFJIOS5kOivhOeUn+aIkCIgOiAiQUkg5q2M'
-    '6K+N57+76K+RIiwgZXJyb3IpOwogIH0gZmluYWxseSB7CiAgICBhd2FpdCByZXBvcnREZXNrdG9wQ29tbWFuZChzZXNzaW9u'
-    'LCBjb21tYW5kLCB7CiAgICAgIG9rLCBzdGF0dXM6IG9rID8gImRvbmUiIDogImVycm9yIiwgbWVzc2FnZTogbWVzc2FnZSB8'
-    'fCAiQUkg5Lu75Yqh5pyq5a6M5oiQ77yM6K+36YeN6K+V44CCIiwKICAgICAgdHJhY2tUaXRsZSwKICAgIH0sIGlzU3RpbGxW'
-    'YWxpZCk7CiAgICByZWxlYXNlRGVza3RvcENvbW1hbmQocnVuKTsKICB9Cn0KCmZ1bmN0aW9uIHNjaGVkdWxlRGVza3RvcFBv'
-    'bGwoZGVsYXksIGdlbmVyYXRpb24pIHsKICBjb21tYW5kUG9sbFRpbWVyID0gc2V0VGltZW91dCgoKSA9PiB7IHZvaWQgcG9s'
-    'bERlc2t0b3BDb21tYW5kcyhnZW5lcmF0aW9uKTsgfSwgZGVsYXkpOwogIGNvbW1hbmRQb2xsVGltZXI/LnVucmVmPy4oKTsK'
-    'fQoKYXN5bmMgZnVuY3Rpb24gcG9sbERlc2t0b3BDb21tYW5kcyhnZW5lcmF0aW9uKSB7CiAgaWYgKGdlbmVyYXRpb24gIT09'
-    'IGNvbW1hbmRQb2xsR2VuZXJhdGlvbikgcmV0dXJuOwogIGNvbnN0IHNlc3Npb24gPSBjdXJyZW50QnJpZGdlU2Vzc2lvbigp'
-    'OwogIGNvbnN0IGN1cnJlbnQgPSAoKSA9PiBnZW5lcmF0aW9uID09PSBjb21tYW5kUG9sbEdlbmVyYXRpb24gJiYgYnJpZGdl'
-    'SXNDdXJyZW50KHNlc3Npb24pOwogIGxldCBvbmxpbmUgPSBmYWxzZTsKICB0cnkgewogICAgZm9yIChsZXQgYXR0ZW1wdCA9'
-    'IDA7IGF0dGVtcHQgPCAyICYmIGN1cnJlbnQoKTsgYXR0ZW1wdCArPSAxKSB7CiAgICAgIGNvbnN0IHRva2VuID0gYXdhaXQg'
-    'cGFpckJyaWRnZShzZXNzaW9uKTsKICAgICAgaWYgKCF0b2tlbiB8fCAhY3VycmVudCgpKSBicmVhazsKICAgICAgY29uc3Qg'
-    'eyBzdGF0dXMsIGJvZHkgfSA9IGF3YWl0IHNwbGF5ZXIucmVxdWVzdChzZXNzaW9uLnVybCArICIvYWktY29tbWFuZC9wb2xs'
-    'P3dhaXQ9MTIiLCB7CiAgICAgICAgbWV0aG9kOiAiR0VUIiwgaGVhZGVyczogeyAuLi5icmlkZ2VIZWFkZXJzKHNlc3Npb24p'
-    'LCAiWC1MaW1idXMtVG9rZW4iOiB0b2tlbiB9LAogICAgICAgIHJlc3BvbnNlVHlwZTogImpzb24iLCB0aW1lb3V0OiAxODAw'
-    'MCwKICAgICAgfSk7CiAgICAgIGlmICghY3VycmVudCgpKSByZXR1cm47CiAgICAgIGlmIChzdGF0dXMgPT09IDQwMSkgewog'
-    'ICAgICAgIGludmFsaWRhdGVCcmlkZ2VUb2tlbihzZXNzaW9uLCB0b2tlbik7CiAgICAgICAgY29udGludWU7CiAgICAgIH0K'
-    'ICAgICAgY29uc3QgcmVzcG9uc2UgPSByZXNwb25zZU9iamVjdChib2R5KTsKICAgICAgb25saW5lID0gc3RhdHVzID09PSAy'
-    'MDAgJiYgcmVzcG9uc2U/Lm9rID09PSB0cnVlOwogICAgICBpZiAob25saW5lICYmIHJlc3BvbnNlLmNvbW1hbmQpIHZvaWQg'
-    'cnVuRGVza3RvcENvbW1hbmQoc2Vzc2lvbiwgZ2VuZXJhdGlvbiwgcmVzcG9uc2UuY29tbWFuZCk7CiAgICAgIGJyZWFrOwog'
-    'ICAgfQogIH0gY2F0Y2ggewogICAgLy8gT2ZmbGluZSBpcyBub3JtYWwgd2hlbiBvbmx5IHRoZSBwbGF5ZXIgaXMgb3Blbi4K'
-    'ICB9IGZpbmFsbHkgewogICAgaWYgKGN1cnJlbnQoKSkgewogICAgICBjb25zdCBkZWxheSA9IG9ubGluZSA/IDI1MCA6IGNv'
-    'bW1hbmRSZXRyeURlbGF5OwogICAgICBjb21tYW5kUmV0cnlEZWxheSA9IG9ubGluZSA/IDUwMDAgOiAxMDAwMDsKICAgICAg'
-    'c2NoZWR1bGVEZXNrdG9wUG9sbChkZWxheSwgZ2VuZXJhdGlvbik7CiAgICB9CiAgfQp9CgpmdW5jdGlvbiByZXN0YXJ0RGVz'
-    'a3RvcFBvbGwoKSB7CiAgY2xlYXJUaW1lb3V0KGNvbW1hbmRQb2xsVGltZXIpOwogIGlmIChhY3RpdmVEZXNrdG9wQ29tbWFu'
-    'ZCkgcmVsZWFzZURlc2t0b3BDb21tYW5kKGFjdGl2ZURlc2t0b3BDb21tYW5kKTsKICBicmlkZ2VTZXNzaW9uID0gbnVsbDsK'
-    'ICBjb21tYW5kUmV0cnlEZWxheSA9IDUwMDA7CiAgc2NoZWR1bGVEZXNrdG9wUG9sbCgwLCArK2NvbW1hbmRQb2xsR2VuZXJh'
-    'dGlvbik7Cn0KCmFzeW5jIGZ1bmN0aW9uIG1lbnVSZXN1bHQodGFzaykgewogIGxldCB0aW1lcjsKICB0cnkgewogICAgY29u'
-    'c3QgZGVhZGxpbmUgPSBuZXcgUHJvbWlzZSgocmVzb2x2ZSkgPT4gewogICAgICB0aW1lciA9IHNldFRpbWVvdXQoKCkgPT4g'
-    'cmVzb2x2ZShNRU5VX1BFTkRJTkdfVE9BU1QpLCAxMTAwMCk7CiAgICB9KTsKICAgIHJldHVybiB7IHRvYXN0OiBhd2FpdCBQ'
-    'cm9taXNlLnJhY2UoW3Rhc2ssIGRlYWRsaW5lXSkgfTsKICB9IGZpbmFsbHkgewogICAgY2xlYXJUaW1lb3V0KHRpbWVyKTsK'
-    'ICB9Cn0KCmFzeW5jIGZ1bmN0aW9uIGhhbmRsZU1lbnUoeyBtZW51SWQsIHRyYWNrIH0pIHsKICBpZiAoIW1lbnVzLnNvbWUo'
-    'KGl0ZW0pID0+IGl0ZW0uaWQgPT09IG1lbnVJZCkpIHJldHVybiB7fTsKICBjb25zdCBjb25maWcgPSBtb2RlbENvbmZpZygp'
-    'OwogIGlmIChjb25maWc/LmVycm9yKSByZXR1cm4geyB0b2FzdDogY29uZmlnLmVycm9yIH07CiAgaWYgKCFjb25maWcpIHJl'
-    'dHVybiB7IHRvYXN0OiBDT05GSUdfVE9BU1QgfTsKICBzd2l0Y2ggKG1lbnVJZCkgewogICAgY2FzZSAiYWlfcmVjb21tZW5k'
-    'X25leHQiOgogICAgY2FzZSAiYWlfcmVjb21tZW5kX2VuZCI6CiAgICAgIGlmICghbXVzaWNJbmZvKHRyYWNrKS50aXRsZSkg'
-    'cmV0dXJuIHsgdG9hc3Q6ICLor7flhYjpgInmi6nkuIDpppbmrYzmm7IiIH07CiAgICAgIGlmIChyZWNvbW1lbmRpbmcpIHJl'
-    'dHVybiB7IHRvYXN0OiAi5bey5pyJIEFJIOaOqOiNkOS7u+WKoeato+WcqOi/m+ihjCIgfTsKICAgICAgc3RhcnRSZWNvbW1l'
-    'bmRhdGlvbihjb25maWcsIHRyYWNrLCBtZW51SWQgPT09ICJhaV9yZWNvbW1lbmRfbmV4dCIgPyAibmV4dCIgOiAiZW5kIik7'
-    'CiAgICAgIHJldHVybiB7IHRvYXN0OiAi5q2j5Zyo5p+l5om+IEFJIOaOqOiNkOeahOebuOS8vOatjOabsuKApiIgfTsKICAg'
-    'IGNhc2UgImFpX3RyYW5zbGF0ZV9seXJpYyI6CiAgICBjYXNlICJhaV90cmFuc2xhdGVfYW5kX3NhdmUiOiB7CiAgICAgIGNv'
-    'bnN0IGV4cGxpY2l0U2F2ZSA9IG1lbnVJZCA9PT0gImFpX3RyYW5zbGF0ZV9hbmRfc2F2ZSI7CiAgICAgIHZvaWQgcnVuQXN5'
-    'bmNUYXNrKCJBSSDmrYzor43nv7vor5EiLCAoKSA9PiBtYW51YWxUcmFuc2xhdGlvbih0cmFjaywgY29uZmlnKSk7CiAgICAg'
-    'IHJldHVybiB7IHRvYXN0OiBleHBsaWNpdFNhdmUgPyAi5q2j5Zyo57+76K+R5b2T5YmN5q2M5puy5bm25Zue5Lyg5pKt5pS+'
-    '5Zmo4oCmIiA6ICLmraPlnKjlpITnkIblvZPliY3mrYzmm7LnmoTmrYzor43nv7vor5HigKYiIH07CiAgICB9CiAgICBjYXNl'
-    'ICJhaV9zb25nX2luc2lnaHQiOgogICAgICByZXR1cm4gbWVudVJlc3VsdChyZXBvcnRSZXN1bHQoIkFJIOatjOabsuivhOS7'
-    'tyIsICgpID0+IHNvbmdJbnNpZ2h0KHRyYWNrLCBjb25maWcpKSk7CiAgICBjYXNlICJhaV90ZXN0X2Nvbm5lY3Rpb24iOgog'
-    'ICAgICByZXR1cm4gbWVudVJlc3VsdChzdGFydENvbm5lY3Rpb25UZXN0KGNvbmZpZykpOwogICAgZGVmYXVsdDoKICAgICAg'
-    'cmV0dXJuIHt9OwogIH0KfQoKc3BsYXllci5yZWdpc3Rlcih7CiAgc291cmNlczogeyBbTFlSSUNfU09VUkNFXTogeyBuYW1l'
-    'OiAiQUkg5Y+M6K+t57+76K+R5q2M6K+NIiwgYWN0aW9uczogWyJtdXNpY1NlYXJjaCIsICJtdXNpY0x5cmljIl0gfSB9LAog'
-    'IGV2ZW50czogWyJ0cmFja0NoYW5nZSIsICJseXJpY0NoYW5nZSJdLAogIGNvbnRyb2xzOiB0cnVlLAogIG1lbnVzLAogIHNl'
-    'dHRpbmdzLAp9KTsKc3BsYXllci5vbigibWVudUNsaWNrIiwgaGFuZGxlTWVudSk7CnNwbGF5ZXIub24oIm11c2ljU2VhcmNo'
-    'Iiwgc2VhcmNoQ2FjaGVkTHlyaWNzKTsKc3BsYXllci5vbigibXVzaWNMeXJpYyIsIHJlYWRDYWNoZWRMeXJpY3MpOwpzcGxh'
-    'eWVyLnBsYXllci5vbigidHJhY2tDaGFuZ2UiLCBoYW5kbGVUcmFja0NoYW5nZSk7CnNwbGF5ZXIucGxheWVyLm9uKCJseXJp'
-    'Y0NoYW5nZSIsIGhhbmRsZUx5cmljQ2hhbmdlKTsKc3BsYXllci5vblNldHRpbmdDaGFuZ2UoInRlc3RDb25uZWN0aW9uVHJp'
-    'Z2dlciIsICgpID0+IHsgdm9pZCBzdGFydENvbm5lY3Rpb25UZXN0KG1vZGVsQ29uZmlnKCkpOyB9KTsKc3BsYXllci5vblNl'
-    'dHRpbmdDaGFuZ2UoImluc2lnaHROb3dUcmlnZ2VyIiwgKCkgPT4geyB2b2lkIHJlcG9ydFJlc3VsdCgiQUkg5q2M5puy6K+E'
-    '5Lu3IiwgaW5zaWdodEZvck5vd1BsYXlpbmcpOyB9KTsKc3BsYXllci5vblNldHRpbmdDaGFuZ2UoImxpbWJ1c0JyaWRnZVBv'
-    'cnQiLCByZXN0YXJ0RGVza3RvcFBvbGwpOwpzY2hlZHVsZURlc2t0b3BQb2xsKDEwMDAsIGNvbW1hbmRQb2xsR2VuZXJhdGlv'
-    'bik7CnNwbGF5ZXIubG9nLmluZm8oIkxpbWJ1c0x5cmljIEFJIOmfs+S5kOWKqeaJiyB2MS41LjEg5bey5Yid5aeL5YyWIMK3'
-    'IOaooeWei+mFjee9riIgKwogIChtb2RlbENvbmZpZygpPy5lbmRwb2ludCA/ICLlt7LlsLHnu6oiIDogIuacquWwsee7qiIp'
-    'KTsK'
+    'KSwKICBwbGF5X3Nvbmc6ICgpID0+IDIwMDAwLAp9OwoKZnVuY3Rpb24gcmVzb2x2ZVBsYXlQbGF0Zm9ybSh2YWx1ZSkgewog'
+    'IGNvbnN0IHJhdyA9IHRleHQodmFsdWUpLnRvTG93ZXJDYXNlKCk7CiAgaWYgKCFyYXcpIHJldHVybiAiIjsKICBpZiAocmF3'
+    'LmluY2x1ZGVzKCJuZXRlYXNlIikgfHwgcmF3LmluY2x1ZGVzKCLnvZHmmJMiKSB8fCByYXcuaW5jbHVkZXMoImNsb3VkbXVz'
+    'aWMiKSkgcmV0dXJuICJuZXRlYXNlIjsKICBpZiAocmF3LmluY2x1ZGVzKCJxcSIpIHx8IHJhdy5pbmNsdWRlcygidGVuY2Vu'
+    'dCIpKSByZXR1cm4gInFxbXVzaWMiOwogIGlmIChyYXcuaW5jbHVkZXMoImt1Z291IikgfHwgcmF3LmluY2x1ZGVzKCLphbfn'
+    'i5ciKSB8fCByYXcuaW5jbHVkZXMoImtnbXVzaWMiKSkgcmV0dXJuICJrdWdvdSI7CiAgcmV0dXJuICIiOwp9CgpmdW5jdGlv'
+    'biBwbGF5U29uZ01hdGNoU2NvcmUod2FudGVkLCBmb3VuZCkgewogIGlmICghd2FudGVkLnRpdGxlIHx8ICFmb3VuZC50aXRs'
+    'ZSkgcmV0dXJuIDA7CiAgY29uc3QgZXhhY3RTY29yZSA9IG1hdGNoU2NvcmUod2FudGVkLCBmb3VuZCk7CiAgaWYgKGV4YWN0'
+    'U2NvcmUgPiAwKSByZXR1cm4gZXhhY3RTY29yZSArIDEwOwogIGNvbnN0IGhhc0FydGlzdCA9IHdhbnRlZC5hcnRpc3RzLmxl'
+    'bmd0aCAmJiBmb3VuZC5hcnRpc3RzLmxlbmd0aDsKICBjb25zdCBhcnRpc3RNYXRjaCA9IGhhc0FydGlzdCAmJiBhcnRpc3RP'
+    'dmVybGFwKHdhbnRlZCwgZm91bmQpOwogIGlmICh3YW50ZWQudGl0bGUgPT09IGZvdW5kLnRpdGxlKSByZXR1cm4gYXJ0aXN0'
+    'TWF0Y2ggPyAzMCA6IDEyOwogIGNvbnN0IHBhcnRpYWxUaXRsZSA9IE1hdGgubWluKHdhbnRlZC50aXRsZS5sZW5ndGgsIGZv'
+    'dW5kLnRpdGxlLmxlbmd0aCkgPj0gMiAmJgogICAgKGZvdW5kLnRpdGxlLmluY2x1ZGVzKHdhbnRlZC50aXRsZSkgfHwgd2Fu'
+    'dGVkLnRpdGxlLmluY2x1ZGVzKGZvdW5kLnRpdGxlKSk7CiAgaWYgKHBhcnRpYWxUaXRsZSkgcmV0dXJuIGFydGlzdE1hdGNo'
+    'ID8gMTggOiA2OwogIHJldHVybiAwOwp9Cgphc3luYyBmdW5jdGlvbiBmaW5kU29uZ1RvUGxheShzb25nLCBwcmVmZXJyZWRQ'
+    'bGF0Zm9ybSkgewogIGNvbnN0IHByaW1hcnkgPSBPTkxJTkVfUExBVEZPUk1TLmluY2x1ZGVzKHByZWZlcnJlZFBsYXRmb3Jt'
+    'KSA/IHByZWZlcnJlZFBsYXRmb3JtIDogIm5ldGVhc2UiOwogIGNvbnN0IHN0cmljdCA9IGF3YWl0IGZpbmRTb25nKHNvbmcs'
+    'IHByaW1hcnksIFtdKTsKICBpZiAoc3RyaWN0KSByZXR1cm4gc3RyaWN0OwogIGNvbnN0IHBsYXRmb3JtcyA9IFtwcmltYXJ5'
+    'LCAuLi5PTkxJTkVfUExBVEZPUk1TLmZpbHRlcigobmFtZSkgPT4gbmFtZSAhPT0gcHJpbWFyeSksICJsaWJyYXJ5Il07CiAg'
+    'Y29uc3Qgd2FudGVkID0gc29uZ0lkZW50aXR5KHNvbmcpOwogIGxldCBiZXN0ID0gbnVsbDsKICBsZXQgYmVzdFNjb3JlID0g'
+    'MDsKICBmb3IgKGNvbnN0IHNvdXJjZSBvZiBwbGF0Zm9ybXMpIHsKICAgIGNvbnN0IHF1ZXJ5ID0gKHNvdXJjZSA9PT0gImxp'
+    'YnJhcnkiID8gc29uZy50aXRsZSA6IHNvbmcudGl0bGUgKyAiICIgKyBzb25nLmFydGlzdCkudHJpbSgpLnNsaWNlKDAsIDIw'
+    'MCk7CiAgICBsZXQgcmVzdWx0OwogICAgdHJ5IHsKICAgICAgcmVzdWx0ID0gc291cmNlID09PSAibGlicmFyeSIKICAgICAg'
+    'ICA/IGF3YWl0IHNwbGF5ZXIubXVzaWMuc2VhcmNoTGlicmFyeShxdWVyeSwgOCkKICAgICAgICA6IGF3YWl0IHNwbGF5ZXIu'
+    'bXVzaWMuc2VhcmNoT25saW5lKHsgcGxhdGZvcm06IHNvdXJjZSwgcXVlcnksIHBhZ2U6IDEsIGxpbWl0OiA4IH0pOwogICAg'
+    'fSBjYXRjaCB7CiAgICAgIGNvbnRpbnVlOwogICAgfQogICAgY29uc3QgdHJhY2tzID0gQXJyYXkuaXNBcnJheShyZXN1bHQ/'
+    'LnRyYWNrcykgPyByZXN1bHQudHJhY2tzIDogW107CiAgICBmb3IgKGNvbnN0IHRyYWNrIG9mIHRyYWNrcykgewogICAgICBj'
+    'b25zdCBjYW5kaWRhdGUgPSBxdWV1ZUlkZW50aXR5KHRyYWNrKTsKICAgICAgaWYgKCFjYW5kaWRhdGUua2V5KSBjb250aW51'
+    'ZTsKICAgICAgY29uc3Qgc2NvcmUgPSBwbGF5U29uZ01hdGNoU2NvcmUod2FudGVkLCBjYW5kaWRhdGUuc29uZyk7CiAgICAg'
+    'IGlmIChzY29yZSA+IGJlc3RTY29yZSkgewogICAgICAgIGJlc3QgPSB0cmFjazsKICAgICAgICBiZXN0U2NvcmUgPSBzY29y'
+    'ZTsKICAgICAgfQogICAgfQogICAgaWYgKGJlc3RTY29yZSA+PSAxOCkgcmV0dXJuIGJlc3Q7CiAgfQogIHJldHVybiBiZXN0'
+    'Owp9Cgphc3luYyBmdW5jdGlvbiBleGVjdXRlUGxheVNvbmcoY29tbWFuZCwgaXNTdGlsbFZhbGlkKSB7CiAgY29uc3QgcGF5'
+    'bG9hZCA9IGNvbW1hbmQ/LnBheWxvYWQgJiYgdHlwZW9mIGNvbW1hbmQucGF5bG9hZCA9PT0gIm9iamVjdCIgPyBjb21tYW5k'
+    'LnBheWxvYWQgOiBjb21tYW5kOwogIGNvbnN0IHNvbmcgPSB7IHRpdGxlOiB0ZXh0KHBheWxvYWQ/LnRpdGxlKSwgYXJ0aXN0'
+    'OiB0ZXh0KHBheWxvYWQ/LmFydGlzdCkgfTsKICBpZiAoIXNvbmcudGl0bGUpIHRocm93IG5ldyBBc3Npc3RhbnRFcnJvcigi'
+    '57y65bCR5q2M5puy5ZCN56ewIik7CiAgY29uc3QgcHJlZmVycmVkID0gcmVzb2x2ZVBsYXlQbGF0Zm9ybShwYXlsb2FkPy5w'
+    'bGF0Zm9ybSk7CiAgY29uc3QgdHJhY2sgPSBhd2FpdCBmaW5kU29uZ1RvUGxheShzb25nLCBwcmVmZXJyZWQgfHwgIm5ldGVh'
+    'c2UiKTsKICBpZiAoIWlzU3RpbGxWYWxpZCgpKSByZXR1cm4gbnVsbDsKICBpZiAoIXRyYWNrKSB0aHJvdyBuZXcgQXNzaXN0'
+    'YW50RXJyb3IoIuacquWcqOabsuW6k+aIluWcqOe6v+W5s+WPsOaJvuWIsOOAiiIgKyBBcnJheS5mcm9tKHNvbmcudGl0bGUp'
+    'LnNsaWNlKDAsIDgwKS5qb2luKCIiKSArICLjgIsiKTsKICBhd2FpdCBzcGxheWVyLnBsYXllci5wbGF5VHJhY2sodHJhY2sp'
+    'OwogIGNvbnN0IGluZm8gPSBtdXNpY0luZm8odHJhY2spOwogIGNvbnN0IHRpdGxlID0gaW5mby50aXRsZSB8fCBzb25nLnRp'
+    'dGxlOwogIGNvbnN0IGFydGlzdCA9IGluZm8uYXJ0aXN0IHx8IHNvbmcuYXJ0aXN0OwogIGNvbnN0IHNvdXJjZSA9IHRleHQo'
+    'dHJhY2suc291cmNlKSB8fCBwcmVmZXJyZWQgfHwgIm5ldGVhc2UiOwogIHJldHVybiB7CiAgICB0cmFjazogewogICAgICB0'
+    'aXRsZTogQXJyYXkuZnJvbSh0aXRsZSkuc2xpY2UoMCwgMjU2KS5qb2luKCIiKSwKICAgICAgYXJ0aXN0OiBBcnJheS5mcm9t'
+    'KGFydGlzdCkuc2xpY2UoMCwgMjU2KS5qb2luKCIiKSwKICAgICAgc291cmNlOiBBcnJheS5mcm9tKHNvdXJjZSkuc2xpY2Uo'
+    'MCwgNjQpLmpvaW4oIiIpLAogICAgfSwKICAgIHRyYWNrVGl0bGU6IEFycmF5LmZyb20odGl0bGUpLnNsaWNlKDAsIDUxMiku'
+    'am9pbigiIiksCiAgICBtZXNzYWdlOiAi5bey5ZyoIFNQbGF5ZXItTmV4dCDmkq3mlL7jgIoiICsgQXJyYXkuZnJvbSh0aXRs'
+    'ZSkuc2xpY2UoMCwgODApLmpvaW4oIiIpICsgIuOAiyIsCiAgfTsKfQoKZnVuY3Rpb24gcmVsZWFzZURlc2t0b3BDb21tYW5k'
+    'KHJ1bikgewogIGlmIChhY3RpdmVEZXNrdG9wQ29tbWFuZCA9PT0gcnVuKSB7CiAgICBjbGVhclRpbWVvdXQocnVuLnRpbWVy'
+    'KTsKICAgIGFjdGl2ZURlc2t0b3BDb21tYW5kID0gdW5kZWZpbmVkOwogIH0KfQoKYXN5bmMgZnVuY3Rpb24gcnVuRGVza3Rv'
+    'cENvbW1hbmQoc2Vzc2lvbiwgZ2VuZXJhdGlvbiwgY29tbWFuZCkgewogIGNvbnN0IGNvbm5lY3RlZCA9ICgpID0+IGdlbmVy'
+    'YXRpb24gPT09IGNvbW1hbmRQb2xsR2VuZXJhdGlvbiAmJiBicmlkZ2VJc0N1cnJlbnQoc2Vzc2lvbik7CiAgaWYgKCFjb25u'
+    'ZWN0ZWQoKSB8fCB0eXBlb2YgY29tbWFuZD8uaWQgIT09ICJzdHJpbmciIHx8ICEvXlthLWYwLTldezMyfSQvLnRlc3QoY29t'
+    'bWFuZC5pZCkgfHwKICAgICAgdHlwZW9mIGNvbW1hbmQuY2xhaW1Ub2tlbiAhPT0gInN0cmluZyIgfHwgIS9eW0EtWmEtejAt'
+    'OV8tXXs0M30kLy50ZXN0KGNvbW1hbmQuY2xhaW1Ub2tlbikgfHwKICAgICAgIU9iamVjdC5oYXNPd24oY29tbWFuZEV4ZWN1'
+    'dGlvbkxpbWl0cywgY29tbWFuZC5hY3Rpb24pKSByZXR1cm47CiAgaWYgKGFjdGl2ZURlc2t0b3BDb21tYW5kPy5pZCA9PT0g'
+    'Y29tbWFuZC5pZCAmJiBhY3RpdmVEZXNrdG9wQ29tbWFuZC5jbGFpbVRva2VuID09PSBjb21tYW5kLmNsYWltVG9rZW4pIHJl'
+    'dHVybjsKICBpZiAoYWN0aXZlRGVza3RvcENvbW1hbmQ/LmlkID09PSBjb21tYW5kLmlkICYmIGFjdGl2ZURlc2t0b3BDb21t'
+    'YW5kLmRlYWRsaW5lID09PSBJbmZpbml0eSkgewogICAgcmVsZWFzZURlc2t0b3BDb21tYW5kKGFjdGl2ZURlc2t0b3BDb21t'
+    'YW5kKTsKICB9CiAgaWYgKGFjdGl2ZURlc2t0b3BDb21tYW5kKSB7CiAgICBhd2FpdCByZXBvcnREZXNrdG9wQ29tbWFuZChz'
+    'ZXNzaW9uLCBjb21tYW5kLCB7CiAgICAgIG9rOiBmYWxzZSwgc3RhdHVzOiAiZXJyb3IiLCBtZXNzYWdlOiAi5LiK5LiA6aG5'
+    'IEFJIOS7u+WKoeS7jeWcqOi/kOihjO+8jOivt+eojeWQjuWGjeivleOAgiIsCiAgICB9LCBjb25uZWN0ZWQpOwogICAgcmV0'
+    'dXJuOwogIH0KICBjb25zdCBydW4gPSB7IGlkOiBjb21tYW5kLmlkLCBjbGFpbVRva2VuOiBjb21tYW5kLmNsYWltVG9rZW4s'
+    'IGRlYWRsaW5lOiBJbmZpbml0eSB9OwogIGFjdGl2ZURlc2t0b3BDb21tYW5kID0gcnVuOwogIGNvbnN0IGlzU3RpbGxWYWxp'
+    'ZCA9ICgpID0+IGNvbm5lY3RlZCgpICYmIGFjdGl2ZURlc2t0b3BDb21tYW5kID09PSBydW4gJiYgRGF0ZS5ub3coKSA8IHJ1'
+    'bi5kZWFkbGluZTsKICBjb25zdCBpc1BsYXlTb25nID0gY29tbWFuZC5hY3Rpb24gPT09ICJwbGF5X3NvbmciOwogIGxldCB0'
+    'cmFja1RpdGxlID0gIiIsIG1lc3NhZ2UgPSAiIiwgZXJyb3JUZXh0ID0gIiIsIHBsYXllZFRyYWNrLCBvayA9IGZhbHNlOwog'
+    'IHRyeSB7CiAgICBjb25zdCBjb25maWd1cmVkID0gaXNQbGF5U29uZyA/IG51bGwgOiBtb2RlbENvbmZpZygpOwogICAgY29u'
+    'c3QgdGltZW91dFNlYyA9IGNvbmZpZ3VyZWQ/LmVuZHBvaW50ID8gY29uZmlndXJlZC50aW1lb3V0U2VjIDogdW5kZWZpbmVk'
+    'OwogICAgY29uc3QgYWNrID0gYXdhaXQgcmVwb3J0RGVza3RvcENvbW1hbmQoc2Vzc2lvbiwgY29tbWFuZCwgewogICAgICBv'
+    'azogdHJ1ZSwgc3RhdHVzOiAicnVubmluZyIsCiAgICAgIG1lc3NhZ2U6IGlzUGxheVNvbmcgPyAi5q2j5ZyoIFNQbGF5ZXIt'
+    'TmV4dCDmkJzntKLlubbmkq3mlL7igKYiIDogIuato+WcqOivu+WPluW9k+WJjeatjOabsuKApiIsCiAgICAgIC4uLih0aW1l'
+    'b3V0U2VjICE9PSB1bmRlZmluZWQgPyB7IHRpbWVvdXRTZWMgfSA6IHt9KSwKICAgIH0sIGlzU3RpbGxWYWxpZCk7CiAgICBp'
+    'ZiAoIWFjayB8fCAhaXNTdGlsbFZhbGlkKCkgfHwgIU51bWJlci5pc0Zpbml0ZShhY2sucmVtYWluaW5nTXMpIHx8IGFjay5y'
+    'ZW1haW5pbmdNcyA8PSAwKSByZXR1cm47CiAgICBjb25zdCBkdXJhdGlvbiA9IE1hdGgubWluKGNvbW1hbmRFeGVjdXRpb25M'
+    'aW1pdHNbY29tbWFuZC5hY3Rpb25dKHRpbWVvdXRTZWMgPz8gNjApLCBhY2sucmVtYWluaW5nTXMpOwogICAgcnVuLmRlYWRs'
+    'aW5lID0gRGF0ZS5ub3coKSArIGR1cmF0aW9uOwogICAgcnVuLnRpbWVyID0gc2V0VGltZW91dCgoKSA9PiByZWxlYXNlRGVz'
+    'a3RvcENvbW1hbmQocnVuKSwgZHVyYXRpb24pOwogICAgcnVuLnRpbWVyPy51bnJlZj8uKCk7CiAgICBpZiAoaXNQbGF5U29u'
+    'ZykgewogICAgICBjb25zdCByZXN1bHQgPSBhd2FpdCBleGVjdXRlUGxheVNvbmcoY29tbWFuZCwgaXNTdGlsbFZhbGlkKTsK'
+    'ICAgICAgaWYgKCFyZXN1bHQgfHwgIWlzU3RpbGxWYWxpZCgpKSByZXR1cm47CiAgICAgIHBsYXllZFRyYWNrID0gcmVzdWx0'
+    'LnRyYWNrOwogICAgICB0cmFja1RpdGxlID0gcmVzdWx0LnRyYWNrVGl0bGU7CiAgICAgIG1lc3NhZ2UgPSByZXN1bHQubWVz'
+    'c2FnZTsKICAgICAgb2sgPSB0cnVlOwogICAgfSBlbHNlIHsKICAgICAgY29uc3QgdHJhY2sgPSBhd2FpdCBub3dQbGF5aW5n'
+    'VHJhY2soKTsKICAgICAgdHJhY2tUaXRsZSA9IEFycmF5LmZyb20obXVzaWNJbmZvKHRyYWNrKS50aXRsZSkuc2xpY2UoMCwg'
+    'NTEyKS5qb2luKCIiKTsKICAgICAgaWYgKCF0cmFja0tleSh0cmFjaykgfHwgIXRyYWNrVGl0bGUpIHRocm93IG5ldyBBc3Np'
+    'c3RhbnRFcnJvcigi5b2T5YmN5rKh5pyJ5pKt5pS+5q2M5puyIik7CiAgICAgIGNvbnN0IGNvbmZpZyA9IHJlcXVpcmVNb2Rl'
+    'bENvbmZpZyhjb25maWd1cmVkKTsKICAgICAgaWYgKCFpc1N0aWxsVmFsaWQoKSkgcmV0dXJuOwogICAgICBjb25zdCBvcHRp'
+    'b25zID0geyBjb21tYW5kLCBmb3JjZVJlZnJlc2g6IGNvbW1hbmQuZm9yY2VSZWZyZXNoID09PSB0cnVlLCBpc1N0aWxsVmFs'
+    'aWQgfTsKICAgICAgbWVzc2FnZSA9IGNvbW1hbmQuYWN0aW9uID09PSAiZ2VuZXJhdGVfcmV2aWV3IiA/CiAgICAgICAgYXdh'
+    'aXQgc29uZ0luc2lnaHQodHJhY2ssIGNvbmZpZywgaXNTdGlsbFZhbGlkLCBvcHRpb25zKSA6IGF3YWl0IG1hbnVhbFRyYW5z'
+    'bGF0aW9uKHRyYWNrLCBjb25maWcsIG9wdGlvbnMpOwogICAgICBvayA9IEJvb2xlYW4obWVzc2FnZSk7CiAgICB9CiAgfSBj'
+    'YXRjaCAoZXJyb3IpIHsKICAgIGlmIChpc1BsYXlTb25nKSB7CiAgICAgIGVycm9yVGV4dCA9IGVycm9yIGluc3RhbmNlb2Yg'
+    'QXNzaXN0YW50RXJyb3IgPyBlcnJvci5tZXNzYWdlIDogIlNQbGF5ZXItTmV4dCDmkq3mlL7lpLHotKUiOwogICAgICBtZXNz'
+    'YWdlID0gZXJyb3JUZXh0OwogICAgfSBlbHNlIHsKICAgICAgbWVzc2FnZSA9IHRhc2tGYWlsdXJlKGNvbW1hbmQuYWN0aW9u'
+    'ID09PSAiZ2VuZXJhdGVfcmV2aWV3IiA/ICJBSSDkuZDor4TnlJ/miJAiIDogIkFJIOatjOivjee/u+ivkSIsIGVycm9yKTsK'
+    'ICAgIH0KICB9IGZpbmFsbHkgewogICAgY29uc3QgZmluYWxQYXlsb2FkID0gewogICAgICBvaywgc3RhdHVzOiBvayA/ICJk'
+    'b25lIiA6ICJlcnJvciIsCiAgICAgIG1lc3NhZ2U6IG1lc3NhZ2UgfHwgKGlzUGxheVNvbmcgPyAi5pKt5pS+5pyq5a6M5oiQ'
+    '77yM6K+36YeN6K+V44CCIiA6ICJBSSDku7vliqHmnKrlrozmiJDvvIzor7fph43or5XjgIIiKSwKICAgICAgdHJhY2tUaXRs'
+    'ZSwKICAgIH07CiAgICBpZiAob2sgJiYgcGxheWVkVHJhY2spIGZpbmFsUGF5bG9hZC50cmFjayA9IHBsYXllZFRyYWNrOwog'
+    'ICAgaWYgKCFvayAmJiBpc1BsYXlTb25nKSBmaW5hbFBheWxvYWQuZXJyb3IgPSBlcnJvclRleHQgfHwgZmluYWxQYXlsb2Fk'
+    'Lm1lc3NhZ2U7CiAgICBhd2FpdCByZXBvcnREZXNrdG9wQ29tbWFuZChzZXNzaW9uLCBjb21tYW5kLCBmaW5hbFBheWxvYWQs'
+    'IGlzU3RpbGxWYWxpZCk7CiAgICByZWxlYXNlRGVza3RvcENvbW1hbmQocnVuKTsKICB9Cn0KCmZ1bmN0aW9uIHNjaGVkdWxl'
+    'RGVza3RvcFBvbGwoZGVsYXksIGdlbmVyYXRpb24pIHsKICBjb21tYW5kUG9sbFRpbWVyID0gc2V0VGltZW91dCgoKSA9PiB7'
+    'IHZvaWQgcG9sbERlc2t0b3BDb21tYW5kcyhnZW5lcmF0aW9uKTsgfSwgZGVsYXkpOwogIGNvbW1hbmRQb2xsVGltZXI/LnVu'
+    'cmVmPy4oKTsKfQoKYXN5bmMgZnVuY3Rpb24gcG9sbERlc2t0b3BDb21tYW5kcyhnZW5lcmF0aW9uKSB7CiAgaWYgKGdlbmVy'
+    'YXRpb24gIT09IGNvbW1hbmRQb2xsR2VuZXJhdGlvbikgcmV0dXJuOwogIGNvbnN0IHNlc3Npb24gPSBjdXJyZW50QnJpZGdl'
+    'U2Vzc2lvbigpOwogIGNvbnN0IGN1cnJlbnQgPSAoKSA9PiBnZW5lcmF0aW9uID09PSBjb21tYW5kUG9sbEdlbmVyYXRpb24g'
+    'JiYgYnJpZGdlSXNDdXJyZW50KHNlc3Npb24pOwogIGxldCBvbmxpbmUgPSBmYWxzZTsKICB0cnkgewogICAgZm9yIChsZXQg'
+    'YXR0ZW1wdCA9IDA7IGF0dGVtcHQgPCAyICYmIGN1cnJlbnQoKTsgYXR0ZW1wdCArPSAxKSB7CiAgICAgIGNvbnN0IHRva2Vu'
+    'ID0gYXdhaXQgcGFpckJyaWRnZShzZXNzaW9uKTsKICAgICAgaWYgKCF0b2tlbiB8fCAhY3VycmVudCgpKSBicmVhazsKICAg'
+    'ICAgY29uc3QgeyBzdGF0dXMsIGJvZHkgfSA9IGF3YWl0IHNwbGF5ZXIucmVxdWVzdChzZXNzaW9uLnVybCArICIvYWktY29t'
+    'bWFuZC9wb2xsP3dhaXQ9MTIiLCB7CiAgICAgICAgbWV0aG9kOiAiR0VUIiwgaGVhZGVyczogeyAuLi5icmlkZ2VIZWFkZXJz'
+    'KHNlc3Npb24pLCAiWC1MaW1idXMtVG9rZW4iOiB0b2tlbiB9LAogICAgICAgIHJlc3BvbnNlVHlwZTogImpzb24iLCB0aW1l'
+    'b3V0OiAxODAwMCwKICAgICAgfSk7CiAgICAgIGlmICghY3VycmVudCgpKSByZXR1cm47CiAgICAgIGlmIChzdGF0dXMgPT09'
+    'IDQwMSkgewogICAgICAgIGludmFsaWRhdGVCcmlkZ2VUb2tlbihzZXNzaW9uLCB0b2tlbik7CiAgICAgICAgY29udGludWU7'
+    'CiAgICAgIH0KICAgICAgY29uc3QgcmVzcG9uc2UgPSByZXNwb25zZU9iamVjdChib2R5KTsKICAgICAgb25saW5lID0gc3Rh'
+    'dHVzID09PSAyMDAgJiYgcmVzcG9uc2U/Lm9rID09PSB0cnVlOwogICAgICBpZiAob25saW5lICYmIHJlc3BvbnNlLmNvbW1h'
+    'bmQpIHZvaWQgcnVuRGVza3RvcENvbW1hbmQoc2Vzc2lvbiwgZ2VuZXJhdGlvbiwgcmVzcG9uc2UuY29tbWFuZCk7CiAgICAg'
+    'IGJyZWFrOwogICAgfQogIH0gY2F0Y2ggewogICAgLy8gT2ZmbGluZSBpcyBub3JtYWwgd2hlbiBvbmx5IHRoZSBwbGF5ZXIg'
+    'aXMgb3Blbi4KICB9IGZpbmFsbHkgewogICAgaWYgKGN1cnJlbnQoKSkgewogICAgICBjb25zdCBkZWxheSA9IG9ubGluZSA/'
+    'IDI1MCA6IGNvbW1hbmRSZXRyeURlbGF5OwogICAgICBjb21tYW5kUmV0cnlEZWxheSA9IG9ubGluZSA/IDUwMDAgOiAxMDAw'
+    'MDsKICAgICAgc2NoZWR1bGVEZXNrdG9wUG9sbChkZWxheSwgZ2VuZXJhdGlvbik7CiAgICB9CiAgfQp9CgpmdW5jdGlvbiBy'
+    'ZXN0YXJ0RGVza3RvcFBvbGwoKSB7CiAgY2xlYXJUaW1lb3V0KGNvbW1hbmRQb2xsVGltZXIpOwogIGlmIChhY3RpdmVEZXNr'
+    'dG9wQ29tbWFuZCkgcmVsZWFzZURlc2t0b3BDb21tYW5kKGFjdGl2ZURlc2t0b3BDb21tYW5kKTsKICBicmlkZ2VTZXNzaW9u'
+    'ID0gbnVsbDsKICBjb21tYW5kUmV0cnlEZWxheSA9IDUwMDA7CiAgc2NoZWR1bGVEZXNrdG9wUG9sbCgwLCArK2NvbW1hbmRQ'
+    'b2xsR2VuZXJhdGlvbik7Cn0KCmFzeW5jIGZ1bmN0aW9uIG1lbnVSZXN1bHQodGFzaykgewogIGxldCB0aW1lcjsKICB0cnkg'
+    'ewogICAgY29uc3QgZGVhZGxpbmUgPSBuZXcgUHJvbWlzZSgocmVzb2x2ZSkgPT4gewogICAgICB0aW1lciA9IHNldFRpbWVv'
+    'dXQoKCkgPT4gcmVzb2x2ZShNRU5VX1BFTkRJTkdfVE9BU1QpLCAxMTAwMCk7CiAgICB9KTsKICAgIHJldHVybiB7IHRvYXN0'
+    'OiBhd2FpdCBQcm9taXNlLnJhY2UoW3Rhc2ssIGRlYWRsaW5lXSkgfTsKICB9IGZpbmFsbHkgewogICAgY2xlYXJUaW1lb3V0'
+    'KHRpbWVyKTsKICB9Cn0KCmFzeW5jIGZ1bmN0aW9uIGhhbmRsZU1lbnUoeyBtZW51SWQsIHRyYWNrIH0pIHsKICBpZiAoIW1l'
+    'bnVzLnNvbWUoKGl0ZW0pID0+IGl0ZW0uaWQgPT09IG1lbnVJZCkpIHJldHVybiB7fTsKICBjb25zdCBjb25maWcgPSBtb2Rl'
+    'bENvbmZpZygpOwogIGlmIChjb25maWc/LmVycm9yKSByZXR1cm4geyB0b2FzdDogY29uZmlnLmVycm9yIH07CiAgaWYgKCFj'
+    'b25maWcpIHJldHVybiB7IHRvYXN0OiBDT05GSUdfVE9BU1QgfTsKICBzd2l0Y2ggKG1lbnVJZCkgewogICAgY2FzZSAiYWlf'
+    'cmVjb21tZW5kX25leHQiOgogICAgY2FzZSAiYWlfcmVjb21tZW5kX2VuZCI6CiAgICAgIGlmICghbXVzaWNJbmZvKHRyYWNr'
+    'KS50aXRsZSkgcmV0dXJuIHsgdG9hc3Q6ICLor7flhYjpgInmi6nkuIDpppbmrYzmm7IiIH07CiAgICAgIGlmIChyZWNvbW1l'
+    'bmRpbmcpIHJldHVybiB7IHRvYXN0OiAi5bey5pyJIEFJIOaOqOiNkOS7u+WKoeato+WcqOi/m+ihjCIgfTsKICAgICAgc3Rh'
+    'cnRSZWNvbW1lbmRhdGlvbihjb25maWcsIHRyYWNrLCBtZW51SWQgPT09ICJhaV9yZWNvbW1lbmRfbmV4dCIgPyAibmV4dCIg'
+    'OiAiZW5kIik7CiAgICAgIHJldHVybiB7IHRvYXN0OiAi5q2j5Zyo5p+l5om+IEFJIOaOqOiNkOeahOebuOS8vOatjOabsuKA'
+    'piIgfTsKICAgIGNhc2UgImFpX3RyYW5zbGF0ZV9seXJpYyI6CiAgICBjYXNlICJhaV90cmFuc2xhdGVfYW5kX3NhdmUiOiB7'
+    'CiAgICAgIGNvbnN0IGV4cGxpY2l0U2F2ZSA9IG1lbnVJZCA9PT0gImFpX3RyYW5zbGF0ZV9hbmRfc2F2ZSI7CiAgICAgIHZv'
+    'aWQgcnVuQXN5bmNUYXNrKCJBSSDmrYzor43nv7vor5EiLCAoKSA9PiBtYW51YWxUcmFuc2xhdGlvbih0cmFjaywgY29uZmln'
+    'KSk7CiAgICAgIHJldHVybiB7IHRvYXN0OiBleHBsaWNpdFNhdmUgPyAi5q2j5Zyo57+76K+R5b2T5YmN5q2M5puy5bm25Zue'
+    '5Lyg5pKt5pS+5Zmo4oCmIiA6ICLmraPlnKjlpITnkIblvZPliY3mrYzmm7LnmoTmrYzor43nv7vor5HigKYiIH07CiAgICB9'
+    'CiAgICBjYXNlICJhaV9zb25nX2luc2lnaHQiOgogICAgICByZXR1cm4gbWVudVJlc3VsdChyZXBvcnRSZXN1bHQoIkFJIOat'
+    'jOabsuivhOS7tyIsICgpID0+IHNvbmdJbnNpZ2h0KHRyYWNrLCBjb25maWcpKSk7CiAgICBjYXNlICJhaV90ZXN0X2Nvbm5l'
+    'Y3Rpb24iOgogICAgICByZXR1cm4gbWVudVJlc3VsdChzdGFydENvbm5lY3Rpb25UZXN0KGNvbmZpZykpOwogICAgZGVmYXVs'
+    'dDoKICAgICAgcmV0dXJuIHt9OwogIH0KfQoKc3BsYXllci5yZWdpc3Rlcih7CiAgc291cmNlczogeyBbTFlSSUNfU09VUkNF'
+    'XTogeyBuYW1lOiAiQUkg5Y+M6K+t57+76K+R5q2M6K+NIiwgYWN0aW9uczogWyJtdXNpY1NlYXJjaCIsICJtdXNpY0x5cmlj'
+    'Il0gfSB9LAogIGV2ZW50czogWyJ0cmFja0NoYW5nZSIsICJseXJpY0NoYW5nZSJdLAogIGNvbnRyb2xzOiB0cnVlLAogIG1l'
+    'bnVzLAogIHNldHRpbmdzLAp9KTsKc3BsYXllci5vbigibWVudUNsaWNrIiwgaGFuZGxlTWVudSk7CnNwbGF5ZXIub24oIm11'
+    'c2ljU2VhcmNoIiwgc2VhcmNoQ2FjaGVkTHlyaWNzKTsKc3BsYXllci5vbigibXVzaWNMeXJpYyIsIHJlYWRDYWNoZWRMeXJp'
+    'Y3MpOwpzcGxheWVyLnBsYXllci5vbigidHJhY2tDaGFuZ2UiLCBoYW5kbGVUcmFja0NoYW5nZSk7CnNwbGF5ZXIucGxheWVy'
+    'Lm9uKCJseXJpY0NoYW5nZSIsIGhhbmRsZUx5cmljQ2hhbmdlKTsKc3BsYXllci5vblNldHRpbmdDaGFuZ2UoInRlc3RDb25u'
+    'ZWN0aW9uVHJpZ2dlciIsICgpID0+IHsgdm9pZCBzdGFydENvbm5lY3Rpb25UZXN0KG1vZGVsQ29uZmlnKCkpOyB9KTsKc3Bs'
+    'YXllci5vblNldHRpbmdDaGFuZ2UoImluc2lnaHROb3dUcmlnZ2VyIiwgKCkgPT4geyB2b2lkIHJlcG9ydFJlc3VsdCgiQUkg'
+    '5q2M5puy6K+E5Lu3IiwgaW5zaWdodEZvck5vd1BsYXlpbmcpOyB9KTsKc3BsYXllci5vblNldHRpbmdDaGFuZ2UoImxpbWJ1'
+    'c0JyaWRnZVBvcnQiLCByZXN0YXJ0RGVza3RvcFBvbGwpOwpzY2hlZHVsZURlc2t0b3BQb2xsKDEwMDAsIGNvbW1hbmRQb2xs'
+    'R2VuZXJhdGlvbik7CnNwbGF5ZXIubG9nLmluZm8oIkxpbWJ1c0x5cmljIEFJIOmfs+S5kOWKqeaJiyB2MS41LjEg5bey5Yid'
+    '5aeL5YyWIMK3IOaooeWei+mFjee9riIgKwogIChtb2RlbENvbmZpZygpPy5lbmRwb2ludCA/ICLlt7LlsLHnu6oiIDogIuac'
+    'quWwsee7qiIpKTsK'
 )
 _SPLAYER_AI_INSTALL_LOCK = threading.Lock()
 _SPLAYER_AI_INSTALL = {
@@ -11114,13 +11228,13 @@ def splayer_ai_current_track():
     return _splayer_ai_command_context()[1]
 
 
-def splayer_request_ai_command(action, force_refresh=True):
-    if action not in ('generate_review', 'translate_lyric'):
+def splayer_request_ai_command(action, force_refresh=True, payload=None):
+    if action not in ('generate_review', 'translate_lyric', 'play_song'):
         return {'ok': False, 'message': '不支持的 AI 请求。'}
     endpoint, _ = _splayer_ai_command_context()
     if endpoint is None:
         return {'ok': False, 'message': '提词器直连未开启。请先启用 SPlayer-Next 直连。'}
-    return endpoint.request_ai_command(action, force_refresh)
+    return endpoint.request_ai_command(action, force_refresh, payload=payload)
 
 
 def splayer_ai_command_status():
@@ -16851,8 +16965,349 @@ def _community_download(installed='', request_get=None):
     return _community_archive(fetch(item['url'], item['size']), item)
 
 
+_COMMUNITY_REC_PLATFORM_ALIASES = (
+    ('网易云音乐', ('网易云', 'cloudmusic', 'netease')),
+    ('QQ音乐', ('qq音乐', 'qqmusic')),
+    ('酷狗音乐', ('酷狗', 'kugou', 'kgmusic')),
+)
+_COMMUNITY_COVER_MAX_BYTES = 140 * 1024
+_COMMUNITY_COVER_DISK_LIMIT = 16 * 1024 * 1024
+_COMMUNITY_COVER_DOWNLOAD_LIMIT = 8 * 1024 * 1024
+
+
+def _hex_to_colorref(value):
+    text = str(value or '').strip()
+    if not re.fullmatch(r'#[0-9A-Fa-f]{6}', text):
+        return None
+    r = int(text[1:3], 16)
+    g = int(text[3:5], 16)
+    b = int(text[5:7], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def _apply_themed_window_frame(dialog, panel=None, pal=None):
+    """Best-effort Windows 11 DWM titlebar/border theming (no-op offscreen or non-Windows)."""
+    if os.name != 'nt' or dialog is None or _splayer_ai_windows_app() is None:
+        return False
+    try:
+        import ctypes
+        resolved = pal if isinstance(pal, dict) else _community_theme_palette(panel)
+        if not isinstance(resolved, dict):
+            return False
+        hwnd = int(dialog.winId())
+        if hwnd <= 0:
+            return False
+        api = _splayer_ai_load_win32()
+        dwm_set = getattr(api, 'dwm_set', None) if api is not None else None
+        if dwm_set is None:
+            dwm = ctypes.WinDLL('dwmapi', use_last_error=True)
+            dwm_set = dwm.DwmSetWindowAttribute
+            dwm_set.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32)
+            dwm_set.restype = ctypes.c_long
+
+        def _set_attr(attr, value):
+            val = ctypes.c_uint32(int(value))
+            return int(dwm_set(hwnd, int(attr), ctypes.byref(val), ctypes.sizeof(val)))
+
+        if _set_attr(20, 1) != 0:
+            _set_attr(19, 1)
+        for attr, key in ((35, 'bg'), (34, 'border'), (36, 'text')):
+            cref = _hex_to_colorref(resolved.get(key))
+            if cref is not None:
+                _set_attr(attr, cref)
+        return True
+    except Exception:
+        return False
+
+
+def _community_norm_rec_platform(raw, *, is_splayer_source=False):
+    if is_splayer_source:
+        mapped = _splayer_map_platform(raw)
+        return {'netease': '网易云音乐', 'qqmusic': 'QQ音乐', 'kugou': '酷狗音乐'}.get(mapped, '网易云音乐')
+    text = str(raw or '').casefold()
+    for platform, aliases in _COMMUNITY_REC_PLATFORM_ALIASES:
+        if any(alias in text for alias in aliases):
+            return platform
+    return '网易云音乐'
+
+
+def _community_track_key(panel, title, artist=''):
+    song = str(title or '').strip()
+    art = str(artist or '').strip()
+    if not song:
+        return ''
+    try:
+        fn = getattr(panel, '_track_identity', None)
+        if callable(fn):
+            key = str(fn(song, art) or '').strip()
+            if key:
+                return key
+    except Exception:
+        pass
+    return '%s|%s' % (_clean(song), _clean(art))
+
+
+def _community_encode_cover_obj_jpeg_b64(obj, size=240, max_bytes=_COMMUNITY_COVER_MAX_BYTES):
+    """Center-crop and JPEG-encode a QPixmap (GUI thread) or QImage (any thread)."""
+    if obj is None or obj.isNull():
+        return ''
+    try:
+        q = _qt()
+        Qt, Core = q['Qt'], q['QtCore']
+        w, h = int(obj.width()), int(obj.height())
+        if w <= 0 or h <= 0:
+            return ''
+        side = min(w, h)
+        cropped = obj.copy((w - side) // 2, (h - side) // 2, side, side)
+        scaled = cropped.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        for quality in (90, 82, 74, 66, 58, 50, 42, 34):
+            ba = Core.QByteArray()
+            buf = Core.QBuffer(ba)
+            if not buf.open(Core.QIODevice.WriteOnly):
+                return ''
+            try:
+                ok = scaled.save(buf, 'JPG', quality)
+            finally:
+                buf.close()
+            raw = bytes(ba)
+            if ok and raw and len(raw) <= max_bytes:
+                return base64.b64encode(raw).decode('ascii')
+    except Exception:
+        return ''
+    return ''
+
+
+def _community_encode_cover_bytes_jpeg_b64(raw, size=240, max_bytes=_COMMUNITY_COVER_MAX_BYTES):
+    if not raw or len(raw) > _COMMUNITY_COVER_DISK_LIMIT:
+        return ''
+    try:
+        img = _qt()['QtGui'].QImage.fromData(raw)
+        return _community_encode_cover_obj_jpeg_b64(img, size=size, max_bytes=max_bytes)
+    except Exception:
+        return ''
+
+
+def _community_valid_art_file(path):
+    if not path or not isinstance(path, str):
+        return ''
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return ''
+        size = os.path.getsize(path)
+        if 0 < size <= _COMMUNITY_COVER_DISK_LIMIT:
+            return path
+    except OSError:
+        return ''
+    return ''
+
+
+def _community_encode_cover_file_b64(path, size=240, max_bytes=_COMMUNITY_COVER_MAX_BYTES):
+    valid = _community_valid_art_file(path)
+    if not valid:
+        return ''
+    try:
+        with open(valid, 'rb') as fh:
+            raw = fh.read(_COMMUNITY_COVER_DISK_LIMIT + 1)
+        if len(raw) > _COMMUNITY_COVER_DISK_LIMIT:
+            return ''
+        return _community_encode_cover_bytes_jpeg_b64(raw, size=size, max_bytes=max_bytes)
+    except OSError:
+        return ''
+
+
+def _community_cached_art_file(track_key, album=''):
+    if not track_key:
+        return ''
+    cached_fn = _G.get('_h95f10f4_cached_art_path')
+    if not callable(cached_fn):
+        return ''
+    rel_key_fn = _G.get('_h95f10f4_release_cache_key')
+    candidates = []
+    if album and callable(rel_key_fn):
+        try:
+            rk = str(rel_key_fn(track_key, album) or '').strip()
+            if rk:
+                candidates.append(rk)
+        except Exception:
+            pass
+    if track_key not in candidates:
+        candidates.append(track_key)
+    for key in candidates:
+        try:
+            found = _community_valid_art_file(cached_fn(key))
+            if found:
+                return found
+        except Exception:
+            continue
+    return ''
+
+
+def _community_download_cover_bytes(url, max_bytes=_COMMUNITY_COVER_DOWNLOAD_LIMIT, timeout=5):
+    from urllib.parse import urljoin
+
+    target_url = str(url or '').strip()
+    if not target_url:
+        return b''
+    try:
+        http = _G.get('requests') or _http_session()
+        if http is None:
+            import requests as http
+        headers = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/'}
+        for hop in range(3):
+            if not _splayer_cover_target(target_url):
+                return b''
+            response = http.get(target_url, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
+            try:
+                status = int(getattr(response, 'status_code', 0) or 0)
+                if status in (301, 302, 303, 307, 308):
+                    location = (getattr(response, 'headers', None) or {}).get('Location')
+                    if hop == 2 or not location:
+                        return b''
+                    target_url = urljoin(target_url, location)
+                    continue
+                if status != 200:
+                    return b''
+                try:
+                    clen = int((getattr(response, 'headers', None) or {}).get('Content-Length') or 0)
+                except (TypeError, ValueError):
+                    clen = 0
+                if clen > max_bytes:
+                    return b''
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if chunk:
+                        if len(data) + len(chunk) > max_bytes:
+                            return b''
+                        data.extend(chunk)
+                return bytes(data)
+            finally:
+                if callable(getattr(response, 'close', None)):
+                    response.close()
+    except Exception:
+        return b''
+    return b''
+
+
+def _community_fetch_current_cover(panel, title='', artist='', album='', cover_url=''):
+    """Background-thread-safe current song cover lookup (cache -> cover_url -> host worker/providers)."""
+    clean_title = str(title or '').strip()
+    clean_artist = str(artist or '').strip()
+    clean_album = str(album or '').strip()
+    clean_url = str(cover_url or '').strip()
+    track_key = _community_track_key(panel, clean_title, clean_artist) if clean_title else ''
+
+    if not clean_album and track_key:
+        hint_fn = _G.get('_h95f10f4_cached_release_hint')
+        if callable(hint_fn):
+            try:
+                clean_album = str(hint_fn(track_key) or '').strip()
+            except Exception:
+                clean_album = ''
+
+    # 1. Persistent host disk art cache
+    cached = _community_cached_art_file(track_key, clean_album)
+    if cached:
+        b64 = _community_encode_cover_file_b64(cached)
+        if b64 or cached:
+            return {'cover_path': str(cached), 'cover_b64': b64}
+
+    # 2. Direct SPlayer / provided cover_url (strict SSRF + size bounded)
+    if not clean_url and clean_title:
+        info = _splayer_direct_cover_info(clean_title, clean_artist)
+        if isinstance(info, dict):
+            clean_url = str(info.get('cover_url') or '').strip()
+            if not clean_album:
+                clean_album = str(info.get('album') or '').strip()
+    if clean_url and _splayer_cover_target(clean_url):
+        raw = _community_download_cover_bytes(clean_url)
+        if raw:
+            b64 = _community_encode_cover_bytes_jpeg_b64(raw)
+            saved_path = ''
+            if b64 and track_key:
+                art_file_fn = _G.get('_h95f10f4_art_file_for_key')
+                save_art = _G.get('_h88_save_art_bytes')
+                rel_key_fn = _G.get('_h95f10f4_release_cache_key')
+                if callable(art_file_fn) and callable(save_art):
+                    try:
+                        cache_key = (str(rel_key_fn(track_key, clean_album) or track_key)
+                                     if clean_album and callable(rel_key_fn) else track_key)
+                        out_path = art_file_fn(cache_key)
+                        if out_path:
+                            saved_path = str(save_art(raw, out_path) or '')
+                    except Exception:
+                        saved_path = ''
+            if b64 or saved_path:
+                return {'cover_path': saved_path, 'cover_b64': b64}
+
+    # 3. Wait briefly if host art worker is actively fetching for this track
+    if track_key and callable(_G.get('_h95f10f4_cached_art_path')):
+        active_map = getattr(panel, '_h87_art_active', None)
+        if isinstance(active_map, dict) and str(track_key) in active_map:
+            hint_fn = _G.get('_h95f10f4_cached_release_hint')
+            for _ in range(10):
+                if getattr(panel, '_quitting', False):
+                    return {}
+                if not clean_album and callable(hint_fn):
+                    try:
+                        clean_album = str(hint_fn(track_key) or '').strip()
+                    except Exception:
+                        pass
+                cached = _community_cached_art_file(track_key, clean_album)
+                if cached:
+                    b64 = _community_encode_cover_file_b64(cached)
+                    return {'cover_path': str(cached), 'cover_b64': b64}
+                cur_active = getattr(panel, '_h87_art_active', None)
+                if not (isinstance(cur_active, dict) and str(track_key) in cur_active):
+                    break
+                time.sleep(0.2)
+            # One final check after worker finished
+            cached = _community_cached_art_file(track_key, clean_album)
+            if cached:
+                b64 = _community_encode_cover_file_b64(cached)
+                return {'cover_path': str(cached), 'cover_b64': b64}
+
+    # 4. Fallback to host NetEase / QQ cover providers if available
+    if clean_title and track_key and not getattr(panel, '_quitting', False):
+        art_file_fn = _G.get('_h95f10f4_art_file_for_key')
+        fetch_ne = _G.get('_h95f10f4_fetch_netease_art')
+        fetch_qq = _G.get('_h95f10f4_fetch_qq_art')
+        http = _G.get('requests')
+        if callable(art_file_fn) and http is not None and (callable(fetch_ne) or callable(fetch_qq)):
+            try:
+                rel_key_fn = _G.get('_h95f10f4_release_cache_key')
+                cache_key = (str(rel_key_fn(track_key, clean_album) or track_key)
+                             if clean_album and callable(rel_key_fn) else track_key)
+                out_path = art_file_fn(cache_key)
+                headers = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/'}
+                meta = getattr(panel, '_active_lyric_provider_meta', None)
+                preferred_id = str(meta.get('netease_song_id') or '').strip() if isinstance(meta, dict) else ''
+                found_path = ''
+                if out_path and callable(fetch_ne):
+                    try:
+                        p, _ = fetch_ne(http, clean_title, clean_artist, 0, headers, preferred_id, out_path, clean_album)
+                        found_path = _community_valid_art_file(p)
+                    except Exception:
+                        found_path = ''
+                if not found_path and out_path and callable(fetch_qq):
+                    try:
+                        p, _ = fetch_qq(http, clean_title, clean_artist, 0, headers, out_path, clean_album)
+                        found_path = _community_valid_art_file(p)
+                    except Exception:
+                        found_path = ''
+                if found_path:
+                    b64 = _community_encode_cover_file_b64(found_path)
+                    return {'cover_path': str(found_path), 'cover_b64': b64}
+            except Exception:
+                pass
+    return {}
+
+
 def _community_track(panel):
-    result = dict(title='', artist='', album='', platform='其他')
+    result = dict(title='', artist='', album='', platform='网易云音乐',
+                  cover_b64='', cover_path='', cover_url='', cover_pending=False)
+    from_splayer = False
+    splayer_cover_url = ''
+    duration_ms = 0
     try:
         player = panel.player_combo.currentText()
     except Exception:
@@ -16862,32 +17317,555 @@ def _community_track(panel):
         if bridge and (_splayer_enabled_fast() or player == SPLAYER_PLAYER_NAME):
             state = bridge.get_clock_snapshot() or {}
             if state.get('title') and not state.get('is_finished'):
-                return dict(title=str(state['title']), artist=str(state.get('artist') or ''),
-                            album=str(state.get('album') or ''), platform='SPlayer-Next')
+                result.update(
+                    title=str(state['title']),
+                    artist=str(state.get('artist') or ''),
+                    album=str(state.get('album') or ''),
+                    platform=_community_norm_rec_platform(state.get('track_source'), is_splayer_source=True),
+                )
+                splayer_cover_url = str(state.get('cover_url') or '').strip()
+                duration_ms = int(state.get('duration_ms') or 0)
+                from_splayer = True
     except Exception:
         pass
-    try:
-        state = panel.media_sync.snapshot() or {}
-        if state.get('media_title'):
-            result.update(title=str(state['media_title']), artist=str(state.get('media_artist') or ''),
-                          album=str(state.get('media_album') or state.get('album') or ''))
-            player = str(state.get('media_source') or '') + ' ' + player
-    except Exception:
-        pass
-    try:
-        if not result['title']:
-            for name, attr in (('title', '_loaded_song'), ('artist', '_loaded_artist'), ('album', '_loaded_album')):
-                result[name] = str(getattr(panel, attr, '') or '')
-        for platform, aliases in (
-                ('SPlayer-Next', ('splayer',)), ('网易云音乐', ('网易云', 'cloudmusic')),
-                ('QQ音乐', ('qq音乐', 'qqmusic')), ('酷狗音乐', ('酷狗', 'kugou')),
-                ('Spotify', ('spotify',)), ('Apple Music', ('apple music', 'applemusic'))):
-            if any(alias in player.casefold() for alias in aliases):
-                result['platform'] = platform
-                break
-    except Exception:
-        pass
+    if not from_splayer:
+        try:
+            state = panel.media_sync.snapshot() or {}
+            if state.get('media_title'):
+                result.update(title=str(state['media_title']), artist=str(state.get('media_artist') or ''),
+                              album=str(state.get('media_album') or state.get('album') or ''))
+                duration_ms = int(state.get('duration_ms') or 0)
+                player = str(state.get('media_source') or '') + ' ' + player
+        except Exception:
+            pass
+        try:
+            if not result['title']:
+                for name, attr in (('title', '_loaded_song'), ('artist', '_loaded_artist'), ('album', '_loaded_album')):
+                    result[name] = str(getattr(panel, attr, '') or '')
+            result['platform'] = _community_norm_rec_platform(player, is_splayer_source=False)
+        except Exception:
+            pass
+
+    track_key = _community_track_key(panel, result['title'], result['artist']) if result['title'] else ''
+
+    # Album enrichment when album is empty (non-SPlayer: release hint cache + provider meta)
+    if not result['album'] and track_key:
+        try:
+            hint_fn = _G.get('_h95f10f4_cached_release_hint')
+            if callable(hint_fn):
+                hint = str(hint_fn(track_key) or '').strip()
+                if hint:
+                    result['album'] = hint
+        except Exception:
+            pass
+    if not result['album'] and not from_splayer:
+        try:
+            meta = getattr(panel, '_active_lyric_provider_meta', None)
+            if isinstance(meta, dict):
+                for key in ('album_title', 'album_name', 'album'):
+                    val = str(meta.get(key) or '').strip()
+                    if val:
+                        result['album'] = val
+                        break
+        except Exception:
+            pass
+
+    # Automatic current song cover resolution (GUI-thread safe, zero blocking network I/O)
+    # Priority 1: In-memory vinyl QPixmap
+    if track_key:
+        try:
+            ambient = getattr(panel, 'h79_hero_ambient', None)
+            if ambient is not None:
+                pix = getattr(ambient, '_h87_cover', None)
+                cover_key = str(getattr(ambient, '_h87_cover_key', '') or '')
+                if pix is not None and not pix.isNull() and cover_key == track_key:
+                    b64 = _community_encode_cover_obj_jpeg_b64(pix)
+                    if b64:
+                        result['cover_b64'] = b64
+        except Exception:
+            pass
+
+    # Priority 2: Persistent host disk art cache
+    if not result['cover_b64'] and track_key:
+        try:
+            cached = _community_cached_art_file(track_key, result['album'])
+            if cached:
+                result['cover_path'] = str(cached)
+        except Exception:
+            pass
+
+    # Priority 3: Live SPlayer cover_url / pending vinyl art worker
+    if not result['cover_b64'] and not result['cover_path'] and result['title']:
+        try:
+            if splayer_cover_url and _splayer_cover_target(splayer_cover_url):
+                result['cover_url'] = splayer_cover_url
+                result['cover_pending'] = True
+            else:
+                request_art = _G.get('_h95f10f4_request_art')
+                if callable(request_art):
+                    result['cover_pending'] = True
+                    active_map = getattr(panel, '_h87_art_active', None)
+                    if not (isinstance(active_map, dict) and track_key and str(track_key) in active_map):
+                        request_art(panel, result['title'], result['artist'], duration_ms)
+        except Exception:
+            pass
+
     return result
+
+
+_COMMUNITY_PLAYER_ALIASES = (
+    ('SPlayer-Next', ('splayer-next', 'splayer')),
+    ('网易云音乐', ('网易云', 'cloudmusic', 'netease')),
+    ('QQ音乐', ('qq音乐', 'qqmusic')),
+    ('酷狗音乐', ('酷狗', 'kugou', 'kgmusic')),
+    ('Spotify', ('spotify',)),
+    ('Apple Music', ('apple music', 'applemusic')),
+)
+_STUDIO_PALETTE = dict(bg='#121D15', surface='#151D19', accent='#CDB47B', text='#F3EFE6')
+_CLASSIC_PALETTE = dict(bg='#100F12', surface='#17151A', accent='#B57D88', text='#F3ECE9')
+
+
+def _community_canonical_player(raw):
+    text = str(raw or '').strip().casefold()
+    if not text:
+        return ''
+    for canonical, aliases in _COMMUNITY_PLAYER_ALIASES:
+        if any(alias in text for alias in aliases):
+            return canonical
+    return ''
+
+
+def _community_active_player(panel):
+    try:
+        if _splayer_is_super_mode(panel):
+            return 'SPlayer-Next'
+    except Exception:
+        pass
+    try:
+        bridge = _SPLAYER.get('bridge')
+        if bridge is not None and bool(getattr(bridge, '_online', False)):
+            return 'SPlayer-Next'
+    except Exception:
+        pass
+    try:
+        media_sync = getattr(panel, 'media_sync', None)
+        state = media_sync.snapshot() if media_sync is not None and callable(getattr(media_sync, 'snapshot', None)) else {}
+        if isinstance(state, dict):
+            for field in ('media_source', 'player_liveness_process'):
+                found = _community_canonical_player(state.get(field))
+                if found:
+                    return found
+    except Exception:
+        pass
+    try:
+        combo = getattr(panel, 'player_combo', None)
+        if combo is not None and callable(getattr(combo, 'currentText', None)):
+            found = _community_canonical_player(combo.currentText())
+            if found:
+                return found
+    except Exception:
+        pass
+    try:
+        procs = [str(name or '').casefold() for name in (_feedback_process_names() or ())]
+        for canonical, needles in (
+                ('SPlayer-Next', ('splayer-next', 'splayer')),
+                ('网易云音乐', ('cloudmusic',)),
+                ('QQ音乐', ('qqmusic',)),
+                ('酷狗音乐', ('kugou', 'kgmusic')),
+                ('Spotify', ('spotify',)),
+                ('Apple Music', ('applemusic',))):
+            if any(any(needle in proc for needle in needles) for proc in procs):
+                return canonical
+    except Exception:
+        pass
+    return ''
+
+
+def _community_theme_palette(panel):
+    theme = _frontend_theme_id(getattr(panel, '_h87_frontend_theme', None))
+    if theme == 'custom':
+        custom = getattr(panel, '_ext_custom_palette', None)
+        if isinstance(custom, dict):
+            colors = _frontend_colors(custom)
+        else:
+            cached = getattr(panel, '_ext_frontend_colors', None)
+            colors = dict(cached) if isinstance(cached, dict) else _frontend_colors(_CUSTOM_PALETTE_DEFAULT)
+    elif theme == 'studio':
+        colors = _frontend_colors(_STUDIO_PALETTE)
+    elif theme == 'classic':
+        colors = _frontend_colors(_CLASSIC_PALETTE)
+        colors['rose'] = '#E3A7B3'
+        colors['light_ink'] = _palette_ink(_qt()['QtGui'].QColor('#E3A7B3'))
+    else:
+        colors = _frontend_colors(_STARLIGHT_PALETTE)
+    colors = dict(colors)
+    colors['theme'] = theme
+    return colors
+
+
+def _splayer_map_platform(hint):
+    raw = str(hint or '').strip().lower()
+    if not raw:
+        return ''
+    if any(token in raw for token in ('netease', '网易', 'cloudmusic')):
+        return 'netease'
+    if any(token in raw for token in ('qq', 'tencent')):
+        return 'qqmusic'
+    if any(token in raw for token in ('kugou', '酷狗', 'kgmusic')):
+        return 'kugou'
+    return ''
+
+
+def _splayer_mcp_config():
+    for path in _splayer_settings_candidates():
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, 'r', encoding='utf-8-sig') as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        mcp = data.get('mcp')
+        if isinstance(mcp, dict):
+            return {
+                'enabled': bool(mcp.get('enabled')),
+                'port': _splayer_as_port(mcp.get('port'), 14559),
+                'accessKey': str(mcp.get('accessKey') or '').strip(),
+            }
+    return None
+
+
+def _splayer_mcp_parse_body(raw_bytes, content_type=''):
+    text = raw_bytes.decode('utf-8', errors='replace').strip()
+    if not text:
+        return None
+    if ('text/event-stream' in str(content_type or '').lower()
+            or text.startswith('event:') or text.startswith('data:')):
+        last_obj = None
+        data_lines = []
+        for line in text.splitlines() + ['']:
+            stripped = line.strip()
+            if stripped.startswith('data:'):
+                data_lines.append(stripped[5:].strip())
+            elif not stripped and data_lines:
+                chunk = '\n'.join(data_lines).strip()
+                data_lines.clear()
+                if chunk and chunk != '[DONE]':
+                    try:
+                        obj = json.loads(chunk)
+                        if isinstance(obj, dict):
+                            if 'result' in obj or 'error' in obj:
+                                return obj
+                            last_obj = obj
+                    except Exception:
+                        pass
+        return last_obj
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _splayer_mcp_extract_tracks(result):
+    if not isinstance(result, dict) or result.get('isError'):
+        return []
+    candidates = []
+    structured = result.get('structuredContent')
+    if structured is not None:
+        candidates.append(structured)
+    for item in (result.get('content') or ()):
+        if isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str):
+            raw = item['text'].strip()
+            if raw:
+                try:
+                    candidates.append(json.loads(raw))
+                except Exception:
+                    pass
+    for node in candidates:
+        if isinstance(node, list):
+            tracks = [t for t in node if isinstance(t, dict)]
+            if tracks:
+                return tracks
+        elif isinstance(node, dict):
+            for container in (node, node.get('data')):
+                if isinstance(container, dict):
+                    for key in ('tracks', 'songs', 'list', 'items', 'results'):
+                        val = container.get(key)
+                        if isinstance(val, list):
+                            tracks = [t for t in val if isinstance(t, dict)]
+                            if tracks:
+                                return tracks
+    return []
+
+
+def _splayer_norm_text(value):
+    norm = unicodedata.normalize('NFKC', str(value or '')).lower()
+    return re.sub(r'[\W_]+', '', norm)
+
+
+def _splayer_track_artist_text(track):
+    artists = track.get('artists')
+    if isinstance(artists, list):
+        names = []
+        for item in artists:
+            name = item.get('name') if isinstance(item, dict) else item
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+        if names:
+            return ' / '.join(names)
+    for key in ('artist', 'singer'):
+        val = track.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ''
+
+
+def _splayer_score_track(track, wanted_title, wanted_artist):
+    from difflib import SequenceMatcher
+    w_title = _splayer_norm_text(wanted_title)
+    f_title = _splayer_norm_text(track.get('title') or track.get('name'))
+    if not w_title or not f_title:
+        return 0
+    score = 0
+    if w_title == f_title:
+        score += 30
+    elif min(len(w_title), len(f_title)) >= 2 and (w_title in f_title or f_title in w_title):
+        score += 16
+    else:
+        ratio = SequenceMatcher(None, w_title, f_title).ratio()
+        if ratio >= 0.55:
+            score += int(ratio * 14)
+        else:
+            return 0
+    w_artist_raw = str(wanted_artist or '').strip()
+    if w_artist_raw:
+        w_tokens = [_splayer_norm_text(p) for p in re.split(r'[/、;,，&]+', w_artist_raw) if _splayer_norm_text(p)]
+        f_artist_raw = _splayer_track_artist_text(track)
+        f_tokens = [_splayer_norm_text(p) for p in re.split(r'[/、;,，&]+', f_artist_raw) if _splayer_norm_text(p)]
+        f_joined = _splayer_norm_text(f_artist_raw)
+        if w_tokens and (f_tokens or f_joined):
+            if any(wt in f_tokens or wt in f_joined or any(ft in wt for ft in f_tokens if len(ft) >= 2)
+                   for wt in w_tokens):
+                score += 20
+            else:
+                aratio = SequenceMatcher(None, _splayer_norm_text(w_artist_raw), f_joined).ratio()
+                if aratio >= 0.5:
+                    score += int(aratio * 10)
+    return score
+
+
+def _splayer_mcp_play_song(title, artist='', platform_hint=''):
+    import http.client
+
+    clean_title = str(title or '').strip()
+    clean_artist = str(artist or '').strip()
+    if not clean_title:
+        return {'ok': False, 'error': '缺少歌曲名称'}
+    cfg = _splayer_mcp_config()
+    if not cfg:
+        return {'ok': False, 'error': '未找到 SPlayer MCP 配置'}
+    if not cfg.get('enabled'):
+        return {'ok': False, 'error': 'SPlayer MCP 服务未启用'}
+    port = cfg['port']
+    access_key = cfg.get('accessKey') or ''
+    session_id = ''
+    req_id = 0
+
+    def mcp_post(payload, expect_body=True):
+        nonlocal session_id
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=4.0)
+        try:
+            headers = {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json, text/event-stream',
+            }
+            if access_key:
+                headers['x-mcp-key'] = access_key
+            if session_id:
+                headers['mcp-session-id'] = session_id
+            body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+            conn.request('POST', '/mcp', body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read(2 * 1024 * 1024)
+            sid = resp.getheader('mcp-session-id')
+            if sid:
+                session_id = sid.strip()
+            if not expect_body:
+                return resp.status, None
+            parsed = _splayer_mcp_parse_body(raw, resp.getheader('Content-Type') or '')
+            return resp.status, parsed
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    try:
+        req_id += 1
+        status, init_resp = mcp_post({
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'method': 'initialize',
+            'params': {
+                'protocolVersion': '2024-11-05',
+                'capabilities': {},
+                'clientInfo': {'name': 'LimbusLyric', 'version': PROJECT_RELEASE_VERSION},
+            },
+        })
+        if status >= 400 or not isinstance(init_resp, dict) or init_resp.get('error'):
+            return {'ok': False, 'error': 'SPlayer MCP 初始化失败 (HTTP %d)' % status}
+        try:
+            mcp_post({'jsonrpc': '2.0', 'method': 'notifications/initialized'}, expect_body=False)
+        except Exception:
+            pass
+
+        mapped = _splayer_map_platform(platform_hint)
+        platforms = ([mapped] + [p for p in ('netease', 'qqmusic', 'kugou') if p != mapped]
+                     if mapped else ['netease', 'qqmusic', 'kugou'])
+        query = ('%s %s' % (clean_title, clean_artist)).strip()[:200]
+        best_track = None
+        best_score = 0
+        best_platform = platforms[0]
+        target_threshold = 45 if clean_artist else 28
+
+        for platform in platforms:
+            req_id += 1
+            st, resp = mcp_post({
+                'jsonrpc': '2.0',
+                'id': req_id,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'search_online_songs',
+                    'arguments': {'query': query, 'platform': platform, 'limit': 5},
+                },
+            })
+            if st >= 400 or not isinstance(resp, dict) or resp.get('error'):
+                continue
+            tracks = _splayer_mcp_extract_tracks(resp.get('result'))
+            for track in tracks:
+                score = _splayer_score_track(track, clean_title, clean_artist)
+                if score > best_score:
+                    best_score = score
+                    best_track = track
+                    best_platform = platform
+            if best_track is not None and best_score >= target_threshold:
+                break
+
+        if best_track is None or best_score < 10:
+            return {'ok': False, 'error': '未在 SPlayer MCP 搜索到匹配曲目'}
+
+        req_id += 1
+        st, play_resp = mcp_post({
+            'jsonrpc': '2.0',
+            'id': req_id,
+            'method': 'tools/call',
+            'params': {
+                'name': 'play_track',
+                'arguments': {'track': best_track},
+            },
+        })
+        if (st >= 400 or not isinstance(play_resp, dict) or play_resp.get('error')
+                or (isinstance(play_resp.get('result'), dict) and play_resp['result'].get('isError'))):
+            return {'ok': False, 'error': 'SPlayer MCP 播放曲目失败'}
+
+        summary = {
+            'title': str(best_track.get('title') or best_track.get('name') or clean_title),
+            'artist': _splayer_track_artist_text(best_track) or clean_artist,
+            'source': str(best_track.get('source') or best_platform),
+        }
+        return {'ok': True, 'via': 'splayer-mcp', 'player': 'SPlayer-Next', 'track': summary}
+    except Exception as exc:
+        return {'ok': False, 'error': 'SPlayer MCP 连接失败：%s' % exc}
+
+
+def _community_play_in_splayer(panel, title, artist='', platform_hint=''):
+    clean_title = str(title or '').strip()
+    clean_artist = str(artist or '').strip()
+    clean_platform = str(platform_hint or '').strip()
+    if not clean_title:
+        return {'ok': False, 'error': '缺少歌曲名称'}
+
+    bridge_error = ''
+    try:
+        endpoint, _ = _splayer_ai_command_context()
+        if endpoint is not None and endpoint.ai_command_status().get('online'):
+            payload = {
+                'title': clean_title[:200],
+                'artist': clean_artist[:200],
+                'platform': _splayer_map_platform(clean_platform),
+            }
+            req = splayer_request_ai_command('play_song', force_refresh=False, payload=payload)
+            if req.get('ok') and req.get('id'):
+                cmd_id = req['id']
+                done = endpoint.wait_ai_command(cmd_id, timeout=6.0)
+                if done and done.get('status') == 'done' and done.get('ok'):
+                    track = done.get('track') if isinstance(done.get('track'), dict) else {
+                        'title': done.get('trackTitle') or clean_title,
+                        'artist': clean_artist,
+                        'source': payload['platform'] or 'splayer',
+                    }
+                    return {
+                        'ok': True,
+                        'via': 'splayer-bridge',
+                        'player': 'SPlayer-Next',
+                        'track': track,
+                        'message': str(done.get('message') or ''),
+                    }
+                if done and done.get('status') == 'pending':
+                    endpoint.cancel_pending_ai_command(cmd_id)
+                bridge_error = str((done or {}).get('error') or (done or {}).get('message') or 'SPlayer 直连播放超时')
+            else:
+                bridge_error = str(req.get('message') or 'SPlayer 直连暂不可用')
+    except Exception as exc:
+        bridge_error = str(exc)
+
+    mcp_res = _splayer_mcp_play_song(clean_title, clean_artist, platform_hint=clean_platform)
+    if isinstance(mcp_res, dict) and mcp_res.get('ok'):
+        return mcp_res
+
+    mcp_error = str((mcp_res or {}).get('error') or '') if isinstance(mcp_res, dict) else ''
+    reason = '；'.join(part for part in (bridge_error, mcp_error) if part) or '未检测到可用的 SPlayer-Next 播放通道'
+    return {'ok': False, 'error': reason}
+
+
+def _community_cta_qss(object_name, pal, *, min_height=38, pad='7px 20px', radius=11, font_size=14):
+    colors = dict(pal) if isinstance(pal, dict) else _frontend_colors(_STARLIGHT_PALETTE)
+    colors.update(
+        name=object_name,
+        min_height=int(min_height),
+        pad=pad,
+        radius=int(radius),
+        font_size=int(font_size),
+    )
+    return """
+QPushButton#%(name)s {
+    background: %(accent)s;
+    color: %(ink)s;
+    border: 1px solid %(rose)s;
+    border-radius: %(radius)dpx;
+    min-height: %(min_height)dpx;
+    padding: %(pad)s;
+    font-size: %(font_size)dpx;
+    font-weight: 700;
+}
+QPushButton#%(name)s:hover {
+    background: %(rose)s;
+    color: %(light_ink)s;
+    border-color: %(text)s;
+}
+QPushButton#%(name)s:pressed {
+    background: %(pressed)s;
+    color: %(dark_ink)s;
+}
+QPushButton#%(name)s:disabled {
+    background: %(field)s;
+    color: %(faint)s;
+    border-color: %(track)s;
+}
+""" % colors
 
 
 class _CommunityManager:
@@ -16896,10 +17874,13 @@ class _CommunityManager:
         self.panel = panel
         self.root = Path(_config_root()) / 'plugins' / 'community'
         self.backup = self.root.with_name('.community-previous')
-        self.module = self.button = self.status = None
+        self.module = self.button = self.top_button = self.status = self.card = None
         self.version = ''
         self.busy = False
+        self._open_after_install = False
+        self._install_prompt_dialog = None
         self._card()
+        self._install_top_entry()
         try:
             self._check_paths()
             if (self.root / 'community_plugin.py').is_file():
@@ -16929,6 +17910,7 @@ class _CommunityManager:
             return
         card = W.QFrame()
         card.setObjectName('settingsCard')
+        self.card = card
         box = W.QVBoxLayout(card)
         title = W.QLabel('扩展插件 · 巴士乐友广场（可选）')
         title.setObjectName('cardTitle')
@@ -16947,9 +17929,268 @@ class _CommunityManager:
             row.addWidget(button)
             self.buttons.append(button)
         row.addStretch()
+
+        ann_row = W.QHBoxLayout()
+        _, suppressed = _release_announcement_prefs()
+        ann_check = W.QCheckBox('每次更新后弹出版本公告', card)
+        ann_check.setObjectName('extAnnouncementEnabledCheck')
+        ann_check.setChecked(not suppressed)
+        ann_check.toggled.connect(_safe_slot(
+            lambda checked: _save_release_announcement_prefs(suppress=not bool(checked))))
+        ann_btn = W.QPushButton(f'查看 v{PROJECT_RELEASE_VERSION} 更新公告', card)
+        ann_btn.setObjectName('extAnnouncementViewBtn')
+        ann_btn.setCursor(_qt()['Qt'].PointingHandCursor)
+        ann_btn.clicked.connect(_safe_slot(lambda: _show_release_announcement_dialog(self.panel, force=True)))
+        ann_row.addWidget(ann_check)
+        ann_row.addStretch()
+        ann_row.addWidget(ann_btn)
+        box.addLayout(ann_row)
+        self.panel._ext_announcement_check = ann_check
+        self.panel._ext_announcement_btn = ann_btn
+
         layout.insertWidget(index + 1, card)
 
+    def _sync_top_nav_height(self):
+        try:
+            W = _qt()['QtWidgets']
+            nav = getattr(self.panel, 'top_nav', None)
+            if nav is None and hasattr(self.panel, 'findChild'):
+                nav = self.panel.findChild(W.QFrame, 'topNav')
+            if nav is None or self.top_button is None:
+                return
+            scale = max(0.85, min(2.0, float(getattr(self.panel, '_h12_ui_scale_pct', 100) or 100) / 100.0))
+            min_h = max(50, int(round(50 * scale)))
+            max_h = max(min_h + 12, int(round(62 * scale)))
+            if nav.minimumHeight() < min_h:
+                nav.setMinimumHeight(min_h)
+            if nav.maximumHeight() < min_h:
+                nav.setMaximumHeight(max_h)
+        except Exception:
+            pass
+
+    def _install_top_entry(self):
+        try:
+            q = _qt()
+            W = q['QtWidgets']
+            nav = getattr(self.panel, 'top_nav', None)
+            if nav is None and hasattr(self.panel, 'findChild'):
+                nav = self.panel.findChild(W.QFrame, 'topNav')
+            nav_layout = getattr(self.panel, 'top_nav_layout', None)
+            if nav_layout is None and nav is not None:
+                nav_layout = nav.layout()
+            if not isinstance(nav_layout, W.QBoxLayout):
+                return
+            existing = getattr(self.panel, '_ext_community_top_btn', None)
+            if existing is not None:
+                try:
+                    existing.clicked.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+                self.top_button = existing
+            else:
+                btn = W.QPushButton('✦ 巴士乐友广场 · 获取插件', nav if nav is not None else self.panel)
+                btn.setObjectName('extCommunityTopBtn')
+                btn.setAutoDefault(False)
+                btn.setCursor(q['Qt'].PointingHandCursor)
+                btn.setToolTip('发现同好神曲、自动附带专辑封面推歌、当前播放器无缝一键收听')
+                nav_layout.addWidget(btn)
+                self.top_button = btn
+                self.panel._ext_community_top_btn = btn
+            self.top_button.clicked.connect(_safe_slot(self._on_top_entry_clicked))
+            self._sync_top_nav_height()
+            self.refresh_theme()
+            self._refresh_top_entry()
+        except Exception as exc:
+            log('初始化顶部乐友广场入口失败', exc=exc)
+
+    def _refresh_top_entry(self):
+        btn = self.top_button
+        if btn is None:
+            return
+        try:
+            if self.busy:
+                btn.setText('正在安装乐友广场…')
+                btn.setEnabled(False)
+            elif self.module:
+                btn.setText('✦ 巴士乐友广场')
+                btn.setEnabled(True)
+            else:
+                btn.setText('✦ 巴士乐友广场 · 获取插件')
+                btn.setEnabled(True)
+        except RuntimeError:
+            self.top_button = None
+
+    def refresh_theme(self, pal=None):
+        colors = pal if isinstance(pal, dict) else _community_theme_palette(self.panel)
+        if self.top_button is not None:
+            try:
+                self.top_button.setStyleSheet(_community_cta_qss(
+                    'extCommunityTopBtn', colors, min_height=38, pad='7px 20px', radius=11, font_size=14))
+                self._sync_top_nav_height()
+            except RuntimeError:
+                self.top_button = None
+        if self.button is not None:
+            try:
+                self.button.setStyleSheet(_community_cta_qss(
+                    'extCommunityEntryBtn', colors, min_height=36, pad='6px 18px', radius=10, font_size=14))
+            except RuntimeError:
+                self.button = None
+
+    def _jump_to_settings_card(self):
+        try:
+            tabs = getattr(self.panel, 'main_tabs', None)
+            card = self.card
+            if tabs is None or card is None:
+                return
+            for i in range(tabs.count()):
+                page = tabs.widget(i)
+                if page is not None and (page is card or page.isAncestorOf(card)):
+                    tabs.setCurrentIndex(i)
+                    break
+        except Exception:
+            pass
+
+    def _show_install_prompt(self):
+        existing = self._install_prompt_dialog
+        if existing is not None:
+            try:
+                if existing.isVisible():
+                    existing.raise_()
+                    existing.activateWindow()
+                    return existing
+            except RuntimeError:
+                self._install_prompt_dialog = None
+        q = _qt()
+        W, Qt = q['QtWidgets'], q['Qt']
+        pal = _community_theme_palette(self.panel)
+        dlg = W.QDialog(self.panel)
+        dlg.setObjectName('extCommunityInstallPromptDialog')
+        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+        dlg.setWindowTitle('巴士乐友广场 · 获取可选插件')
+        dlg.setAttribute(Qt.WA_DeleteOnClose, True)
+        dlg.setMinimumWidth(460)
+        dlg.setStyleSheet("""
+            QDialog#extCommunityInstallPromptDialog {
+                background: %(bg)s; color: %(text)s;
+                font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+            }
+            QDialog#extCommunityInstallPromptDialog QFrame#promptCard {
+                background: %(surface)s; border: 1px solid %(border)s; border-radius: 12px;
+            }
+            QDialog#extCommunityInstallPromptDialog QLabel {
+                background: transparent; color: %(text)s;
+                font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+            }
+            QDialog#extCommunityInstallPromptDialog QLabel#promptTitle {
+                font-size: 17px; font-weight: 700; color: %(text)s;
+            }
+            QDialog#extCommunityInstallPromptDialog QLabel#promptSub {
+                font-size: 13px; color: %(rose)s;
+            }
+            QDialog#extCommunityInstallPromptDialog QLabel#promptBody {
+                font-size: 13px; color: %(muted)s;
+            }
+            QDialog#extCommunityInstallPromptDialog QPushButton {
+                background: %(button)s; color: %(text)s; border: 1px solid %(border)s;
+                border-radius: 9px; padding: 7px 14px; font-size: 13px; font-weight: 600;
+                font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+            }
+            QDialog#extCommunityInstallPromptDialog QPushButton:hover {
+                background: %(hover)s; border-color: %(accent)s;
+            }
+            QDialog#extCommunityInstallPromptDialog QPushButton#promptPrimary {
+                background: %(accent)s; color: %(ink)s; border: 1px solid %(rose)s;
+                font-size: 14px; font-weight: 700; padding: 8px 18px;
+            }
+            QDialog#extCommunityInstallPromptDialog QPushButton#promptPrimary:hover {
+                background: %(rose)s; color: %(light_ink)s;
+            }
+        """ % pal)
+        root = W.QVBoxLayout(dlg)
+        root.setContentsMargins(18, 18, 18, 16)
+        root.setSpacing(12)
+        card = W.QFrame(dlg)
+        card.setObjectName('promptCard')
+        cbox = W.QVBoxLayout(card)
+        cbox.setContentsMargins(16, 14, 16, 14)
+        cbox.setSpacing(8)
+        title = W.QLabel('✦ 巴士乐友广场（独立可选插件）', card)
+        title.setObjectName('promptTitle')
+        title.setTextFormat(Qt.PlainText)
+        sub = W.QLabel('发现同好神曲 · 自动读封面 · 当前播放器无缝一键收听', card)
+        sub.setObjectName('promptSub')
+        sub.setTextFormat(Qt.PlainText)
+        sub.setWordWrap(True)
+        body = W.QLabel(
+            '乐友广场采用纯插件化零打扰设计：未安装时不会产生任何后台社区请求，不影响听歌。\n'
+            '点击下方按钮将从官网（aiwuxian.cc）校验 SHA-256 并自动安装打开，随时可在「高级」设置页卸载。',
+            card,
+        )
+        body.setObjectName('promptBody')
+        body.setTextFormat(Qt.PlainText)
+        body.setWordWrap(True)
+        cbox.addWidget(title)
+        cbox.addWidget(sub)
+        cbox.addWidget(body)
+        root.addWidget(card)
+
+        row = W.QHBoxLayout()
+        row.setSpacing(8)
+        go_settings = W.QPushButton('前往设置页', dlg)
+        go_settings.setCursor(Qt.PointingHandCursor)
+        later = W.QPushButton('暂不安装', dlg)
+        later.setCursor(Qt.PointingHandCursor)
+        install_btn = W.QPushButton('✦ 一键安装并打开乐友广场', dlg)
+        install_btn.setObjectName('promptPrimary')
+        install_btn.setCursor(Qt.PointingHandCursor)
+        row.addWidget(go_settings)
+        row.addStretch()
+        row.addWidget(later)
+        row.addWidget(install_btn)
+        root.addLayout(row)
+
+        def cleanup():
+            if self._install_prompt_dialog is dlg:
+                self._install_prompt_dialog = None
+
+        dlg.destroyed.connect(cleanup)
+        later.clicked.connect(_safe_slot(lambda: dlg.reject()))
+
+        def open_settings():
+            dlg.accept()
+            self._jump_to_settings_card()
+
+        def start_install():
+            dlg.accept()
+            self.install_and_open()
+
+        go_settings.clicked.connect(_safe_slot(open_settings))
+        install_btn.clicked.connect(_safe_slot(start_install))
+        _apply_themed_window_frame(dlg, self.panel, pal)
+        self._install_prompt_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
+    def _on_top_entry_clicked(self):
+        if self.busy:
+            return
+        if self.module:
+            self.open()
+            return
+        self._show_install_prompt()
+
+    def install_and_open(self):
+        if self.module:
+            self.open()
+            return
+        self._open_after_install = True
+        if not self.busy:
+            self.download()
+
     def _status(self, detail=''):
+        self._refresh_top_entry()
         if self.status is None:
             return
         active = bool(self.module)
@@ -16968,9 +18209,12 @@ class _CommunityManager:
         if row is None:
             raise RuntimeError('找不到底部操作栏')
         q = _qt()
-        self.button = q['QtWidgets'].QPushButton('🎵 乐友广场')
+        self.button = q['QtWidgets'].QPushButton('✦ 巴士乐友广场')
         self.button.setObjectName('extCommunityEntryBtn')
         self.button.setCursor(q['Qt'].PointingHandCursor)
+        self.button.setStyleSheet(_community_cta_qss(
+            'extCommunityEntryBtn', _community_theme_palette(self.panel),
+            min_height=36, pad='6px 18px', radius=10, font_size=14))
         self.button.clicked.connect(_safe_slot(callback))
         row.insertWidget(index, self.button)
         self.panel._ext_community_btn = self.button
@@ -17001,7 +18245,13 @@ class _CommunityManager:
         try:
             module.install(dict(api_base=PROJECT_COMMUNITY_API_BASE, config_dir=str(self.root),
                                 qt=dict(_qt()), get_current_track=lambda: _community_track(self.panel),
-                                add_entry_button=self.add_entry, remove_entry_button=self.remove_entry))
+                                add_entry_button=self.add_entry, remove_entry_button=self.remove_entry,
+                                get_active_player=lambda: _community_active_player(self.panel),
+                                get_theme_palette=lambda: _community_theme_palette(self.panel),
+                                play_in_splayer=lambda title, artist='', platform='': _community_play_in_splayer(
+                                    self.panel, title, artist, platform),
+                                fetch_current_cover=lambda title='', artist='', album='', cover_url='':
+                                    _community_fetch_current_cover(self.panel, title, artist, album, cover_url)))
             self.version = metadata['version']
         except Exception:
             self._unload()
@@ -17070,6 +18320,7 @@ class _CommunityManager:
     def uninstall(self):
         if self.busy:
             return
+        self._open_after_install = False
         self._unload()
         try:
             self._check_paths()
@@ -17102,11 +18353,17 @@ class _CommunityManager:
             timer.stop()
             timer.deleteLater()
             self.busy = False
+            should_open = bool(self._open_after_install)
+            self._open_after_install = False
             if files is None:
                 self._status(message or '已是最新版本')
+                if should_open and self.module:
+                    self.open()
                 return
             try:
                 self._activate(files)
+                if should_open and self.module:
+                    self.open()
             except Exception as exc:
                 log('安装可选插件失败', exc=exc)
                 self._status('安装失败，请检查目录权限和插件版本')
@@ -19945,6 +21202,12 @@ def _patch_frontend_theme_and_shell(module_globals):
         combo = getattr(panel, 'h87_frontend_combo', None)
         if combo is not None:
             combo.setToolTip('调整控制面板与唱片区配色，不改变桌面歌词。')
+        mgr = getattr(panel, '_ext_community_manager', None)
+        if mgr is not None and hasattr(mgr, 'refresh_theme'):
+            try:
+                mgr.refresh_theme()
+            except Exception:
+                pass
 
     def studio_only(original):
         @functools.wraps(original)
@@ -19986,9 +21249,16 @@ def _patch_frontend_theme_and_shell(module_globals):
         scale = g.get('_r3_scale_stylesheet')
         if callable(scale):
             css = scale(css, float(getattr(panel, '_h12_ui_scale_pct', 100) or 100) / 100.)
-        paint_colors(panel, _frontend_colors(palette))
+        colors = _frontend_colors(palette)
+        paint_colors(panel, colors)
         if panel.styleSheet() != css:
             panel.setStyleSheet(css)
+        mgr = getattr(panel, '_ext_community_manager', None)
+        if mgr is not None and hasattr(mgr, 'refresh_theme'):
+            try:
+                mgr.refresh_theme(colors)
+            except Exception:
+                pass
 
     def apply(panel, theme=None, save=False):
         selected = initializing.get(id(panel)) or _frontend_theme_id(theme if theme is not None else theme_of(panel))
@@ -20506,6 +21776,19 @@ def _patch_screenshot_auto_hide(module_globals):
 
 
 PROJECT_RELEASE_VERSION = '2.0.0'
+PROJECT_RELEASE_ANNOUNCEMENT = dict(
+    version=PROJECT_RELEASE_VERSION,
+    badge='v2.0.0 重磅更新公告',
+    title='巴士乐友广场插件现已上线！',
+    subtitle='发现同好神曲 · 自动读封面 · 无缝切歌 · 荣耀头衔 · 全程可选零打扰',
+    highlights=[
+        ('🧩 纯插件化 · 零打扰设计', '乐友广场为独立可选插件，不下载则主程序界面与之前完全一致，无任何后台社区请求。'),
+        ('🎵 一键推歌 · 自动读专辑封面', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐三大平台；发帖自动填入当前在听曲目与专辑封面，仅无封面时才需手动上传。'),
+        ('▶ 当前播放器无缝一键收听', '支持 SPlayer-Next 超级模式直接切歌播放，以及网易云/QQ音乐/酷狗桌面端原生直达，不再动不动弹网页。'),
+        ('💬 卡片内联评论 · 周/月榜与头衔', '点击评论在推歌卡片内直接展开互动；每周/每月自动结算热推榜单并颁发专属头衔，支持自定义圆形头像。'),
+        ('🎨 主题色板与窗口边框深度同步', '乐友广场窗口与标题栏自动跟随你的主程序主题色板，视觉浑然一体。'),
+    ],
+)
 PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'
 PROJECT_COMMUNITY_API_BASE = 'https://aiwuxian.cc/app/api/community'
 PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
@@ -20513,6 +21796,309 @@ PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
 PROJECT_FEEDBACK_API_URL = 'https://aiwuxian.cc/app/api/feedback'
 PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'
+
+
+def _release_announcement_prefs():
+    try:
+        raw = _load_raw_settings().get('release_announcement')
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict):
+        return '', False
+    return str(raw.get('last_seen_version') or '').strip(), bool(raw.get('suppress', False))
+
+
+def _save_release_announcement_prefs(last_seen_version=None, suppress=None):
+    cur_seen, cur_suppress = _release_announcement_prefs()
+    payload = {
+        'last_seen_version': cur_seen if last_seen_version is None else str(last_seen_version or '').strip(),
+        'suppress': cur_suppress if suppress is None else bool(suppress),
+    }
+    try:
+        save_ext_settings({'release_announcement': payload})
+    except Exception as exc:
+        log('版本更新公告偏好保存失败', exc=exc)
+    return payload['last_seen_version'], payload['suppress']
+
+
+def _should_show_release_announcement(version=None):
+    target = str(PROJECT_RELEASE_VERSION if version is None else version).strip()
+    if not target:
+        return False
+    last_seen, suppress = _release_announcement_prefs()
+    return (not suppress) and (last_seen != target)
+
+
+def _sync_release_announcement_checkbox(panel, suppress):
+    check = getattr(panel, '_ext_announcement_check', None)
+    if check is None:
+        return
+    try:
+        blocked = check.blockSignals(True)
+        try:
+            check.setChecked(not bool(suppress))
+        finally:
+            check.blockSignals(blocked)
+    except RuntimeError:
+        panel._ext_announcement_check = None
+
+
+def _show_release_announcement_dialog(panel, force=False):
+    existing = getattr(panel, '_ext_announcement_dialog', None)
+    if existing is not None:
+        try:
+            if existing.isVisible():
+                existing.raise_()
+                existing.activateWindow()
+                return existing
+        except RuntimeError:
+            panel._ext_announcement_dialog = None
+    ann = PROJECT_RELEASE_ANNOUNCEMENT
+    version = str(ann.get('version') or PROJECT_RELEASE_VERSION).strip()
+    if not force and not _should_show_release_announcement(version):
+        return None
+    q = _qt()
+    W, Qt = q['QtWidgets'], q['Qt']
+    pal = _community_theme_palette(panel)
+    _, suppressed = _release_announcement_prefs()
+    dlg = W.QDialog(panel)
+    dlg.setObjectName('extReleaseAnnouncementDialog')
+    dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+    dlg.setWindowTitle(f'{ann.get("badge") or ("v" + version + " 更新公告")} · LimbusLyric')
+    dlg.setAttribute(Qt.WA_DeleteOnClose, True)
+    dlg.setMinimumSize(560, 480)
+    dlg.resize(640, 650)
+    dlg.setStyleSheet("""
+        QDialog#extReleaseAnnouncementDialog {
+            background: %(bg)s; color: %(text)s;
+            font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel {
+            background: transparent; color: %(text)s;
+            font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel#annBadge {
+            background: %(button)s; color: %(rose)s; border: 1px solid %(accent)s;
+            border-radius: 9px; padding: 3px 12px; font-size: 12px; font-weight: 700;
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel#annTitle {
+            font-size: 20px; font-weight: 700; color: %(text)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel#annSubtitle {
+            font-size: 13px; color: %(rose)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QScrollArea,
+        QDialog#extReleaseAnnouncementDialog QWidget#annViewport,
+        QDialog#extReleaseAnnouncementDialog QWidget#annBody {
+            background: transparent; border: none;
+        }
+        QDialog#extReleaseAnnouncementDialog QFrame#annCard {
+            background: %(surface)s; border: 1px solid %(border)s; border-radius: 12px;
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel#annCardHeading {
+            font-size: 14px; font-weight: 700; color: %(rose)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QLabel#annCardText {
+            font-size: 13px; color: %(text)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QCheckBox {
+            color: %(muted)s; font-size: 12px; spacing: 8px; background: transparent;
+            font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+        }
+        QDialog#extReleaseAnnouncementDialog QCheckBox::indicator {
+            width: 16px; height: 16px; border-radius: 4px;
+            background: %(field)s; border: 1px solid %(border)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QCheckBox::indicator:hover {
+            border-color: %(accent)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QCheckBox::indicator:checked {
+            background: %(accent)s; border-color: %(rose)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QScrollBar:vertical {
+            width: 6px; background: transparent; margin: 0;
+        }
+        QDialog#extReleaseAnnouncementDialog QScrollBar::handle:vertical {
+            background: %(thumb)s; border-radius: 3px; min-height: 28px;
+        }
+        QDialog#extReleaseAnnouncementDialog QScrollBar::handle:vertical:hover {
+            background: %(accent)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QScrollBar::add-line:vertical,
+        QDialog#extReleaseAnnouncementDialog QScrollBar::sub-line:vertical { height: 0; }
+        QDialog#extReleaseAnnouncementDialog QScrollBar::add-page:vertical,
+        QDialog#extReleaseAnnouncementDialog QScrollBar::sub-page:vertical { background: transparent; }
+        QDialog#extReleaseAnnouncementDialog QPushButton {
+            background: %(button)s; color: %(text)s; border: 1px solid %(border)s;
+            border-radius: 9px; padding: 7px 16px; font-size: 13px; font-weight: 600;
+            font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei";
+        }
+        QDialog#extReleaseAnnouncementDialog QPushButton:hover {
+            background: %(hover)s; border-color: %(accent)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QPushButton#extAnnouncementCommunityBtn {
+            background: %(accent)s; color: %(ink)s; border: 1px solid %(rose)s;
+            border-radius: 10px; padding: 8px 18px; font-size: 14px; font-weight: 700;
+        }
+        QDialog#extReleaseAnnouncementDialog QPushButton#extAnnouncementCommunityBtn:hover {
+            background: %(rose)s; color: %(light_ink)s; border-color: %(text)s;
+        }
+        QDialog#extReleaseAnnouncementDialog QPushButton#extAnnouncementCommunityBtn:pressed {
+            background: %(pressed)s; color: %(dark_ink)s;
+        }
+    """ % pal)
+
+    root = W.QVBoxLayout(dlg)
+    root.setContentsMargins(20, 18, 20, 16)
+    root.setSpacing(12)
+
+    badge_row = W.QHBoxLayout()
+    badge = W.QLabel(str(ann.get('badge') or f'v{version} 更新公告'), dlg)
+    badge.setObjectName('annBadge')
+    badge.setTextFormat(Qt.PlainText)
+    badge_row.addWidget(badge)
+    badge_row.addStretch()
+    root.addLayout(badge_row)
+
+    title = W.QLabel(str(ann.get('title') or ''), dlg)
+    title.setObjectName('annTitle')
+    title.setTextFormat(Qt.PlainText)
+    title.setWordWrap(True)
+    root.addWidget(title)
+
+    subtitle = W.QLabel(str(ann.get('subtitle') or ''), dlg)
+    subtitle.setObjectName('annSubtitle')
+    subtitle.setTextFormat(Qt.PlainText)
+    subtitle.setWordWrap(True)
+    root.addWidget(subtitle)
+
+    scroll = W.QScrollArea(dlg)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(W.QFrame.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    scroll.viewport().setObjectName('annViewport')
+    body = W.QWidget(scroll)
+    body.setObjectName('annBody')
+    col = W.QVBoxLayout(body)
+    col.setContentsMargins(0, 2, 6, 2)
+    col.setSpacing(9)
+    for heading, desc in (ann.get('highlights') or ()):
+        card = W.QFrame(body)
+        card.setObjectName('annCard')
+        cbox = W.QVBoxLayout(card)
+        cbox.setContentsMargins(14, 11, 14, 11)
+        cbox.setSpacing(4)
+        hl = W.QLabel(str(heading), card)
+        hl.setObjectName('annCardHeading')
+        hl.setTextFormat(Qt.PlainText)
+        hl.setWordWrap(True)
+        dl = W.QLabel(str(desc), card)
+        dl.setObjectName('annCardText')
+        dl.setTextFormat(Qt.PlainText)
+        dl.setWordWrap(True)
+        cbox.addWidget(hl)
+        cbox.addWidget(dl)
+        col.addWidget(card)
+    col.addStretch(1)
+    scroll.setWidget(body)
+    root.addWidget(scroll, 1)
+
+    opt_out = W.QCheckBox('以后不再接收版本更新公告', dlg)
+    opt_out.setObjectName('extAnnouncementSuppressCheck')
+    opt_out.setChecked(bool(suppressed))
+    root.addWidget(opt_out)
+
+    footer = W.QHBoxLayout()
+    footer.setSpacing(10)
+    mgr = getattr(panel, '_ext_community_manager', None)
+    installed = bool(mgr is not None and getattr(mgr, 'module', None))
+    cta_text = '✦ 立即进入巴士乐友广场' if installed else '✦ 立即安装并体验乐友广场'
+    cta_btn = W.QPushButton(cta_text, dlg)
+    cta_btn.setObjectName('extAnnouncementCommunityBtn')
+    cta_btn.setCursor(Qt.PointingHandCursor)
+    cta_btn.setAutoDefault(False)
+    ok_btn = W.QPushButton('我知道了', dlg)
+    ok_btn.setObjectName('extAnnouncementOkBtn')
+    ok_btn.setCursor(Qt.PointingHandCursor)
+    ok_btn.setDefault(True)
+    footer.addWidget(cta_btn)
+    footer.addStretch()
+    footer.addWidget(ok_btn)
+    root.addLayout(footer)
+
+    saved = {'done': False}
+
+    def persist_choice():
+        if saved['done']:
+            return
+        saved['done'] = True
+        new_suppress = bool(opt_out.isChecked())
+        _save_release_announcement_prefs(last_seen_version=version, suppress=new_suppress)
+        _sync_release_announcement_checkbox(panel, new_suppress)
+        if getattr(panel, '_ext_announcement_dialog', None) is dlg:
+            panel._ext_announcement_dialog = None
+
+    def on_destroyed():
+        if getattr(panel, '_ext_announcement_dialog', None) is dlg:
+            panel._ext_announcement_dialog = None
+
+    def on_cta():
+        persist_choice()
+        dlg.accept()
+        target_mgr = getattr(panel, '_ext_community_manager', None)
+        if target_mgr is not None:
+            target_mgr.install_and_open()
+
+    def on_ok():
+        persist_choice()
+        dlg.accept()
+
+    dlg.finished.connect(_safe_slot(lambda _code=0: persist_choice()))
+    dlg.destroyed.connect(on_destroyed)
+    ok_btn.clicked.connect(_safe_slot(on_ok))
+    cta_btn.clicked.connect(_safe_slot(on_cta))
+
+    _apply_themed_window_frame(dlg, panel, pal)
+    panel._ext_announcement_dialog = dlg
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+    return dlg
+
+
+def _patch_release_announcement(module_globals):
+    panel_cls = module_globals.get('ControlPanel')
+    if panel_cls is None or getattr(panel_cls, '_ext_announcement_show_patched', False):
+        return False
+    show_pre = getattr(panel_cls, 'showEvent', None)
+    if not callable(show_pre):
+        return False
+
+    @functools.wraps(show_pre)
+    def wrapped_show(panel, event):
+        result = show_pre(panel, event)
+        try:
+            if (not getattr(panel, '_ext_announcement_checked', False)
+                    and event is not None and not event.spontaneous()
+                    and not getattr(panel, '_started_from_autostart', False)
+                    and '--autostart' not in sys.argv
+                    and _splayer_ai_windows_app() is not None):
+                panel._ext_announcement_checked = True
+                if _should_show_release_announcement():
+                    def open_later(p=panel):
+                        try:
+                            if p.isVisible() and not getattr(p, '_quitting', False):
+                                _show_release_announcement_dialog(p, force=False)
+                        except Exception as exc:
+                            log('版本更新公告展示失败', exc=exc)
+                    _qt()['QtCore'].QTimer.singleShot(550, _safe_slot(open_later))
+        except Exception as exc:
+            log('版本更新公告检查失败', exc=exc)
+        return result
+
+    panel_cls.showEvent = wrapped_show
+    panel_cls._ext_announcement_show_patched = True
+    return True
 
 
 def _project_version_key(value):
@@ -21089,6 +22675,10 @@ def install(module_globals):
             _patch_project_updater(module_globals)
         except Exception as exc:
             log('项目更新接口安装失败', exc=exc)
+        try:
+            _patch_release_announcement(module_globals)
+        except Exception as exc:
+            log('版本更新公告钩子安装失败', exc=exc)
         try:
             _patch_frontend_theme_and_shell(module_globals)
         except Exception as exc:

@@ -24,6 +24,11 @@ import kotlin.random.Random
 
 data class OverlayStatus(val running: Boolean = false, val source: String = "", val line: String = "")
 
+data class AnnouncementPrefs(
+    val lastSeenVersion: String = "",
+    val suppressAnnouncements: Boolean = false
+)
+
 class LimbusApp : Application() {
     val updater by lazy { AppUpdater(this) }
     val communityPlugin by lazy { CommunityPluginManager(this) }
@@ -42,6 +47,7 @@ class LimbusApp : Application() {
     private val offsetWrites = Channel<Map<String, Int>>(Channel.CONFLATED)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val appearance = MutableStateFlow(AppAppearance())
+    val announcementPrefs = MutableStateFlow(AnnouncementPrefs())
     internal val backgroundImage by lazy { AppBackground(this) }
     val backgroundRevision = MutableStateFlow(0L)
     val hasCustomBackground = MutableStateFlow(false)
@@ -87,6 +93,10 @@ class LimbusApp : Application() {
             appBgShowDefaultArt = saved.optBoolean("appBgShowDefaultArt", defaults.appBgShowDefaultArt),
             appBgImageAlpha = saved.optInt("appBgImageAlpha", defaults.appBgImageAlpha).coerceIn(10, 80)
         )
+        announcementPrefs.value = AnnouncementPrefs(
+            lastSeenVersion = saved.optString("announcementLastSeenVersion", "").trim(),
+            suppressAnnouncements = saved.optBoolean("announcementSuppressed", false)
+        )
         io.launch { hasCustomBackground.value = backgroundImage.exists() }
         io.launch {
             for (signal in saves) runCatching {
@@ -115,6 +125,22 @@ class LimbusApp : Application() {
 
     fun changeAppearance(next: AppAppearance) {
         appearance.value = next
+        saves.trySend(Unit)
+    }
+
+    fun markAnnouncementSeen(version: String, suppress: Boolean? = null) {
+        val clean = version.trim()
+        announcementPrefs.update { current ->
+            current.copy(
+                lastSeenVersion = clean.ifBlank { current.lastSeenVersion },
+                suppressAnnouncements = suppress ?: current.suppressAnnouncements
+            )
+        }
+        saves.trySend(Unit)
+    }
+
+    fun setSuppressAnnouncements(suppress: Boolean) {
+        announcementPrefs.update { it.copy(suppressAnnouncements = suppress) }
         saves.trySend(Unit)
     }
 
@@ -214,11 +240,14 @@ class LimbusApp : Application() {
 
     private fun encode(s: LyricStyle) = JSONObject().apply {
         val bg = appearance.value
+        val announcement = announcementPrefs.value
         put("appBgThemeId", bg.appBgThemeId)
         put("appBgCustomColor", bg.appBgCustomColor)
         put("appBgImageEnabled", bg.appBgImageEnabled)
         put("appBgShowDefaultArt", bg.appBgShowDefaultArt)
         put("appBgImageAlpha", bg.appBgImageAlpha)
+        put("announcementLastSeenVersion", announcement.lastSeenVersion)
+        put("announcementSuppressed", announcement.suppressAnnouncements)
         put("base", s.baseFontSizeSp)
         put("lineRandom", s.lineRandomEnabled); put("lineMode", s.lineMode.name)
         put("lineDelta", s.lineDelta); put("lineMin", s.lineMin); put("lineMax", s.lineMax)

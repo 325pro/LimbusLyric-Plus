@@ -1386,7 +1386,87 @@ async function reportDesktopCommand(session, command, result, isStillValid) {
 const commandExecutionLimits = {
   generate_review: (timeoutSec) => Math.max(120000, (timeoutSec + 30) * 1000),
   translate_lyric: (timeoutSec) => Math.max(240000, Math.min(1800000, (timeoutSec * 3 + 60) * 1000)),
+  play_song: () => 20000,
 };
+
+function resolvePlayPlatform(value) {
+  const raw = text(value).toLowerCase();
+  if (!raw) return "";
+  if (raw.includes("netease") || raw.includes("网易") || raw.includes("cloudmusic")) return "netease";
+  if (raw.includes("qq") || raw.includes("tencent")) return "qqmusic";
+  if (raw.includes("kugou") || raw.includes("酷狗") || raw.includes("kgmusic")) return "kugou";
+  return "";
+}
+
+function playSongMatchScore(wanted, found) {
+  if (!wanted.title || !found.title) return 0;
+  const exactScore = matchScore(wanted, found);
+  if (exactScore > 0) return exactScore + 10;
+  const hasArtist = wanted.artists.length && found.artists.length;
+  const artistMatch = hasArtist && artistOverlap(wanted, found);
+  if (wanted.title === found.title) return artistMatch ? 30 : 12;
+  const partialTitle = Math.min(wanted.title.length, found.title.length) >= 2 &&
+    (found.title.includes(wanted.title) || wanted.title.includes(found.title));
+  if (partialTitle) return artistMatch ? 18 : 6;
+  return 0;
+}
+
+async function findSongToPlay(song, preferredPlatform) {
+  const primary = ONLINE_PLATFORMS.includes(preferredPlatform) ? preferredPlatform : "netease";
+  const strict = await findSong(song, primary, []);
+  if (strict) return strict;
+  const platforms = [primary, ...ONLINE_PLATFORMS.filter((name) => name !== primary), "library"];
+  const wanted = songIdentity(song);
+  let best = null;
+  let bestScore = 0;
+  for (const source of platforms) {
+    const query = (source === "library" ? song.title : song.title + " " + song.artist).trim().slice(0, 200);
+    let result;
+    try {
+      result = source === "library"
+        ? await splayer.music.searchLibrary(query, 8)
+        : await splayer.music.searchOnline({ platform: source, query, page: 1, limit: 8 });
+    } catch {
+      continue;
+    }
+    const tracks = Array.isArray(result?.tracks) ? result.tracks : [];
+    for (const track of tracks) {
+      const candidate = queueIdentity(track);
+      if (!candidate.key) continue;
+      const score = playSongMatchScore(wanted, candidate.song);
+      if (score > bestScore) {
+        best = track;
+        bestScore = score;
+      }
+    }
+    if (bestScore >= 18) return best;
+  }
+  return best;
+}
+
+async function executePlaySong(command, isStillValid) {
+  const payload = command?.payload && typeof command.payload === "object" ? command.payload : command;
+  const song = { title: text(payload?.title), artist: text(payload?.artist) };
+  if (!song.title) throw new AssistantError("缺少歌曲名称");
+  const preferred = resolvePlayPlatform(payload?.platform);
+  const track = await findSongToPlay(song, preferred || "netease");
+  if (!isStillValid()) return null;
+  if (!track) throw new AssistantError("未在曲库或在线平台找到《" + Array.from(song.title).slice(0, 80).join("") + "》");
+  await splayer.player.playTrack(track);
+  const info = musicInfo(track);
+  const title = info.title || song.title;
+  const artist = info.artist || song.artist;
+  const source = text(track.source) || preferred || "netease";
+  return {
+    track: {
+      title: Array.from(title).slice(0, 256).join(""),
+      artist: Array.from(artist).slice(0, 256).join(""),
+      source: Array.from(source).slice(0, 64).join(""),
+    },
+    trackTitle: Array.from(title).slice(0, 512).join(""),
+    message: "已在 SPlayer-Next 播放《" + Array.from(title).slice(0, 80).join("") + "》",
+  };
+}
 
 function releaseDesktopCommand(run) {
   if (activeDesktopCommand === run) {
@@ -1413,34 +1493,55 @@ async function runDesktopCommand(session, generation, command) {
   const run = { id: command.id, claimToken: command.claimToken, deadline: Infinity };
   activeDesktopCommand = run;
   const isStillValid = () => connected() && activeDesktopCommand === run && Date.now() < run.deadline;
-  let trackTitle = "", message = "", ok = false;
+  const isPlaySong = command.action === "play_song";
+  let trackTitle = "", message = "", errorText = "", playedTrack, ok = false;
   try {
-    const configured = modelConfig();
+    const configured = isPlaySong ? null : modelConfig();
     const timeoutSec = configured?.endpoint ? configured.timeoutSec : undefined;
     const ack = await reportDesktopCommand(session, command, {
-      ok: true, status: "running", message: "正在读取当前歌曲…", timeoutSec,
+      ok: true, status: "running",
+      message: isPlaySong ? "正在 SPlayer-Next 搜索并播放…" : "正在读取当前歌曲…",
+      ...(timeoutSec !== undefined ? { timeoutSec } : {}),
     }, isStillValid);
     if (!ack || !isStillValid() || !Number.isFinite(ack.remainingMs) || ack.remainingMs <= 0) return;
     const duration = Math.min(commandExecutionLimits[command.action](timeoutSec ?? 60), ack.remainingMs);
     run.deadline = Date.now() + duration;
     run.timer = setTimeout(() => releaseDesktopCommand(run), duration);
     run.timer?.unref?.();
-    const track = await nowPlayingTrack();
-    trackTitle = Array.from(musicInfo(track).title).slice(0, 512).join("");
-    if (!trackKey(track) || !trackTitle) throw new AssistantError("当前没有播放歌曲");
-    const config = requireModelConfig(configured);
-    if (!isStillValid()) return;
-    const options = { command, forceRefresh: command.forceRefresh === true, isStillValid };
-    message = command.action === "generate_review" ?
-      await songInsight(track, config, isStillValid, options) : await manualTranslation(track, config, options);
-    ok = Boolean(message);
+    if (isPlaySong) {
+      const result = await executePlaySong(command, isStillValid);
+      if (!result || !isStillValid()) return;
+      playedTrack = result.track;
+      trackTitle = result.trackTitle;
+      message = result.message;
+      ok = true;
+    } else {
+      const track = await nowPlayingTrack();
+      trackTitle = Array.from(musicInfo(track).title).slice(0, 512).join("");
+      if (!trackKey(track) || !trackTitle) throw new AssistantError("当前没有播放歌曲");
+      const config = requireModelConfig(configured);
+      if (!isStillValid()) return;
+      const options = { command, forceRefresh: command.forceRefresh === true, isStillValid };
+      message = command.action === "generate_review" ?
+        await songInsight(track, config, isStillValid, options) : await manualTranslation(track, config, options);
+      ok = Boolean(message);
+    }
   } catch (error) {
-    message = taskFailure(command.action === "generate_review" ? "AI 乐评生成" : "AI 歌词翻译", error);
+    if (isPlaySong) {
+      errorText = error instanceof AssistantError ? error.message : "SPlayer-Next 播放失败";
+      message = errorText;
+    } else {
+      message = taskFailure(command.action === "generate_review" ? "AI 乐评生成" : "AI 歌词翻译", error);
+    }
   } finally {
-    await reportDesktopCommand(session, command, {
-      ok, status: ok ? "done" : "error", message: message || "AI 任务未完成，请重试。",
+    const finalPayload = {
+      ok, status: ok ? "done" : "error",
+      message: message || (isPlaySong ? "播放未完成，请重试。" : "AI 任务未完成，请重试。"),
       trackTitle,
-    }, isStillValid);
+    };
+    if (ok && playedTrack) finalPayload.track = playedTrack;
+    if (!ok && isPlaySong) finalPayload.error = errorText || finalPayload.message;
+    await reportDesktopCommand(session, command, finalPayload, isStillValid);
     releaseDesktopCommand(run);
   }
 }
