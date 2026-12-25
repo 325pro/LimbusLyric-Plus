@@ -377,11 +377,11 @@ internal fun MotionPage(app: LimbusApp, style: LyricStyle) {
         Toggle("柔和细描边", style.stroke) { app.change(style.copy(stroke = it)) }
         Toggle("立体投影与柔光", style.glow) { app.change(style.copy(glow = it)) }
     }
-    Glass("歌词显示") {
+    Glass("3D 艺术提词词显（独立于桌面歌词与灵动岛）") {
         Choices(listOf("双语", "仅原文", "仅译文"), style.display.ordinal) {
             app.change(style.copy(display = Display.entries[it]))
         }
-        Caption("译文使用主行约 74% 的字号。没有译文时保留原文。")
+        Caption("仅控制 3D 艺术提词的词显模式；译文使用主行约 74% 字号，没有译文时保留原文。")
     }
     Glass("歌词源与混合词源") {
         Toggle("混合词源（无词自动按顺序兜底）", style.mixedSource) {

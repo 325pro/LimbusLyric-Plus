@@ -700,7 +700,7 @@ function Square({ published }: { published: number }) {
   return <>
     <section className="ly-hero">
       <div>
-        <div className="ly-kicker"><AudioLines /> LIMBUSLYRIC　/　MUSIC COMMUNITY</div>
+        <div className="ly-kicker"><AudioLines /> WUXIANLYRIC　/　MUSIC COMMUNITY</div>
         <h1>乐友广场</h1>
         <p>今天循环的那首歌，也许正是别人想听的。</p>
       </div>

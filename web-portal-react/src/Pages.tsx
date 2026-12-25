@@ -15,7 +15,7 @@ export function Beta() {
       <section className="glass beta-cover">
         <Logo beta />
         <div>
-          <span className="eyebrow"><FlaskConical />LimbusLyric Beta</span>
+          <span className="eyebrow"><FlaskConical />WuxianLyric Beta</span>
           <h1>抢先体验</h1>
           <p>本期两端的体验功能都已进入正式版，欢迎前往下载中心体验。</p>
         </div>
@@ -28,17 +28,17 @@ export function Beta() {
         <section className="glass card android">
           <h2><Smartphone />Android 手机版</h2>
           <span className="release-tag">v{androidFallback.version} · 正式版</span>
-          <p>本期 Android 体验版的 6 套主题、RGB 滑块调色和自定义底图已与全新「经典桌面歌词」模式一起加入正式版 v{androidFallback.version}。通过系统文件选择器（SAF）即可选用自己的照片。</p>
+          <p>Android v{androidFallback.version} 已上线挖孔屏灵动岛（支持自定义宽高、4 套丝滑动效与防抖扫色）、经典桌面歌词智能换行与锁定双击解锁、三形态独立双语设置，以及 0–300 秒自定义暂停隐藏。</p>
           <a className="btn secondary" href="#/#android">前往 Android 下载区<ArrowRight /></a>
         </section>
         <section className="glass card pc">
           <h2><Monitor />Windows 电脑版</h2>
           <span className="release-tag">v{pcVersion} · 正式版</span>
-          <p>本期电脑端体验功能（八芒星暗夜封面、4 色自定义配色、截屏自动关词与 QQ 全屏截图适配、静默原位自动更新与内置新手教程/反馈）已全部并入正式版 v{pcVersion}，前往下载中心即可直接获取。</p>
+          <p>Windows v{pcVersion} 支持艺术悬浮提词、传统桌面歌词与顶部灵动岛任意组合同开与托盘右键一键开关，各形态独立设置双语或仅正文，支持自定义宽高、鼠标移入避让与 0 秒暂停即隐。</p>
           <a className="btn secondary" href="#/#pc">前往 Windows 下载区<ArrowRight /></a>
           <div className="feedback-note">
             <h3>试用时遇到问题？</h3>
-            <p>请附上系统版本、提词器版本和复现步骤。上传截图前记得遮住个人信息。</p>
+            <p>请附上系统版本、无限歌词版本和复现步骤。上传截图前记得遮住个人信息。</p>
             <Feedback>反馈尝鲜体验</Feedback>
           </div>
         </section>
@@ -101,10 +101,10 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
       <section className="glass card pc release-notice" id="latest-release">
-        <h2><Megaphone />最新更新公告 · Windows 与 Android 正式版</h2>
-        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.19.0）与 Android v{androidFallback.version} 正式版均已上线</span>
+        <h2><Megaphone />无限歌词（原巴士提词器）· 重大更新公告</h2>
+        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.20.0）与 Android v{androidFallback.version} 正式版均已上线</span>
         <ul className="feature-list">
-          <li><Smartphone /><span>PC 与 Android 均新增彻底插件化的可选「巴士乐友广场」推歌社区（默认不安装不影响纯听歌），支持账号安全登录、自定义头像、一键填入当前歌曲及周/月榜头衔。</span></li>
+          <li><Smartphone /><span>Android v{androidFallback.version}：新增挖孔屏灵动岛（自定义宽高、4 套丝滑动效与逐字防抖扫色）、经典桌面歌词长句零省略换行与锁定后双击解锁、三形态独立双语控制及 0–300 秒暂停自动隐藏。</span></li>
           {latestPc.notes.map((note, i) => (
             <li key={i}><Check /><span>{note}</span></li>
           ))}
@@ -132,7 +132,7 @@ export function Notice() {
       <div className="columns notices">
         <section className="glass card">
           <h2><Smartphone />为什么不支持 iOS？</h2>
-          <p>这套提词器需要在其他应用上方持续绘制能点击穿透的歌词，并跟随第三方播放器进度。iOS 对跨应用悬浮显示和后台运行有限制，目前没有 iPhone 版本。</p>
+          <p>无限歌词需要在其他应用上方持续绘制能点击穿透的歌词，并跟随第三方播放器进度。iOS 对跨应用悬浮显示和后台运行有限制，目前没有 iPhone 版本。</p>
         </section>
         <section className="glass card">
           <h2><Box />为什么暂不支持纯血鸿蒙？</h2>

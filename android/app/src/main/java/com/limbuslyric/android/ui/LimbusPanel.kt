@@ -39,6 +39,9 @@ import com.limbuslyric.android.feedback.AppLogger
 import com.limbuslyric.android.feedback.FeedbackLogBundle
 import com.limbuslyric.android.lyrics.LyricParser
 import com.limbuslyric.android.overlay.DesktopBarMotionStyle
+import com.limbuslyric.android.overlay.Display
+import com.limbuslyric.android.overlay.DynamicIslandLayout
+import com.limbuslyric.android.overlay.IslandMotionStyle
 import com.limbuslyric.android.overlay.LyricSource
 import com.limbuslyric.android.overlay.LyricStyle
 import com.limbuslyric.android.overlay.OverlayMode
@@ -153,12 +156,12 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Image(painter = painterResource(R.drawable.app_logo), contentDescription = "LimbusLyric",
+                    Image(painter = painterResource(R.drawable.app_logo), contentDescription = "无限歌词",
                         contentScale = ContentScale.Crop, modifier = Modifier.size(36.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .border(1.dp, Rose.copy(alpha = 0.45f), RoundedCornerShape(12.dp)))
                     Spacer(Modifier.width(8.dp))
-                    Text("LimbusLyric", fontSize = 18.sp,
+                    Text("无限歌词", fontSize = 18.sp,
                         color = Ivory, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                         overflow = TextOverflow.Ellipsis,
                         softWrap = false,
@@ -296,7 +299,7 @@ private fun CommunityEntryHeroCard(community: CommunityPluginState, onLaunchOrIn
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("巴士乐友广场", color = Ivory, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("无限乐友广场", color = Ivory, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     BadgeText(if (community.installed) "v${community.version}" else "可选插件", Rose)
                 }
                 Text(
@@ -330,7 +333,7 @@ private fun CommunityEntryHeroCard(community: CommunityPluginState, onLaunchOrIn
             Text(
                 text = when {
                     community.busy -> "正在准备乐友广场…"
-                    community.installed -> "✦ 立即进入巴士乐友广场"
+                    community.installed -> "✦ 立即进入无限乐友广场"
                     else -> "✦ 免费安装并进入乐友广场"
                 },
                 fontSize = 15.sp,
@@ -355,7 +358,11 @@ private fun SyncCoverBanner(status: OverlayStatus, mode: OverlayMode, onOpenFeed
         )
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 17.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (mode == OverlayMode.DESKTOP_BAR) "巴士提词器 · 经典桌面歌词" else "巴士提词器 · 全屏悬浮艺术字",
+            Text(when (mode) {
+                OverlayMode.TELEPROMPTER -> "无限歌词 · 全屏悬浮艺术字"
+                OverlayMode.DESKTOP_BAR -> "无限歌词 · 经典桌面歌词"
+                OverlayMode.DYNAMIC_ISLAND -> "无限歌词 · 灵动岛歌词"
+            },
                 color = Ivory, fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold)
             Text(when {
@@ -441,7 +448,7 @@ private fun SyncPage(
     val style by app.style.collectAsState()
     Glass("播放控制", true) {
         Caption("悬浮形态")
-        Choices(listOf("3D 艺术提词", "经典桌面歌词"), style.overlayMode.ordinal) {
+        Choices(listOf("3D 艺术提词", "经典桌面歌词", "灵动岛歌词"), style.overlayMode.ordinal) {
             app.change(app.style.value.copy(overlayMode = OverlayMode.entries[it]))
         }
         Caption(when {
@@ -473,17 +480,26 @@ private fun SyncPage(
             }
         }
     }
-    if (style.overlayMode == OverlayMode.DESKTOP_BAR) {
-        DesktopBarSettings(app, style)
-    } else {
-        DisplayAreaQuickCard(
-            style = style,
-            overlayRunning = status.running,
-            onChange = app::change,
-            onPreviewGuide = app::flashDisplayAreaGuide,
-            onOpenAdvanced = onOpenDisplayAreaAdvanced
-        )
+    when (style.overlayMode) {
+        OverlayMode.DESKTOP_BAR -> DesktopBarSettings(app, style)
+        OverlayMode.DYNAMIC_ISLAND -> DynamicIslandSettings(app, style)
+        OverlayMode.TELEPROMPTER -> {
+            Glass("3D 艺术提词词显") {
+                Choices(listOf("双语", "仅原文", "仅译文"), style.display.ordinal) {
+                    app.change(app.style.value.copy(display = Display.entries[it]))
+                }
+                Caption("独立控制 3D 艺术提词的词显模式，不影响桌面歌词与灵动岛。")
+            }
+            DisplayAreaQuickCard(
+                style = style,
+                overlayRunning = status.running,
+                onChange = app::change,
+                onPreviewGuide = app::flashDisplayAreaGuide,
+                onOpenAdvanced = onOpenDisplayAreaAdvanced
+            )
+        }
     }
+    PauseHideSettings(app, style)
     LyricTuning(app, song.songKey, song.title, status.running && !demo && song.title.isNotBlank())
     Glass("权限与后台体检") {
         Caption("屏幕演示只需悬浮窗。同步音乐还需要通知使用权，仅用于获取媒体会话，不读取通知正文。")
@@ -501,11 +517,26 @@ private fun DesktopBarSettings(app: LimbusApp, style: LyricStyle) {
         Toggle("锁定桌面歌词", style.desktopBarLocked) {
             app.change(app.style.value.copy(desktopBarLocked = it))
         }
-        Caption(if (style.desktopBarLocked) "已开启点击穿透，暂停时隐藏歌词。可在这里或通知栏解锁。"
-            else "按住歌词条背景上下拖动即可调整位置。锁定后只保留歌词，方便操作下方应用。")
+        Caption(when {
+            style.desktopBarLocked && style.desktopBarDoubleTapUnlock ->
+                "已锁定无边框防误拖，双击歌词条即可直接解锁，也可在通知栏或此处解锁。"
+            style.desktopBarLocked ->
+                "已开启硬件点击穿透。可在这里或通知栏解锁，暂停后的显示时长在下方设置。"
+            else ->
+                "按住歌词条背景上下拖动即可调整位置。锁定后只保留歌词，方便操作下方应用。"
+        })
+        Toggle("双击歌词解除锁定", style.desktopBarDoubleTapUnlock) {
+            app.change(app.style.value.copy(desktopBarDoubleTapUnlock = it))
+        }
+        Caption("锁定后保持无边框防误拖，双击歌词条即可直接解锁；玩全屏游戏需要歌词区彻底穿透点击时可关闭此项，改为通知栏解锁。")
         Toggle("双行显示", style.desktopBarDualLine) {
             app.change(app.style.value.copy(desktopBarDualLine = it))
         }
+        Text("桌面歌词词显", color = Ivory, fontSize = 14.sp)
+        Choices(listOf("双语", "仅原文", "仅译文"), style.desktopBarDisplay.ordinal) {
+            app.change(app.style.value.copy(desktopBarDisplay = Display.entries[it]))
+        }
+        Caption("独立于 3D 艺术提词与灵动岛。双语无译文时自动预览下一句。")
         Adjust("桌面歌词字号", style.desktopBarFontSp, 14, 34, "sp") {
             app.change(app.style.value.copy(desktopBarFontSp = it))
         }
@@ -528,22 +559,148 @@ private fun DesktopBarSettings(app: LimbusApp, style: LyricStyle) {
             }
         }
         Text("当前句高亮色", color = Ivory, fontSize = 14.sp)
-        val colors = remember {
-            listOf("珊瑚红" to 0xFFEF6B6B, "玫瑰粉" to 0xFFE3A7B3, "晴空蓝" to 0xFF7CC8FF,
-                "琥珀金" to 0xFFFFC486, "纯白" to 0xFFFFFFFF)
+        OverlayColorChoices(style.desktopBarHighlightColor) {
+            app.change(app.style.value.copy(desktopBarHighlightColor = it))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            colors.forEach { (name, argb) ->
-                val active = style.desktopBarHighlightColor == argb.toInt()
-                Box(Modifier.size(44.dp).clip(CircleShape)
-                    .semantics { contentDescription = name }
-                    .selectable(active, role = Role.RadioButton) {
-                        app.change(app.style.value.copy(desktopBarHighlightColor = argb.toInt()))
-                    }.padding(3.dp).border(2.dp, if (active) Color.White else Color.Transparent, CircleShape)
-                    .padding(5.dp).background(Color(argb), CircleShape), contentAlignment = Alignment.Center) {
-                    if (active) Icon(Icons.Rounded.Check, null, tint = Color(0xFF21181E), modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun DynamicIslandSettings(app: LimbusApp, style: LyricStyle) {
+    Glass("灵动岛歌词") {
+        Toggle("贴顶刘海样式", style.islandNotchStyle) {
+            app.change(app.style.value.copy(islandNotchStyle = it))
+        }
+        Caption("关闭后使用悬浮胶囊。短句保持设定宽度，长句自动平滑延展。")
+        Toggle("锁定穿透", style.islandLocked) {
+            app.change(app.style.value.copy(islandLocked = it))
+        }
+        Caption(if (style.islandLocked) "已锁定，点击可以穿透灵动岛。可在这里或通知栏解锁。"
+            else "轻触灵动岛即可展开播放控制。点按其他区域或等待 4.5 秒会自动收起。")
+        Text("灵动岛词显", color = Ivory, fontSize = 14.sp)
+        Choices(listOf("双语", "仅原文", "仅译文"), style.islandDisplay.ordinal) {
+            val next = Display.entries[it]
+            app.change(app.style.value.copy(islandDisplay = next, islandDualLine = next == Display.BOTH))
+        }
+        Caption("独立于 3D 艺术提词与桌面歌词。仅译文模式无译文时保留原文。")
+        Adjust("灵动岛宽度", style.islandWidthDp.coerceIn(180, 420), 180, 420, "dp") {
+            app.change(app.style.value.copy(islandWidthDp = it))
+        }
+        val autoMain = DynamicIslandLayout.mainFontSp(style.islandFontSp)
+        val autoSub = DynamicIslandLayout.subFontSp(style.islandFontSp)
+        val autoSingleHeightDp = DynamicIslandLayout.compactHeightDp(autoMain, autoSub, false, 0)
+            .roundToInt().coerceIn(DynamicIslandLayout.MIN_HEIGHT_DP, DynamicIslandLayout.MAX_HEIGHT_DP)
+        val autoDualHeightDp = DynamicIslandLayout.compactHeightDp(autoMain, autoSub, true, 0)
+            .roundToInt().coerceIn(DynamicIslandLayout.MIN_HEIGHT_DP, DynamicIslandLayout.MAX_HEIGHT_DP)
+        val defaultAutoHeightDp = ((if (style.islandDisplay == Display.BOTH) autoDualHeightDp else autoSingleHeightDp) / 2 * 2)
+            .coerceIn(DynamicIslandLayout.MIN_HEIGHT_DP, DynamicIslandLayout.MAX_HEIGHT_DP)
+        Toggle("自定义灵动岛高度", style.islandHeightDp > 0) { enabled ->
+            val nextHeight = if (enabled) defaultAutoHeightDp else 0
+            app.change(app.style.value.copy(islandHeightDp = nextHeight))
+        }
+        if (style.islandHeightDp > 0) {
+            var draftHeight by remember(style.islandHeightDp) {
+                mutableFloatStateOf(style.islandHeightDp.coerceIn(32, 110).toFloat())
+            }
+            val snappedDraft = ((draftHeight / 2f).roundToInt() * 2).coerceIn(32, 110)
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("灵动岛高度", Modifier.weight(1f), color = Ivory, fontSize = 14.sp)
+                    BadgeText("$snappedDraft dp", Rose)
+                }
+                Slider(
+                    value = draftHeight,
+                    onValueChange = { raw ->
+                        draftHeight = ((raw / 2f).roundToInt() * 2).coerceIn(32, 110).toFloat()
+                    },
+                    onValueChangeFinished = {
+                        val target = ((draftHeight / 2f).roundToInt() * 2).coerceIn(32, 110)
+                        if (target != app.style.value.islandHeightDp) {
+                            app.change(app.style.value.copy(islandHeightDp = target))
+                        }
+                    },
+                    valueRange = 32f..110f
+                )
+            }
+        } else {
+            Caption("当前自动高度：单行约 $autoSingleHeightDp dp / 双行约 $autoDualHeightDp dp；开启自定义后从当前实际高度起步。")
+        }
+        Adjust("灵动岛字号", style.islandFontSp.coerceIn(12, 22), 12, 22, "sp") {
+            app.change(app.style.value.copy(islandFontSp = it))
+        }
+        Text("切句转场风格", color = Ivory, fontSize = 14.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pair in IslandMotionStyle.entries.chunked(2)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (item in pair) {
+                        MotionStyleChip(
+                            label = item.label,
+                            hint = item.hint,
+                            selected = style.islandMotion == item,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            app.change(app.style.value.copy(islandMotion = item))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+        }
+        Adjust("水平偏移", style.islandOffsetXDp, -120, 120, "dp") {
+            app.change(app.style.value.copy(islandOffsetXDp = it))
+        }
+        Adjust("顶部边距", style.islandOffsetYDp, 0, 96, "dp") {
+            app.change(app.style.value.copy(islandOffsetYDp = it))
+        }
+        TextButton(onClick = {
+            app.change(app.style.value.copy(islandOffsetXDp = 0, islandOffsetYDp = 0))
+        }) { Text("居中复位") }
+        Text("灵动岛强调色", color = Ivory, fontSize = 14.sp)
+        OverlayColorChoices(style.islandAccentColor, island = true) {
+            app.change(app.style.value.copy(islandAccentColor = it))
+        }
+    }
+}
+
+@Composable
+private fun OverlayColorChoices(selected: Int, island: Boolean = false, onSelect: (Int) -> Unit) {
+    val colors = remember(island) {
+        listOf("珊瑚红" to 0xFFEF6B6B, "玫瑰粉" to 0xFFE3A7B3,
+            if (island) "亮蓝" to 0xFF29A8F5 else "晴空蓝" to 0xFF7CC8FF,
+            "琥珀金" to 0xFFFFC486, "纯白" to 0xFFFFFFFF)
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        colors.forEach { (name, argb) ->
+            val active = selected == argb.toInt()
+            Box(Modifier.size(44.dp).clip(CircleShape)
+                .semantics { contentDescription = name }
+                .selectable(active, role = Role.RadioButton) { onSelect(argb.toInt()) }
+                .padding(3.dp).border(2.dp, if (active) Color.White else Color.Transparent, CircleShape)
+                .padding(5.dp).background(Color(argb), CircleShape), contentAlignment = Alignment.Center) {
+                if (active) Icon(Icons.Rounded.Check, null, tint = Color(0xFF21181E), modifier = Modifier.size(19.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseHideSettings(app: LimbusApp, style: LyricStyle) {
+    Glass("暂停自动隐藏") {
+        Toggle("暂停超时自动隐藏悬浮窗", style.pauseHideEnabled) {
+            app.change(app.style.value.copy(pauseHideEnabled = it))
+        }
+        if (style.pauseHideEnabled) {
+            val presets = remember { listOf(0, 5, 15, 30, 45) }
+            val seconds = style.pauseHideTimeoutSec
+            Adjust("暂停后等待", seconds, 0, 300, if (seconds == 0) "秒（暂停即消失）" else "秒") {
+                app.change(app.style.value.copy(pauseHideTimeoutSec = it))
+            }
+            Choices(presets.map { "${it}秒" }, presets.indexOf(seconds)) {
+                app.change(app.style.value.copy(pauseHideTimeoutSec = presets[it]))
+            }
+            Caption("三种形态共用此设置。恢复播放时，歌词会自动重新显示。")
+        } else {
+            Caption("暂停时保留当前画面，恢复播放后继续同步。")
         }
     }
 }

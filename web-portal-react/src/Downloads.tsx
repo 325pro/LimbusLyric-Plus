@@ -9,10 +9,10 @@ import PreviewStage from './PreviewStage'
 import { official, pcPackages, pcVersion, repo, type AndroidInfo, type Platform, type Stats } from './data'
 
 const highlights: [LucideIcon, string, string][] = [
-  [Layers3, '3D 倾角艺术字', '悬浮显示，逐字入场'],
-  [AudioLines, 'SPlayer 毫秒直连', '双语歌词与 AI 乐评'],
-  [Smartphone, 'Android 原生', '纯净轻巧，无广告'],
-  [Code2, '开源透明', '免费使用，源码可查'],
+  [Layers3, '三态自由同开', '艺术字 · 桌面歌词 · 灵动岛'],
+  [AudioLines, '独立双语控制', '各形态可单独选双语或纯正文'],
+  [Smartphone, '自定义暂停超时', '0 秒即隐，支持 0–300 秒调节'],
+  [Code2, '双端免费开源', 'Windows 与 Android 无广告'],
 ]
 
 function Showcase() {
@@ -221,9 +221,13 @@ function Hero({ android, platform, stats }: Props) {
         <div className="versions"><span className="status-dot" />Windows v{pcVersion}
           <b>·</b> Android v{android.version} <b>·</b> 纯净免费开源
         </div>
-        <h1>巴士提词器<span className="hero-star">✦</span></h1>
+        <h1>无限歌词<span className="hero-star">✦</span></h1>
         <p className="tagline">让歌词，浮在你的屏幕上。</p>
-        <p className="intro">边工作，边听歌。逐字浮现的艺术字跟随音乐，在桌面和手机上显示原文与译文。点击穿透，操作不受打扰。</p>
+        <figure className="founder-note">
+          <figcaption>作者初衷</figcaption>
+          <blockquote>我的初衷就是为了让更多人有免费的，更好的体验</blockquote>
+        </figure>
+        <p className="intro">在电脑和手机上，用你最舒服的方式看歌词。电脑端支持 3D 艺术字、传统桌面歌词与顶部灵动岛任意组合同开、托盘右键一键切换，各形态独立设置双语或仅正文；手机端新增挖孔屏灵动岛与桌面歌词双击解锁。暂停时可设 0 秒即隐，也可多留一会儿。</p>
         {stats && <div className="stats">
           <span><Flame />累计已有 <strong>{stats.total.toLocaleString('zh-CN')}</strong> 人次下载体验</span>
           <span>Android {stats.android.toLocaleString('zh-CN')} 次</span>
@@ -284,12 +288,12 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           <PlatformHead pc version={pcVersion} suggested={platform === 'pc'} />
           <div className="edition">
             <h4>Windows AI 全家桶整合包 <span className="pill">推荐</span></h4>
-            <p>包含提词器、SPlayer-Next 和 AI 音乐助手。解压后一键启动，配置模型即可生成乐评和双语歌词。</p>
+            <p>包含无限歌词、SPlayer-Next 和 AI 音乐助手。解压即用，支持艺术提词 / 桌面歌词 / 灵动岛多形态同时开启、托盘快捷开关与 AI 双语歌词生成。</p>
             <PackageButton primary file={pcPackages.bundle}>下载整合包 · ZIP</PackageButton>
           </div>
           <div className="edition">
-            <h4>单提词器独立安装包</h4>
-            <p>继续使用熟悉的播放器。安装后默认进入普通模式，已有 SPlayer-Next 也可开启直连。</p>
+            <h4>无限歌词独立安装包</h4>
+            <p>继续使用网易云、QQ 音乐、酷狗等播放器。安装后默认进入普通模式，支持三态同开、独立双语与 0 秒暂停即隐，已有 SPlayer-Next 也可开启直连。</p>
             <PackageButton file={pcPackages.setup}>下载独立版 · EXE</PackageButton>
           </div>
           <Modes />
@@ -298,7 +302,7 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           <PlatformHead version={android.version} suggested={platform === 'android'} />
           <div className="edition">
             <h4>新用户正式安装包 <span className="pill">首次安装</span></h4>
-            <p>第一次使用请选择正式版。可在 3D 艺术提词和经典桌面歌词之间切换，支持双语、自定义字体和 6 套主题。</p>
+            <p>第一次使用请选择正式版。内置 3D 艺术提词、经典桌面歌词（智能换行 + 锁定双击解锁）与挖孔屏灵动岛，三形态独立双语设置，支持自定义字体与 6 套主题。</p>
             <PackageButton primary file={android.release}>下载正式版 · APK</PackageButton>
           </div>
           <div className="edition">

@@ -41,6 +41,29 @@ internal data class VersionAnnouncement(
 )
 
 private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapOf(
+    "1.7.0" to VersionAnnouncement(
+        version = "1.7.0",
+        badge = "v1.7.0 更新公告",
+        title = "你好，无限歌词",
+        subtitle = "巴士提词器更名为无限歌词（WuxianLyric）。熟悉的设置仍在，这次还多了一种看歌词的方式。",
+        highlights = listOf(
+            AnnouncementHighlight(
+                tag = "灵动岛",
+                title = "让歌词贴合屏幕挖孔",
+                detail = "胶囊会自动对齐顶部挖孔，无挖孔时默认居中。轻触展开可看封面、译文与进度，直接暂停或切歌。锁定后可从通知栏解锁。"
+            ),
+            AnnouncementHighlight(
+                tag = "三种形态",
+                title = "随时切回熟悉的歌词样式",
+                detail = "在首页「悬浮形态」切换 3D 艺术提词、经典桌面歌词和灵动岛歌词。灵动岛支持调节宽度、位置与强调色。"
+            ),
+            AnnouncementHighlight(
+                tag = "暂停隐藏",
+                title = "暂停即消失，或多留一会儿",
+                detail = "三种形态都能设置 0–300 秒的暂停超时，默认 45 秒。选 0 秒可让歌词在暂停后立即隐藏，也可以关闭自动隐藏。恢复播放时会同步显示当前句。"
+            )
+        )
+    ),
     "1.6.3" to VersionAnnouncement(
         version = "1.6.3",
         badge = "v1.6.3 体验升级公告",
@@ -59,7 +82,7 @@ private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapO
             ),
             AnnouncementHighlight(
                 tag = "全套动效",
-                title = "延续电脑端全套动效与巴士乐友广场 v1.3.0",
+                title = "延续电脑端全套动效与无限乐友广场 v1.3.0",
                 detail = "8 种入场、10 种退场、经典桌面歌词 6 种丝滑转场与可选乐友广场插件全部完整保留。"
             )
         )
@@ -82,7 +105,7 @@ private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapO
             ),
             AnnouncementHighlight(
                 tag = "乐友广场",
-                title = "延续巴士乐友广场插件 v1.3.0 全部升级",
+                title = "延续无限乐友广场插件 v1.3.0 全部升级",
                 detail = "首页大入口、三大推荐源、自动读封面、卡片内联评论、活跃播放器原生一键收听与主题同步全部保留。"
             )
         )
@@ -90,13 +113,13 @@ private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapO
     "1.6.1" to VersionAnnouncement(
         version = "1.6.1",
         badge = "v1.6.1 重磅更新公告",
-        title = "巴士乐友广场插件全新升级！",
+        title = "无限乐友广场插件全新升级！",
         subtitle = "更轻巧的插件体验、更顺手的推歌与听歌闭环，以及与主界面一致的主题视觉。",
         highlights = listOf(
             AnnouncementHighlight(
                 tag = "零打扰",
                 title = "可选纯插件 · 零打扰",
-                detail = "巴士乐友广场为完全可选的独立插件，未安装时不发起任何额外联网请求，不影响正常悬浮提词与日常听歌。"
+                detail = "无限乐友广场为完全可选的独立插件，未安装时不发起任何额外联网请求，不影响正常悬浮提词与日常听歌。"
             ),
             AnnouncementHighlight(
                 tag = "推歌升级",
@@ -135,14 +158,14 @@ internal fun resolveReleaseAnnouncement(
 
     if (matched != null && matched.notes.isNotEmpty()) {
         val subtitle = if (matched.date.isNotBlank()) {
-            "发布于 ${matched.date} · 感谢持续使用 LimbusLyric 巴士提词器"
+            "发布于 ${matched.date} · 感谢持续使用 无限歌词"
         } else {
             "感谢更新至最新版本，以下是本次版本的核心改动"
         }
         return VersionAnnouncement(
             version = cleanVersion,
             badge = "v$cleanVersion 重磅更新公告",
-            title = matched.title.ifBlank { "LimbusLyric v$cleanVersion 全新上线" },
+            title = matched.title.ifBlank { "无限歌词 v$cleanVersion 全新上线" },
             subtitle = subtitle,
             highlights = matched.notes.mapIndexed { index, note ->
                 AnnouncementHighlight(
@@ -157,12 +180,12 @@ internal fun resolveReleaseAnnouncement(
     return VersionAnnouncement(
         version = cleanVersion,
         badge = "v$cleanVersion 重磅更新公告",
-        title = "欢迎更新至 LimbusLyric v$cleanVersion",
+        title = "欢迎更新至 无限歌词 v$cleanVersion",
         subtitle = "已为你带来体验优化与细节打磨，可随时前往「支持」页查看完整更新目录。",
         highlights = listOf(
             AnnouncementHighlight(
                 tag = "插件可选",
-                title = "巴士乐友广场随时可选体验",
+                title = "无限乐友广场随时可选体验",
                 detail = "未安装时零额外网络开销；一键安装后即可体验推歌分享、周/月榜头衔与原生一键收听。"
             ),
             AnnouncementHighlight(
@@ -318,7 +341,7 @@ internal fun ReleaseAnnouncementDialog(
                 Text(
                     text = when {
                         community.busy -> "正在准备乐友广场…"
-                        community.installed -> "✦ 立即进入巴士乐友广场"
+                        community.installed -> "✦ 立即进入无限乐友广场"
                         else -> "✦ 一键安装并体验乐友广场"
                     },
                     fontSize = 14.5.sp,

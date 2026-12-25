@@ -7,7 +7,7 @@ enum class SizeMode { RELATIVE, ABSOLUTE }
 enum class Pattern { UNIFORM, WAVE, CENTER, EDGES }
 enum class Palette { WARM, COOL, ALL, FIXED }
 enum class Display { BOTH, ORIGINAL, TRANSLATION }
-enum class OverlayMode { TELEPROMPTER, DESKTOP_BAR }
+enum class OverlayMode { TELEPROMPTER, DESKTOP_BAR, DYNAMIC_ISLAND }
 
 enum class EntranceStyle(val label: String, val hint: String) {
     SMART("智能平滑", "推荐 · 柔润丝滑逐字浮现"),
@@ -40,6 +40,13 @@ enum class DesktopBarMotionStyle(val label: String, val hint: String) {
     SLIDE("侧滑切换", "从右侧优雅滑入接替"),
     FADE("柔光淡入", "极简原地交叉淡化"),
     RANDOM("随机风格", "每句自动变换转场风格")
+}
+
+enum class IslandMotionStyle(val label: String, val hint: String) {
+    FLUID("灵动上浮", "推荐 · 苹果风上下接力柔淡"),
+    DISSOLVE("柔光淡融", "原地呼吸交叉溶隐"),
+    SLIDE("清风横滑", "左右柔和滑动切句"),
+    SPRING("果冻弹跃", "轻盈微弹灵动切换")
 }
 
 enum class LyricSource(val label: String) {
@@ -90,10 +97,12 @@ data class LyricStyle(
     val sourcePriority: List<LyricSource> = LyricSource.entries.toList(),
     val overlayMode: OverlayMode = OverlayMode.TELEPROMPTER,
     val desktopBarLocked: Boolean = false,
+    val desktopBarDoubleTapUnlock: Boolean = true,
     val desktopBarYFraction: Float = 0.14f,
     val desktopBarFontSp: Int = 20,
     val desktopBarHighlightColor: Int = 0xFFEF6B6B.toInt(),
     val desktopBarDualLine: Boolean = true,
+    val desktopBarDisplay: Display = Display.BOTH,
     val entranceStyle: EntranceStyle = EntranceStyle.SMART,
     val exitStyle: ExitStyle = ExitStyle.FADE,
     val exitFlavor: Int = 20,
@@ -103,8 +112,27 @@ data class LyricStyle(
     val displayAreaTop: Float = 0f,
     val displayAreaBottom: Float = 1f,
     val displayAreaLeft: Float = 0f,
-    val displayAreaRight: Float = 1f
+    val displayAreaRight: Float = 1f,
+    val pauseHideEnabled: Boolean = true,
+    val pauseHideTimeoutSec: Int = 45,
+    val islandLocked: Boolean = false,
+    val islandNotchStyle: Boolean = true,
+    val islandDualLine: Boolean = true,
+    val islandDisplay: Display = Display.BOTH,
+    val islandWidthDp: Int = 300,
+    val islandHeightDp: Int = 0,
+    val islandFontSp: Int = 15,
+    val islandMotion: IslandMotionStyle = IslandMotionStyle.FLUID,
+    val islandOffsetXDp: Int = 0,
+    val islandOffsetYDp: Int = 0,
+    val islandAccentColor: Int = 0xFF29A8F5.toInt()
 ) {
+    val activeDisplay: Display
+        get() = when (overlayMode) {
+            OverlayMode.TELEPROMPTER -> display
+            OverlayMode.DESKTOP_BAR -> desktopBarDisplay
+            OverlayMode.DYNAMIC_ISLAND -> islandDisplay
+        }
     val searchOrder: List<LyricSource>
         get() = if (mixedSource) LyricSource.normalize(sourcePriority) else listOf(primarySource)
     val routeKey: String

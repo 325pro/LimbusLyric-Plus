@@ -75,7 +75,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.19.3'
+EXT_VERSION = '1.20.0'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -107,6 +107,8 @@ _STATE = {
     'vocalizations_ui': False,
     'climax_patch': False,
     'climax_ui': False,
+    'pause_hide_patch': False,
+    'overlay_modes_patch': False,
 }
 # 1.15.2: in-memory copy of the ``show_vocalizations`` section.  The parser hot
 # path and the SPlayer formatter read this dictionary only, never the disk.
@@ -1320,7 +1322,7 @@ def manage_fonts_dialog(panel):
     files_page = Widgets.QWidget()
     files_lay = Widgets.QVBoxLayout(files_page)
     files_hint = Widgets.QLabel(
-        '这些字体只保存在 LimbusLyric 的私有目录，不会安装到 Windows。'
+        '这些字体只保存在无限歌词的私有目录，不会安装到 Windows。'
         '删除后立即重新加载应用字体库。')
     files_hint.setWordWrap(True)
     files_lay.addWidget(files_hint)
@@ -1366,7 +1368,7 @@ def manage_fonts_dialog(panel):
         if not path or not os.path.isfile(path):
             return
         if Widgets.QMessageBox.question(
-                dlg, '删除字体', '从 LimbusLyric 删除字体文件？\n\n%s' % os.path.basename(path),
+                dlg, '删除字体', '从无限歌词删除字体文件？\n\n%s' % os.path.basename(path),
                 Widgets.QMessageBox.Yes | Widgets.QMessageBox.No,
                 Widgets.QMessageBox.No) != Widgets.QMessageBox.Yes:
             return
@@ -3105,6 +3107,8 @@ def load_ext_settings(peek=False):
             'default_cover_dismissed': data.get('default_cover_dismissed') is True,
             'mixed_source': merged_mixed,
             'screenshot_auto_hide': _screenshot_options(data.get('screenshot_auto_hide')),
+            'pause_hide': _pause_hide_options(data.get('pause_hide')),
+            'overlay_mode': _overlay_mode_options(data.get('overlay_mode')),
             'splayer_direct': merged_splayer, 'show_vocalizations': merged_vocal,
             'climax_fx': merged_climax, 'screen_guard': _screen_guard_options(data.get('screen_guard'))}
 
@@ -3116,6 +3120,10 @@ def save_ext_settings(payload, *, typography_tracks=None):
     with _SETTINGS_LOCK:
         base = _load_raw_settings(force=True)
         merged = _deep_merge(base, patch)
+        if 'overlay_mode' in patch:
+            merged['overlay_mode'] = _overlay_mode_options(merged.get('overlay_mode'))
+        if 'pause_hide' in patch:
+            merged['pause_hide'] = _pause_hide_options(merged.get('pause_hide'))
         if 'screenshot_auto_hide' in patch:
             merged['screenshot_auto_hide'] = _screenshot_options(merged.get('screenshot_auto_hide'))
         merged.pop('taskbar_lyric', None)
@@ -7985,14 +7993,14 @@ _BEGINNER_TUTORIAL_TABS = (
          ('2', '回提词器，点「导出插件」',
           '在「播放」页把「播放器」选成「SPlayer-Next」，点顶部卡片的「导出插件」。电脑会打开文件夹并选中 limbus-lyric-bridge.js。可以先留着这个窗口，下一步找文件时会方便些。提词器也会自动检查并安装 AI 音乐助手。'),
          ('3', '回 SPlayer-Next，导入刚才那个文件',
-          '点「设置」→「插件管理」→「导入本地插件」。找到刚才打开的文件夹，选 limbus-lyric-bridge.js，点「打开」。确认「LimbusLyric 巴士提词器直连」旁边的开关已打开。'),
+          '点「设置」→「插件管理」→「导入本地插件」。找到刚才打开的文件夹，选 limbus-lyric-bridge.js，点「打开」。确认「无限歌词直连」旁边的开关已打开。'),
          ('4', '彻底重启 SPlayer-Next，让新插件生效',
           '点右上角的 × 有时只会收起窗口，播放器仍在后台运行。新插件需要等播放器完全退出、再打开时才会加载。\n'
           '在屏幕右下角时间旁边找到 SPlayer-Next 图标。如果没看到，可以点 ^ 小箭头展开。右键点图标，选择「退出」。等 2 秒，重新打开 SPlayer-Next，放一首歌。看到提词器顶部显示「● 播放中」，就表示连接成功了。'),
          ('更新', '插件怎么更新？',
           '无论用独立安装包还是整合包，升级提词器后，AI 音乐助手都会在后台自动更新。如果你修改过插件或已装了更高版本，提词器会保留现有版本。更新完成后，按第 4 步退出并重新打开 SPlayer-Next。\n'
           '如果更新说明提到联动桥接插件有新版，可以再点一次「导出插件」，到 SPlayer-Next「设置」→「插件管理」→「导入本地插件」，重新导入 limbus-lyric-bridge.js 覆盖旧版，再按第 4 步重启。\n'
-          '回「插件管理」核对两个插件的版本号。本版随附「LimbusLyric 巴士提词器直连」1.2.0 和「LimbusLyric AI 音乐助手」1.5.1。'),
+          '回「插件管理」核对两个插件的版本号。本版随附「无限歌词直连」1.2.0 和「LimbusLyric AI 音乐助手」1.5.1。'),
          ('可选', '想用 AI 写乐评或翻译歌词？',
           '在 SPlayer-Next 点「插件管理」→「LimbusLyric AI 音乐助手」→「设置」。照着服务商给你的资料，填「API 地址」（服务网址）、「模型」（模型名）和「API Key」（个人密钥，请勿发给别人）。要测试 AI 模型连接，拨动「一键测试 AI 连通性（切换即测）」。只听歌可以跳过。'),
          ('可选', '让翻译好的双语歌词回到播放器',
@@ -8781,7 +8789,7 @@ def _show_beginner_tutorial(panel, initial_tab=0):
 
     def change_page(index):
         is_feedback = index == feedback_index
-        dialog.setWindowTitle('提交反馈 · 自动附带设备信息与今日日志' if is_feedback else '新手教程 · 第一次使用巴士提词器')
+        dialog.setWindowTitle('提交反馈 · 自动附带设备信息与今日日志' if is_feedback else '新手教程 · 第一次使用无限歌词')
         page_title.setText('提交反馈' if is_feedback else '新手教程')
         copy_btn.setVisible(index == 3)
         if is_feedback:
@@ -9267,10 +9275,10 @@ def _install_splayer_player_option(panel):
 # --------------------------------------------------------------------------------------
 _SPLAYER_BUILTIN_PLUGIN_FILENAME = 'limbus-lyric-bridge.js'
 _SPLAYER_BUILTIN_PLUGIN_SOURCE = r'''/**
- * @name LimbusLyric 巴士提词器直连
+ * @name 无限歌词直连
  * @id limbus.lyric.bridge
  * @version 1.2.0
- * @description 与 LimbusLyric 巴士提词器联动：实时显示连接状态，并在切歌/换词时零延迟唤醒提词器同步逐字与双语歌词；歌词就绪时直接推送到提词器，导入歌曲选词后也能自动上屏。
+ * @description 与无限歌词联动：实时显示连接状态，并在切歌/换词时零延迟唤醒提词器同步逐字与双语歌词；歌词就绪时直接推送到提词器，导入歌曲选词后也能自动上屏。
  * @author LimbusLyric
  * @apiLevel 2
  * @grant network ui
@@ -9278,7 +9286,7 @@ _SPLAYER_BUILTIN_PLUGIN_SOURCE = r'''/**
 
 "use strict";
 
-const PLUGIN_LABEL = "LimbusLyric 巴士提词器直连";
+const PLUGIN_LABEL = "无限歌词直连";
 const DEFAULT_PORT = 14568;
 const DEFAULT_POLL_INTERVAL_SEC = 5;
 const MIN_PORT = 1024;
@@ -9477,13 +9485,13 @@ function handleConnected(info) {
     ? "歌词缓存就绪（双语随音源）"
     : "歌词未缓存";
   logInfo(
-    `已连接 LimbusLyric ${version}（端口 ${state.port}）；` +
+    `已连接无限歌词 ${version}（端口 ${state.port}）；` +
       `当前歌曲：${describeSong(info)}；${wordState}；${cacheState}`,
   );
 
   if (state.notifyOnChange) {
     const ready = info.word_timed ? "逐字歌词直连就绪" : "歌词直连就绪";
-    notifyUser(`已连接 LimbusLyric ${version}（${ready}）`);
+    notifyUser(`已连接无限歌词 ${version}（${ready}）`);
   }
 }
 
@@ -9493,11 +9501,11 @@ function handleDisconnected(reason) {
   state.lastInfo = null;
   const suffix = reason ? `，${reason}` : "";
   logWarn(
-    `LimbusLyric 提词器已断开（端口 ${state.port}${suffix}），` +
+    `无限歌词已断开（端口 ${state.port}${suffix}），` +
       `将在提词器恢复后自动重连`,
   );
   if (state.notifyOnChange) {
-    notifyUser("LimbusLyric 提词器已断开");
+    notifyUser("无限歌词已断开");
   }
 }
 
@@ -14851,7 +14859,7 @@ def _panel_search_context(panel):
         precise = bool(panel.precise_tracking_check.isChecked())
     except Exception:
         precise = True
-    require_pair = not trans_only and getattr(panel, '_h95f5_bilingual_mode', 'original') == 'bilingual'
+    require_pair = not trans_only and _any_surface_needs_translation(panel)
     return source, trans_only, precise, require_pair
 
 
@@ -16990,7 +16998,7 @@ def _community_metadata(raw):
         raise ValueError('插件入口无效')
     _community_version(info.get('version'))
     if _community_version(info.get('min_host')) > _community_version(PROJECT_RELEASE_VERSION):
-        raise ValueError('请先升级巴士提词器，再安装此版本插件')
+        raise ValueError('请先升级无限歌词，再安装此版本插件')
     return info
 
 
@@ -18007,7 +18015,7 @@ class _CommunityManager:
         card.setObjectName('settingsCard')
         self.card = card
         box = W.QVBoxLayout(card)
-        title = W.QLabel('扩展插件 · 巴士乐友广场（可选）')
+        title = W.QLabel('扩展插件 · 无限乐友广场（可选）')
         title.setObjectName('cardTitle')
         box.addWidget(title)
         self.status = W.QLabel()
@@ -18072,7 +18080,7 @@ class _CommunityManager:
         row = W.QHBoxLayout(card)
         labels = self.play_labels = W.QVBoxLayout()
         row.addLayout(labels, 1)
-        title = W.QLabel('✦ 巴士乐友广场 · 社区插件（可选）', card)
+        title = W.QLabel('✦ 无限乐友广场 · 社区插件（可选）', card)
         title.setObjectName('extCommunityPlayTitle')
         self.play_subtitle = W.QLabel(card)
         self.play_subtitle.setObjectName('extCommunityPlaySubtitle')
@@ -18179,7 +18187,7 @@ class _CommunityManager:
                 btn.setText('正在下载插件…')
                 btn.setEnabled(False)
             elif self.module:
-                btn.setText('✦ 巴士乐友广场')
+                btn.setText('✦ 无限乐友广场')
                 btn.setEnabled(True)
             else:
                 btn.setText('✦ 下载社区插件')
@@ -18272,7 +18280,7 @@ class _CommunityManager:
         dlg = W.QDialog(self.panel)
         dlg.setObjectName('extCommunityInstallPromptDialog')
         dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        dlg.setWindowTitle('巴士乐友广场 · 获取可选插件')
+        dlg.setWindowTitle('无限乐友广场 · 获取可选插件')
         dlg.setAttribute(Qt.WA_DeleteOnClose, True)
         dlg.setMinimumWidth(460)
         dlg.setStyleSheet("""
@@ -18320,7 +18328,7 @@ class _CommunityManager:
         cbox = W.QVBoxLayout(card)
         cbox.setContentsMargins(16, 14, 16, 14)
         cbox.setSpacing(8)
-        title = W.QLabel('✦ 巴士乐友广场（独立可选插件）', card)
+        title = W.QLabel('✦ 无限乐友广场（独立可选插件）', card)
         title.setObjectName('promptTitle')
         title.setTextFormat(Qt.PlainText)
         sub = W.QLabel('发现同好神曲 · 自动读封面 · 当前播放器无缝一键收听', card)
@@ -18416,7 +18424,7 @@ class _CommunityManager:
         if row is None:
             raise RuntimeError('找不到底部操作栏')
         q = _qt()
-        self.button = q['QtWidgets'].QPushButton('✦ 巴士乐友广场')
+        self.button = q['QtWidgets'].QPushButton('✦ 无限乐友广场')
         self.button.setObjectName('extCommunityEntryBtn')
         self.button.setCursor(q['Qt'].PointingHandCursor)
         self.button.setStyleSheet(_community_cta_qss(
@@ -18620,7 +18628,7 @@ def _cleanup_legacy_author_footer(panel):
 
     if footer_row is None or getattr(panel, '_ext_official_hub_btn', None) is not None:
         return
-    note = W.QLabel('LimbusLyric · 官方发布页 aiwuxian.cc/app')
+    note = W.QLabel('无限歌词 · 官方发布页 aiwuxian.cc/app')
     note.setObjectName('extFooterNote')
     note.setStyleSheet('color: #7d7679; font-size: 11px; background: transparent;')
     note.setWordWrap(True)
@@ -21401,6 +21409,8 @@ def _patch_frontend_theme_and_shell(module_globals):
                 widget.setProperty('h75SearchIgnore', True)
                 widget.hide()
         bar = getattr(panel, 'window_title_bar', None)
+        if getattr(bar, 'title', None) is not None:
+            bar.title.setText('无限歌词 WuxianLyric')
         if getattr(bar, 'build', None) is not None:
             bar.build.setText('v' + PROJECT_RELEASE_VERSION)
             bar.build.setToolTip(_FRONTEND_THEMES[theme_of(panel)][0])
@@ -21563,6 +21573,8 @@ def _patch_frontend_theme_and_shell(module_globals):
         except Exception as exc:
             log('新版布局配置迁移失败', exc=exc)
         original_init(panel, *args, **kwargs)
+        if hasattr(panel, 'setWindowTitle'):
+            panel.setWindowTitle('无限歌词 WuxianLyric')
         try:
             if callable(base_popup):
                 panel._h73_show_background_popup = lambda: show_popup(panel)
@@ -21572,6 +21584,1127 @@ def _patch_frontend_theme_and_shell(module_globals):
 
     panel_type.__init__ = init
     g['_ext_frontend_shell_patched'] = True
+
+
+# The frozen LyricWindow remains the only lyric clock in all three modes.
+_OVERLAY_MODES_ORDER = ('teleprompter', 'desktop_bar', 'dynamic_island')
+_OVERLAY_MODE_LABELS = (
+    ('teleprompter', '✦ 艺术悬浮提词'),
+    ('desktop_bar', '▤ 传统桌面歌词'),
+    ('dynamic_island', '● 灵动岛歌词'),
+)
+
+
+def _normalize_enabled_modes(raw_enabled, fallback_mode):
+    fallback = fallback_mode if fallback_mode in _OVERLAY_MODES_ORDER else 'teleprompter'
+    if isinstance(raw_enabled, (list, tuple, set)):
+        valid = set(m for m in raw_enabled if m in _OVERLAY_MODES_ORDER)
+        ordered = [m for m in _OVERLAY_MODES_ORDER if m in valid]
+        if ordered:
+            return ordered
+    return [fallback]
+
+
+def _any_surface_needs_translation(panel):
+    art_bilingual = getattr(panel, '_h95f5_bilingual_mode', 'original') == 'bilingual'
+    modes = getattr(panel, '_ext_overlay_modes', None)
+    if modes is None:
+        return art_bilingual
+    cfg = modes.cfg if isinstance(getattr(modes, 'cfg', None), dict) else overlay_mode_cfg()
+    enabled = cfg.get('enabled_modes') or [cfg.get('mode', 'teleprompter')]
+    if 'teleprompter' in enabled and art_bilingual:
+        return True
+    if 'desktop_bar' in enabled and cfg.get('bar_lyric_mode', 'bilingual') in ('bilingual', 'translation'):
+        return True
+    if 'dynamic_island' in enabled and cfg.get('island_lyric_mode', 'bilingual') in ('bilingual', 'translation'):
+        return True
+    return False
+
+
+def _track_line_translation(track, idx, expected_text):
+    if not expected_text or not isinstance(track, dict):
+        return ''
+    lines = track.get('lines')
+    if not isinstance(lines, list) or not (0 <= idx < len(lines)):
+        return ''
+    row = lines[idx]
+    if not isinstance(row, dict):
+        return ''
+    original = str(row.get('text') or '').strip()
+    if original and original != expected_text.strip():
+        return ''
+    translated = str(row.get('translation') or '').strip()
+    if not translated:
+        return ''
+    if re.sub(r'\s+', '', translated).casefold() == re.sub(r'\s+', '', expected_text).casefold():
+        return ''
+    return translated
+
+
+def _overlay_mode_options(raw):
+    raw = raw if isinstance(raw, dict) else {}
+
+    def flag(key, default=False):
+        return raw[key] if type(raw.get(key)) is bool else default
+
+    def number(key, default, low, high):
+        return max(low, min(high, _as_int(raw.get(key), default)))
+
+    def coordinate(key):
+        value = raw.get(key)
+        return value if type(value) is int and -1000000 <= value <= 1000000 else None
+
+    raw_mode = raw.get('mode')
+    mode = raw_mode if raw_mode in ('desktop_bar', 'dynamic_island') else 'teleprompter'
+    if 'enabled_modes' in raw:
+        enabled_modes = _normalize_enabled_modes(raw.get('enabled_modes'), mode)
+    else:
+        enabled_modes = [mode]
+    if mode not in enabled_modes:
+        mode = enabled_modes[-1]
+    motion = raw.get('bar_motion')
+    backdrop = raw.get('bar_backdrop')
+    island_motion = raw.get('island_motion')
+    color = str(raw.get('bar_highlight_color') or '')
+    hover_mode = raw.get('island_hover_mode')
+    if hover_mode not in ('auto_hide', 'expand', 'none'):
+        hover_mode = 'none' if ('island_hover_mode' not in raw and raw.get('island_hover_expand') is False) else 'auto_hide'
+    bar_lyric_mode = raw.get('bar_lyric_mode')
+    if bar_lyric_mode not in ('bilingual', 'original', 'translation'):
+        bar_lyric_mode = 'bilingual'
+    island_lyric_mode = raw.get('island_lyric_mode')
+    if island_lyric_mode not in ('bilingual', 'original', 'translation'):
+        island_lyric_mode = 'original' if ('island_lyric_mode' not in raw and raw.get('island_dual_line') is False) else 'bilingual'
+    raw_ih = _as_int(raw.get('island_height'), 0)
+    raw_bh = _as_int(raw.get('bar_height'), 0)
+    return {
+        'mode': mode,
+        'enabled_modes': enabled_modes,
+        'bar_locked': flag('bar_locked'), 'bar_dual_line': flag('bar_dual_line', True),
+        'bar_lyric_mode': bar_lyric_mode,
+        'bar_font_pt': number('bar_font_pt', 24, 14, 48), 'bar_width': number('bar_width', 780, 360, 1600),
+        'bar_height': 0 if raw_bh <= 0 else max(56, min(260, raw_bh)),
+        'bar_motion': motion if motion in ('typewriter', 'bounce', 'slide', 'fade', 'random') else 'glide',
+        'bar_backdrop': backdrop if backdrop in ('glass', 'glow', 'transparent') else 'glass',
+        'bar_follow_font': flag('bar_follow_font', False),
+        'bar_highlight_color': color if re.fullmatch(r'#[0-9a-fA-F]{6}', color) else '#EF6B6B',
+        'bar_x': coordinate('bar_x'), 'bar_y': coordinate('bar_y'),
+        'island_style': 'pill' if raw.get('island_style') == 'pill' else 'notch',
+        'island_locked': flag('island_locked'),
+        'island_lyric_mode': island_lyric_mode,
+        'island_dual_line': island_lyric_mode == 'bilingual',
+        'island_follow_font': flag('island_follow_font', False),
+        'island_width': number('island_width', 560, 300, 1600),
+        'island_height': 0 if raw_ih <= 0 else max(32, min(160, raw_ih)),
+        'island_font_pt': number('island_font_pt', 22, 16, 34),
+        'island_motion': island_motion if island_motion in ('fluid', 'dissolve', 'slide', 'spring') else 'fluid',
+        'island_offset_x': number('island_offset_x', 0, -800, 800),
+        'island_offset_y': number('island_offset_y', 0, 0, 300),
+        'island_hover_mode': hover_mode,
+        'island_hover_expand': hover_mode == 'expand',
+    }
+
+
+def overlay_mode_cfg():
+    return _overlay_mode_options(_load_raw_settings().get('overlay_mode'))
+
+
+def save_overlay_mode_cfg(**kwargs):
+    patch = dict(kwargs)
+    if 'island_dual_line' in patch and 'island_lyric_mode' not in patch:
+        patch['island_lyric_mode'] = 'bilingual' if patch['island_dual_line'] else 'original'
+    if 'enabled_modes' in patch:
+        ordered = _normalize_enabled_modes(patch.get('enabled_modes'), patch.get('mode') or overlay_mode_cfg()['mode'])
+        patch['enabled_modes'] = ordered
+        if 'mode' not in patch:
+            cur_mode = overlay_mode_cfg()['mode']
+            patch['mode'] = cur_mode if cur_mode in ordered else ordered[-1]
+        elif patch['mode'] not in ordered:
+            patch['mode'] = ordered[-1]
+    elif 'mode' in patch:
+        m = patch['mode'] if patch['mode'] in _OVERLAY_MODES_ORDER else 'teleprompter'
+        patch['mode'] = m
+        patch['enabled_modes'] = [m]
+    return save_ext_settings({'overlay_mode': patch})['overlay_mode']
+
+
+def active_overlay_windows(panel):
+    modes = getattr(panel, '_ext_overlay_modes', None)
+    if modes is None:
+        return [panel.lyric_window]
+    windows = []
+    enabled = modes.cfg.get('enabled_modes') or [modes.cfg.get('mode', 'teleprompter')]
+    if 'teleprompter' in enabled:
+        windows.append(panel.lyric_window)
+    for name in ('desktop_bar', 'dynamic_island'):
+        view = modes.surfaces.get(name)
+        if view is not None:
+            windows.append(view)
+    return windows or [panel.lyric_window]
+
+
+def active_overlay_window(panel):
+    modes = getattr(panel, '_ext_overlay_modes', None)
+    if modes is None:
+        return panel.lyric_window
+    enabled = modes.cfg.get('enabled_modes') or [modes.cfg.get('mode', 'teleprompter')]
+    if modes.compact is not None and 'teleprompter' not in enabled:
+        return modes.compact
+    if modes.compact is not None and modes.cfg.get('mode') in modes.surfaces:
+        return modes.surfaces[modes.cfg['mode']]
+    return panel.lyric_window
+
+
+def _overlay_transport(command):
+    key = {'prev': 0xB1, 'playpause': 0xB3, 'next': 0xB0}.get(command)
+    if key is None:
+        return False
+    with _SPLAYER['lock']:
+        bridge = _SPLAYER.get('bridge')
+    if bridge is not None and _splayer_enabled_fast() and bridge.is_online():
+        if bridge.send_transport(command):
+            return True
+    if os.name != 'nt':
+        return False
+    import ctypes
+    user = ctypes.windll.user32
+    user.keybd_event(key, 0, 0, 0)
+    user.keybd_event(key, 0, 2, 0)
+    return True
+
+
+def _island_progress(timeline, index, text, pos, duration, precise):
+    """Use the host's absolute millisecond clock, including after seeks."""
+    if not text or pos < 0 or not 0 <= index < len(timeline):
+        return 1.
+    row = timeline[index]
+    if not isinstance(row, (tuple, list)) or len(row) < 2 or row[1] != text:
+        return 1.
+    start = _as_int(row[0], -1)
+    following = timeline[index + 1] if index + 1 < len(timeline) else None
+    end = _as_int(following[0], -1) if isinstance(following, (tuple, list)) and following else duration
+    if start < 0 or (end > start and pos >= end):
+        return 1.
+    # Provider events are (onset, exclusive character end, [release, first character]).
+    # Hold the boundary across rests instead of sweeping through the next token early.
+    if precise and len(row) >= 3 and row[2]:
+        events = row[2]
+        try:
+            previous = 0
+            for i, event in enumerate(events):
+                onset, stop = int(event[0]), min(len(text), int(event[1]))
+                if stop < previous:
+                    raise ValueError('non-monotonic lyric boundary')
+                if pos < onset:
+                    return previous / len(text)
+                limit = int(events[i + 1][0]) if i + 1 < len(events) else end
+                release = int(event[2]) if len(event) > 2 and event[2] is not None else limit
+                if release <= onset:
+                    release = limit
+                if limit > onset:
+                    release = min(release, limit)
+                if pos < release:
+                    first = int(event[3]) if len(event) > 3 else previous
+                    first = max(previous, min(stop, first))
+                    return (first + (stop - first) * (pos - onset) / (release - onset)) / len(text)
+                previous = max(previous, stop)
+            if previous == len(text):
+                return 1.
+        except (TypeError, ValueError, IndexError, KeyError, OverflowError):
+            pass  # Incomplete provider data can still use the LRC interval.
+    return max(0., (pos - start) / (end - start)) if end > start else 1.
+
+
+def _overlay_same_track(panel, live_title, live_artist, loaded_song, loaded_artist):
+    if not live_title:
+        return True
+    if not loaded_song:
+        return False
+    same_fn = getattr(panel, '_same_track', None)
+    if callable(same_fn):
+        try:
+            return bool(same_fn(live_title, live_artist, loaded_song, loaded_artist))
+        except TypeError:
+            try:
+                return bool(same_fn((live_title, live_artist), (loaded_song, loaded_artist)))
+            except Exception:
+                pass
+        except Exception:
+            pass
+    id_fn = getattr(panel, '_track_identity', None)
+    if callable(id_fn):
+        try:
+            a = str(id_fn(live_title, live_artist) or '').strip()
+            b = str(id_fn(loaded_song, loaded_artist) or '').strip()
+            if a and b and a == b:
+                return True
+        except Exception:
+            pass
+    live_key = _clean(live_title)
+    loaded_key = _clean(loaded_song)
+    if not live_key or not loaded_key:
+        return False
+    loaded_artist_key = _clean(loaded_artist)
+    title_same = (live_key == loaded_key or
+                  bool(loaded_artist_key and live_key in (loaded_key + loaded_artist_key,
+                                                          loaded_artist_key + loaded_key)))
+    if not title_same:
+        return False
+    if live_artist and loaded_artist:
+        return bool(_artist_alias_match(live_artist, loaded_artist))
+    return True
+
+
+class _OverlayModes:
+    def __init__(self, panel, host, views, raw_source_show=None):
+        self.panel = panel
+        self.host = host
+        self.views = views
+        self.source = panel.lyric_window
+        self._raw_source_show = raw_source_show
+        self.cfg = overlay_mode_cfg()
+        self.surfaces = {}
+        self.tray_actions = {}
+        self.card = self.unlock = None
+        self.closed = False
+        self.wanted = bool(getattr(panel, '_is_started', False))
+        self.last_sample = self.next_meta = 0.
+        self.meta = {}
+        self.last_keys = {}
+        self.playback = ''
+        self.playback_at = 0.
+        self.empty_pause_hidden = False
+        self.empty_paused_since = None
+        QCore = _qt()['QtCore']
+        parent = panel if isinstance(panel, QCore.QObject) else None
+        self.heartbeat = QCore.QTimer(parent)
+        self.heartbeat.setInterval(500)
+        self.heartbeat.timeout.connect(_safe_slot(self._heartbeat))
+        self.source._ext_overlay_modes = panel._ext_overlay_modes = self
+        self.apply(self.cfg)
+        try:
+            self._controls()
+            self._sync_controls()
+        except Exception as exc:
+            log('歌词呈现形态控件安装失败', exc=exc)
+
+    @property
+    def compact(self):
+        if not self.surfaces:
+            return None
+        preferred = self.cfg.get('mode')
+        if preferred in self.surfaces:
+            return self.surfaces[preferred]
+        for name in ('desktop_bar', 'dynamic_island'):
+            if name in self.surfaces:
+                return self.surfaces[name]
+        return None
+
+    def source_enabled(self):
+        enabled = self.cfg.get('enabled_modes') or [self.cfg.get('mode', 'teleprompter')]
+        return 'teleprompter' in enabled
+
+    def suppresses_source(self):
+        return bool(self.surfaces) and not self.source_enabled()
+
+    def _art_lyric_mode(self):
+        return 'bilingual' if getattr(self.panel, '_h95f5_bilingual_mode', 'original') == 'bilingual' else 'original'
+
+    def _set_art_lyric_mode(self, mode):
+        mode = 'bilingual' if mode == 'bilingual' else 'original'
+        setter = self.host.get('_h95f6_set_bilingual')
+        combo = getattr(self.panel, 'h95f5_bilingual_combo', None)
+        if callable(setter):
+            setter(self.panel, mode == 'bilingual', True)
+        elif combo is not None and hasattr(combo, 'findData'):
+            idx = combo.findData(mode)
+            if idx >= 0 and combo.currentIndex() != idx:
+                combo.setCurrentIndex(idx)
+            else:
+                self.panel._h95f5_bilingual_mode = mode
+                self.source._h95f5_bilingual_mode = mode
+                if hasattr(self.source, 'update'):
+                    self.source.update()
+        else:
+            self.panel._h95f5_bilingual_mode = mode
+            self.source._h95f5_bilingual_mode = mode
+            if hasattr(self.source, 'update'):
+                self.source.update()
+        if self.card is not None and hasattr(self.card, 'sync_art_mode'):
+            self.card.sync_art_mode(self._art_lyric_mode())
+        self._ensure_translation_fetch()
+
+    def _on_host_art_lyric_changed(self, *_args):
+        if self.card is not None and hasattr(self.card, 'sync_art_mode'):
+            self.card.sync_art_mode(self._art_lyric_mode())
+        self._ensure_translation_fetch()
+
+    def _track_has_translations(self):
+        for owner in (self.source, self.panel):
+            track = getattr(owner, '_h95_unified_track', None)
+            lines = track.get('lines') if isinstance(track, dict) else None
+            if isinstance(lines, list) and any(
+                isinstance(r, dict) and str(r.get('translation') or '').strip()
+                for r in lines
+            ):
+                return True
+        return False
+
+    def _ensure_translation_fetch(self):
+        if self.closed or not _any_surface_needs_translation(self.panel):
+            return False
+        if not str(getattr(self.panel, '_loaded_song', '') or '').strip():
+            return False
+        if self._track_has_translations():
+            return False
+        fetch_fn = self.host.get('_h95f5_schedule_translation_fetch')
+        if not callable(fetch_fn):
+            return False
+        try:
+            return bool(fetch_fn(self.panel))
+        except Exception:
+            return False
+
+    def _controls(self):
+        W = _qt()['QtWidgets']
+        tabs = getattr(self.panel, 'main_tabs', None)
+        page = tabs.widget(0) if callable(getattr(tabs, 'widget', None)) else None
+        if isinstance(page, W.QScrollArea):
+            page = page.widget()
+        layout = page.layout() if isinstance(page, W.QWidget) else None
+        if isinstance(layout, W.QVBoxLayout):
+            community = getattr(self.panel, '_ext_community_play_card', None)
+            index = layout.indexOf(community) + 1 if community is not None else 0
+            self.card = self.views.ModeCard(
+                self.cfg,
+                height_provider=self._live_surface_height,
+                art_mode_getter=self._art_lyric_mode,
+            )
+            self.card.changed.connect(_safe_slot(self.change))
+            self.card.art_lyric_changed.connect(_safe_slot(self._set_art_lyric_mode))
+            layout.insertWidget(index, self.card)
+            self.panel._ext_overlay_mode_card = self.card
+        if not getattr(self, '_art_signals_bound', False):
+            self._art_signals_bound = True
+            combo = getattr(self.panel, 'h95f5_bilingual_combo', None)
+            if combo is not None and hasattr(combo, 'currentIndexChanged'):
+                combo.currentIndexChanged.connect(_safe_slot(self._on_host_art_lyric_changed))
+            chk = getattr(self.panel, 'h95f6_bilingual_check', None)
+            if chk is not None and hasattr(chk, 'toggled'):
+                chk.toggled.connect(_safe_slot(self._on_host_art_lyric_changed))
+        menu = getattr(self.panel, 'tray_menu', None)
+        tray = getattr(self.panel, 'tray_icon', None)
+        if tray is not None and callable(getattr(tray, 'setToolTip', None)):
+            try:
+                tray.setToolTip('无限歌词 WuxianLyric')
+            except Exception:
+                pass
+        if menu is None and tray is not None:
+            menu = tray.contextMenu()
+        if menu is not None:
+            self._install_tray_controls(menu)
+
+    def _install_tray_controls(self, menu):
+        W = _qt()['QtWidgets']
+        existing = list(menu.actions())
+        for act in existing:
+            text = str(act.text() or '')
+            if 'LimbusLyric' in text and '退出' in text:
+                act.setText('退出无限歌词')
+        # Insert right after "显示控制面板" (or the first action) with clean separators.
+        anchor = None
+        for i, act in enumerate(existing):
+            text = str(act.text() or '')
+            if '控制面板' in text or '主界面' in text or '显示' in text:
+                anchor = existing[i + 1] if i + 1 < len(existing) else None
+                break
+        if anchor is None and len(existing) > 1:
+            anchor = existing[1]
+        sep_top = W.QAction(menu)
+        sep_top.setSeparator(True)
+        sep_bottom = W.QAction(menu)
+        sep_bottom.setSeparator(True)
+        inserted = [sep_top]
+        self.tray_actions = {}
+        for mode_name, label in _OVERLAY_MODE_LABELS:
+            action = W.QAction(label, menu)
+            action.setCheckable(True)
+            action.triggered.connect(_safe_slot(lambda checked=False, m=mode_name: self._tray_toggle_mode(m, checked)))
+            self.tray_actions[mode_name] = action
+            inserted.append(action)
+        self.unlock = W.QAction('解锁桌面歌词 / 灵动岛', menu)
+        self.unlock.triggered.connect(_safe_slot(lambda: self.change({'bar_locked': False, 'island_locked': False})))
+        inserted.append(self.unlock)
+        inserted.append(sep_bottom)
+        if anchor is not None:
+            for act in inserted:
+                menu.insertAction(anchor, act)
+        else:
+            for act in inserted:
+                menu.addAction(act)
+        if hasattr(menu, 'aboutToShow'):
+            menu.aboutToShow.connect(_safe_slot(self._sync_tray_menu))
+        self._sync_tray_menu()
+
+    def _sync_tray_menu(self):
+        started = bool(getattr(self.panel, '_is_started', False))
+        enabled = self.cfg.get('enabled_modes') or [self.cfg.get('mode', 'teleprompter')]
+        for mode_name, action in self.tray_actions.items():
+            blocked = action.blockSignals(True)
+            try:
+                action.setChecked(started and (mode_name in enabled))
+            finally:
+                action.blockSignals(blocked)
+        if self.unlock is not None:
+            self.unlock.setEnabled(bool(self.cfg.get('bar_locked') or self.cfg.get('island_locked')))
+
+    def _tray_toggle_mode(self, mode_name, checked=None):
+        if self.closed:
+            return
+        started = bool(getattr(self.panel, '_is_started', False))
+        enabled = list(self.cfg.get('enabled_modes') or [self.cfg.get('mode', 'teleprompter')])
+        if not started:
+            # Stopped state: clicking any mode enables it immediately and starts lyrics!
+            self.change({'enabled_modes': [mode_name], 'mode': mode_name})
+            start_fn = getattr(self.panel, 'start', None)
+            if callable(start_fn):
+                start_fn()
+            self._sync_tray_menu()
+            return
+        want_on = (mode_name not in enabled) if checked is None else bool(checked)
+        if want_on:
+            if mode_name not in enabled:
+                enabled.append(mode_name)
+                ordered = _normalize_enabled_modes(enabled, mode_name)
+                self.change({'enabled_modes': ordered, 'mode': mode_name})
+        else:
+            remaining = [m for m in enabled if m != mode_name]
+            if not remaining:
+                # Turning off the very last active mode stops lyrics while keeping enabled_modes non-empty.
+                stop_fn = getattr(self.panel, 'stop', None)
+                if callable(stop_fn):
+                    stop_fn()
+            else:
+                next_mode = self.cfg['mode'] if self.cfg['mode'] in remaining else remaining[-1]
+                self.change({'enabled_modes': remaining, 'mode': next_mode})
+        self._sync_tray_menu()
+
+    def _live_surface_height(self, mode):
+        view = self.surfaces.get(mode)
+        if view is None:
+            return None
+        if mode == 'dynamic_island':
+            return round(float(getattr(view, 'compact_height', 0.) or view.height()))
+        if mode == 'desktop_bar':
+            return int(view.height())
+        return None
+
+    def change(self, changes):
+        changes = dict(changes)
+        # Keep horizontal center anchored when resizing DesktopBar width after a user drag.
+        if ('bar_width' in changes and 'bar_x' not in changes
+                and self.cfg.get('bar_x') is not None):
+            old_x, old_y = self.cfg.get('bar_x'), self.cfg.get('bar_y')
+            area = None
+            try:
+                QPoint = _qt()['QtCore'].QPoint
+                QApp = _qt()['QtWidgets'].QApplication
+                pt = QPoint(old_x, old_y) if old_y is not None else None
+                screen = QApp.screenAt(pt) if pt is not None else None
+                screen = screen or QApp.primaryScreen()
+                area = screen.availableGeometry() if screen is not None else None
+            except Exception:
+                area = None
+            new_raw_w = max(360, min(1600, _as_int(changes['bar_width'], self.cfg['bar_width'])))
+            old_w = min(area.width(), self.cfg['bar_width']) if area is not None else self.cfg['bar_width']
+            new_w = min(area.width(), new_raw_w) if area is not None else new_raw_w
+            new_x = round(old_x + (old_w - new_w) / 2)
+            if area is not None:
+                new_x = max(area.left(), min(new_x, area.right() + 1 - new_w))
+            changes['bar_x'] = int(new_x)
+        try:
+            cfg = save_overlay_mode_cfg(**changes)
+        except Exception as exc:
+            _settings_save_failed(self.panel, '歌词呈现形态', exc)
+            cfg = self.cfg
+        self.apply(cfg)
+
+    def command(self, key, source_mode=None):
+        if key == 'stop':
+            self.panel.stop()
+        elif key == 'lock':
+            target = source_mode if source_mode in ('desktop_bar', 'dynamic_island') else self.cfg['mode']
+            self.change({'bar_locked' if target == 'desktop_bar' else 'island_locked': True})
+        else:
+            _overlay_transport(key)
+
+    def _sync_controls(self):
+        if self.card is not None:
+            self.card.sync(self.cfg)
+            if hasattr(self.card, 'sync_art_mode'):
+                self.card.sync_art_mode(self._art_lyric_mode())
+        self._sync_tray_menu()
+
+    def _hide_surface(self, view):
+        if view is None:
+            return
+        if hasattr(view, 'suspend_auto_hide'):
+            view.suspend_auto_hide()
+        if view.isVisible():
+            _pause_remove_topmost(view)
+            view.hide()
+
+    def apply(self, cfg):
+        if self.closed:
+            return
+        old_enabled = set(self.cfg.get('enabled_modes') or [self.cfg.get('mode', 'teleprompter')])
+        new_enabled = set(cfg.get('enabled_modes') or [cfg.get('mode', 'teleprompter')])
+        switching = old_enabled != new_enabled or cfg['mode'] != self.cfg['mode']
+        self.cfg = cfg
+        self._sync_controls()
+
+        # Destroy compact surfaces that were unchecked.
+        for name in list(self.surfaces):
+            if name not in new_enabled:
+                view = self.surfaces.pop(name)
+                self.last_keys.pop(name, None)
+                self._hide_surface(view)
+                view.deleteLater()
+
+        # Hide art source ONLY when teleprompter is not enabled and at least one compact surface is active.
+        if 'teleprompter' not in new_enabled and self.source.isVisible():
+            _pause_remove_topmost(self.source)
+            self.source.hide()
+
+        point = self.panel.frameGeometry().center() if hasattr(self.panel, 'frameGeometry') else None
+        for name in ('desktop_bar', 'dynamic_island'):
+            if name in new_enabled:
+                view = self.surfaces.get(name)
+                if view is None:
+                    cls = self.views.DesktopBarWindow if name == 'desktop_bar' else self.views.DynamicIslandWindow
+                    view = cls()
+                    view.command.connect(_safe_slot(lambda k, src=name: self.command(k, src)))
+                    if name == 'desktop_bar':
+                        view.moved.connect(_safe_slot(lambda x, y: self.change(dict(bar_x=x, bar_y=y))))
+                    else:
+                        view.can_restore = self._can_restore_island
+                        view.on_restore = self._restore_island_hover
+                    view._ext_screenshot_guard = getattr(self.panel, '_ext_screenshot_guard', None)
+                    view._ext_pause_guard = getattr(self.panel, '_ext_pause_guard', None)
+                    self.surfaces[name] = view
+                view.configure(cfg, point)
+
+        if switching:
+            self.wanted = bool(getattr(self.panel, '_is_started', False))
+        self.last_keys.clear()
+        self._ensure_translation_fetch()
+        if self.wanted and (switching or self.surfaces):
+            self.show()
+        self._sync_heartbeat()
+
+    def _sync_heartbeat(self):
+        timer = getattr(self, 'heartbeat', None)
+        if timer is None:
+            return
+        guard = getattr(self.panel, '_ext_pause_guard', None)
+        active = (not self.closed and bool(self.surfaces) and self.wanted
+                  and bool(getattr(self.panel, '_is_started', False))
+                  and not getattr(guard, 'idle_hidden', False))
+        if active:
+            if not timer.isActive():
+                timer.start()
+        else:
+            timer.stop()
+
+    def _read_meta(self):
+        try:
+            # Only the host's read-only projection supplies metadata. Full snapshot()
+            # also polls UIA and mouse gestures, and must never run on this path.
+            meta = self.panel.media_sync.snapshot_clock() or {}
+            if not isinstance(meta, dict):
+                meta = {}
+        except Exception:
+            meta = {}
+        self.meta = meta
+        self.next_meta = time.monotonic() + .5
+        return meta
+
+    def _heartbeat(self):
+        if (self.closed or not self.surfaces or not self.wanted
+                or not getattr(self.panel, '_is_started', False)):
+            self._sync_heartbeat()
+            return
+        guard = getattr(self.panel, '_ext_pause_guard', None)
+        if getattr(guard, 'idle_hidden', False):
+            self._sync_heartbeat()
+            return
+        now = time.monotonic()
+        timeline = getattr(self.source, 'lyric_timeline', None) or ()
+        meta = self._read_meta()
+        status = str(meta.get('status') or '').strip().lower()
+        if not timeline:
+            cfg = pause_hide_cfg()
+            if not cfg['enabled']:
+                self.empty_paused_since = None
+                if self.empty_pause_hidden:
+                    self.empty_pause_hidden = False
+                    self.show('pause-hide-disabled')
+                    return
+            elif status in ('paused', 'stopped'):
+                if self.empty_paused_since is None:
+                    self.empty_paused_since = now
+                timeout_s = cfg['timeout_sec'] if cfg['timeout_sec'] > 0 else .25
+                if not self.empty_pause_hidden and now - self.empty_paused_since >= timeout_s:
+                    self.empty_pause_hidden = True
+                    self.hide_compact()
+                    return
+            elif status == 'playing':
+                self.empty_paused_since = None
+                if self.empty_pause_hidden:
+                    self.empty_pause_hidden = False
+                    self.show('empty-pause-resume')
+                    return
+            else:
+                self.empty_paused_since = None
+        else:
+            self.empty_paused_since = None
+            if self.empty_pause_hidden:
+                self.empty_pause_hidden = False
+                self.show('timeline-loaded')
+                return
+        if self.empty_pause_hidden:
+            return
+        if any(v.isVisible() for v in self.surfaces.values()):
+            self.last_sample = 0.
+            self.frame(force=False)
+
+    def _can_restore_island(self):
+        if self.closed or not self.wanted or self.empty_pause_hidden or getattr(self.panel, '_quitting', False):
+            return False
+        if 'dynamic_island' not in self.surfaces:
+            return False
+        if getattr(getattr(self.panel, '_ext_pause_guard', None), 'idle_hidden', False):
+            return False
+        capture = getattr(self.panel, '_ext_screenshot_guard', None)
+        if capture is not None and capture.active:
+            capture.defer_show()
+            return False
+        return True
+
+    def _restore_island_hover(self):
+        window = self.surfaces.get('dynamic_island')
+        if self.closed or not self.wanted or self.empty_pause_hidden or window is None:
+            return
+        self.next_meta = 0.
+        self.frame(force=True)
+        window.setAttribute(_qt()['Qt'].WA_ShowWithoutActivating, True)
+        if not window.isVisible():
+            window.show()
+            if window.isVisible():
+                capture = getattr(self.panel, '_ext_screenshot_guard', None)
+                if capture is not None and capture.enabled:
+                    capture.apply_affinity()
+                elif getattr(self.panel, '_h13_window_mode', 'normal') == 'exclude':
+                    _screenshot_affinity(window, True)
+                topmost = self.host.get('_h85_set_topmost')
+                if callable(topmost):
+                    _SPLAYER_TOPMOST_COOLDOWN.pop(int(window.winId()), None)
+                    topmost(window, 'hover-restore')
+
+    def stop(self):
+        self.wanted = False
+        self.empty_pause_hidden = False
+        self.empty_paused_since = None
+        self.hide_compact()
+        self._sync_heartbeat()
+        self._sync_tray_menu()
+
+    def hide_compact(self):
+        for view in self.surfaces.values():
+            self._hide_surface(view)
+        self._sync_heartbeat()
+
+    def shutdown(self):
+        self.closed = True
+        self.wanted = False
+        self.empty_pause_hidden = False
+        self.empty_paused_since = None
+        if self.heartbeat is not None:
+            self.heartbeat.stop()
+        for view in list(self.surfaces.values()):
+            self._hide_surface(view)
+            view.deleteLater()
+        self.surfaces.clear()
+        self.last_keys.clear()
+
+    def _present_window(self, window, reason, capture):
+        if getattr(window, 'hover_hidden', False):
+            if hasattr(window, '_sync_hover_watch'):
+                window._sync_hover_watch()
+            return
+        if not window.isVisible():
+            window.show()
+        if window.isVisible():
+            if capture is not None and capture.enabled:
+                capture.apply_affinity()
+            elif getattr(self.panel, '_h13_window_mode', 'normal') == 'exclude':
+                _screenshot_affinity(window, True)
+            topmost = self.host.get('_h85_set_topmost')
+            if callable(topmost):
+                _SPLAYER_TOPMOST_COOLDOWN.pop(int(window.winId()), None)
+                topmost(window, reason)
+
+    def show(self, reason='overlay-mode'):
+        if self.closed or getattr(self.panel, '_quitting', False):
+            return
+        self.wanted = True
+        self._sync_heartbeat()
+        if self.empty_pause_hidden or getattr(getattr(self.panel, '_ext_pause_guard', None), 'idle_hidden', False):
+            return
+        capture = getattr(self.panel, '_ext_screenshot_guard', None)
+        if capture is not None and capture.defer_show():
+            return
+        if self.surfaces:
+            self.next_meta = 0.
+            self.frame(force=True)
+        # Show art teleprompter FIRST so compact surfaces stack above the full-screen transparent window.
+        if self.source_enabled():
+            if not self.source.isVisible():
+                raw_show = getattr(self, '_raw_source_show', None)
+                if callable(raw_show):
+                    raw_show(self.source)
+                else:
+                    self.source.show()
+            if self.source.isVisible():
+                if capture is not None and capture.enabled:
+                    capture.apply_affinity()
+                elif getattr(self.panel, '_h13_window_mode', 'normal') == 'exclude':
+                    _screenshot_affinity(self.source, True)
+                topmost = self.host.get('_h85_set_topmost')
+                if callable(topmost):
+                    _SPLAYER_TOPMOST_COOLDOWN.pop(int(self.source.winId()), None)
+                    topmost(self.source, reason)
+        for name in ('desktop_bar', 'dynamic_island'):
+            view = self.surfaces.get(name)
+            if view is not None:
+                self._present_window(view, reason, capture)
+        self._sync_tray_menu()
+
+    def prepare_fading(self):
+        # Only release art fade latches when art teleprompter is hidden; never interfere when visible!
+        if not self.suppresses_source():
+            return
+        for row in self.source.fading_lines:
+            if getattr(row, '_h59_exit_draw_count', None) == 0:
+                row._h59_exit_draw_count = 1
+            if (getattr(row, '_h62_decay_release_draw_count', None) == 0 and
+                    getattr(row, '_h62_decay_release_mono', 0)):
+                row._h62_decay_release_draw_count = 1
+
+    def manual_frame(self):
+        if self.surfaces and not getattr(self.source, 'lyric_timeline', None):
+            self.last_sample = 0.
+            self.frame()
+
+    def fade_frame(self, row):
+        # Follow the outgoing host row without starting a second fade clock.
+        alpha = _as_int(getattr(row, 'alpha', 255), 255) / 255.
+        progress = getattr(row, '_h62_decay_progress', 0.)
+        if isinstance(progress, (float, int)):
+            alpha = min(alpha, 1. - progress)
+        for view in self.surfaces.values():
+            if view.isVisible():
+                view.set_fade(alpha)
+
+    def frame(self, force=False):
+        try:
+            self._sample(force)
+        except Exception as exc:
+            if not getattr(self, '_sample_failed', False):
+                self._sample_failed = True
+                log('紧凑歌词快照读取失败', exc=exc)
+
+    def _sample(self, force):
+        if not self.surfaces or self.closed or not self.wanted:
+            return
+        active = [(name, view) for name, view in self.surfaces.items() if force or view.isVisible()]
+        if not active:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_sample < .015:
+            return
+        self.last_sample = now
+        w = self.source
+        if now >= self.next_meta:
+            self._read_meta()
+        live_title = str(self.meta.get('media_title') or self.meta.get('title') or '').strip()
+        live_artist = str(self.meta.get('media_artist') or self.meta.get('artist') or '').strip()
+        loaded_song = str(getattr(self.panel, '_loaded_song', '') or '').strip()
+        loaded_artist = str(getattr(self.panel, '_loaded_artist', '') or '').strip()
+        stale_track = bool(live_title) and not _overlay_same_track(
+            self.panel, live_title, live_artist, loaded_song, loaded_artist)
+        # Do not replace the outgoing lyric with a song title during the host fade
+        # of the same track; a live track switch immediately supersedes stale state.
+        if not stale_track and (getattr(w, '_stale_hidden', False) or getattr(w, '_track_card_hidden', False)):
+            for _, view in active:
+                if view.data.get('playing'):
+                    view.set_snapshot(dict(view.data, playing=False))
+            return
+        for _, view in active:
+            view.set_fade(1.)
+        title = live_title or loaded_song
+        artist = live_artist if (stale_track or live_artist) else loaded_artist
+        timeline = () if stale_track else (getattr(w, 'lyric_timeline', None) or ())
+        index = -1 if stale_track else _as_int(getattr(w, 'displayed_line_index', -1), -1)
+        text = '' if stale_track else str(getattr(w, 'full_text', '') or '')
+        next_line = ''
+        if not stale_track and 0 <= index + 1 < len(timeline):
+            row = timeline[index + 1]
+            if isinstance(row, (tuple, list)) and len(row) > 1:
+                next_line = str(row[1] or '')
+        lookup = self.host.get('_h95f5_translation_for_line')
+        raw_trans = ''
+        next_raw_trans = ''
+        if not stale_track:
+            track = getattr(w, '_h95_unified_track', None) or getattr(self.panel, '_h95_unified_track', None)
+            if isinstance(track, dict):
+                raw_trans = _track_line_translation(track, index, text)
+                next_raw_trans = _track_line_translation(track, index + 1, next_line)
+            if text and not raw_trans and callable(lookup) and getattr(w, '_h95f5_bilingual_mode', 'bilingual') == 'bilingual':
+                try:
+                    raw_trans = str(lookup(w, index) or '').strip()
+                except Exception:
+                    pass
+        ambient = getattr(self.panel, 'h79_hero_ambient', None)
+        cover = getattr(ambient, '_h87_cover', None)
+        if stale_track and cover is not None:
+            cover_key = str(getattr(ambient, '_h87_cover_key', '') or '').strip()
+            id_fn = getattr(self.panel, '_track_identity', None)
+            live_key = ''
+            if callable(id_fn):
+                try:
+                    live_key = str(id_fn(live_title, live_artist) or '').strip()
+                except Exception:
+                    live_key = ''
+            if not (live_key and cover_key and cover_key == live_key):
+                cover = None
+        cover_key = cover.cacheKey() if cover is not None and not cover.isNull() else 0
+        clock = -1 if stale_track else _as_int(getattr(w, '_last_position_ms', None), -1)
+        meta_pos = _as_int(self.meta.get('position_ms'), -1)
+        pos = max(0, meta_pos if (stale_track or not timeline) and meta_pos >= 0 else clock)
+        duration = max(0, _as_int(self.meta.get('duration_ms') if stale_track else (
+            getattr(w, 'song_duration', 0) or self.meta.get('duration_ms'))))
+        meta_status = str(self.meta.get('status') or '').strip().lower()
+        if stale_track or not timeline or now - self.playback_at > 1.0:
+            status = meta_status or self.playback
+        else:
+            status = self.playback or meta_status
+        playing = status not in ('paused', 'stopped')
+        count = 0 if stale_track else min(len(text), max(0, _as_int(getattr(w, 'char_index', 0))))
+        base_progress = 1. if stale_track else (count / len(text) if text else 1.)
+        precise = False
+        timed_progress = None
+        if not stale_track:
+            row = timeline[index] if 0 <= index < len(timeline) else None
+            precise = bool(getattr(w, 'precise_tracking_enabled', True) and
+                           isinstance(row, (list, tuple)) and len(row) > 2 and row[2])
+            if clock >= 0 and 0 <= index < len(timeline):
+                timed_progress = _island_progress(timeline, index, text, clock, duration, precise)
+        font = getattr(w, 'font', None)
+        if callable(font):
+            font = font()
+        color = getattr(w, 'text_color', None)
+        stroke = getattr(w, 'stroke_color', None)
+        G = _qt()['QtGui']
+        stroke_w = max(1, min(6, _as_int(getattr(w, 'stroke_width', 3), 3)))
+        for name, view in active:
+            island = name == 'dynamic_island'
+            lm = self.cfg.get('island_lyric_mode' if island else 'bar_lyric_mode', 'bilingual')
+            if lm == 'original':
+                shown_text = text or title
+                translation = ''
+                shown_next = next_line or (artist if not text else '')
+            elif lm == 'translation':
+                shown_text = (raw_trans or text) if text else title
+                translation = ''
+                shown_next = (next_raw_trans or next_line) if text else artist
+            else:
+                shown_text = text or title
+                translation = raw_trans
+                shown_next = next_line or (artist if not text else '')
+            surface_line_key = (title, index, shown_text)
+            surface_precise = precise and (shown_text == text)
+            if island and not stale_track:
+                progress = timed_progress if timed_progress is not None else _island_progress(
+                    timeline, index, text, clock, duration, precise)
+            else:
+                progress = timed_progress if timed_progress is not None else base_progress
+            key = (surface_line_key, lm, artist, translation, shown_next, count, playing, cover_key, font, color,
+                   stroke, progress, surface_precise, pos // 100 if island else 0, duration)
+            if not force and self.last_keys.get(name) == key:
+                continue
+            view.set_snapshot(dict(
+                line_key=surface_line_key, text=shown_text, title=title, artist=artist,
+                translation=translation, next=shown_next,
+                progress=progress, precise=surface_precise, playing=playing,
+                font=G.QFont(font) if isinstance(font, G.QFont) else None,
+                accent=G.QColor('#1DA1F2' if island else color or '#ef99ab'), stroke=G.QColor(stroke or '#15111a'),
+                stroke_width=stroke_w,
+                cover=cover, position_ms=pos, duration_ms=duration))
+            self.last_keys[name] = key
+
+
+def _patch_overlay_modes(module_globals):
+    panel_cls = module_globals.get('ControlPanel')
+    window_cls = module_globals.get('LyricWindow')
+    if panel_cls is None or window_cls is None:
+        return False
+    if getattr(panel_cls, '_ext_overlay_modes_patched', False):
+        return True
+    if __package__:
+        from . import limbus_overlay_modes as views
+    else:
+        import limbus_overlay_modes as views
+
+    init = panel_cls.__init__
+    show, hide, shown = window_cls.show, window_cls.hide, window_cls.showEvent
+    stop = getattr(panel_cls, 'stop', None)
+
+    @functools.wraps(init)
+    def panel_init(panel, *args, **kwargs):
+        init(panel, *args, **kwargs)
+        try:
+            modes = _OverlayModes(panel, module_globals, views, raw_source_show=show)
+            panel.destroyed.connect(_safe_slot(modes.shutdown))
+            # Manual text without a timeline uses only the host's character timer.
+            timer = getattr(panel.lyric_window, 'char_timer', None)
+            if timer is not None:
+                timer.timeout.connect(_safe_slot(modes.manual_frame))
+        except Exception as exc:
+            log('歌词呈现形态初始化失败', exc=exc)
+
+    @functools.wraps(show)
+    def show_window(window, *args, **kwargs):
+        modes = getattr(window, '_ext_overlay_modes', None)
+        if modes is not None and modes.closed:
+            return
+        if modes is not None and modes.surfaces:
+            return modes.show()
+        return show(window, *args, **kwargs)
+
+    @functools.wraps(shown)
+    def show_event(window, event):
+        modes = getattr(window, '_ext_overlay_modes', None)
+        if modes is not None and modes.suppresses_source():
+            # Native flag changes can bypass Python show(). Never leave the hidden full-screen HWND up.
+            _pause_remove_topmost(window)
+            hide(window)
+            return
+        return shown(window, event)
+
+    @functools.wraps(hide)
+    def hide_window(window, *args, **kwargs):
+        modes = getattr(window, '_ext_overlay_modes', None)
+        if modes is not None and modes.surfaces:
+            panel = modes.panel
+            stopped = not getattr(panel, '_is_started', False) or getattr(panel, '_quitting', False)
+            pause_idle = getattr(getattr(panel, '_ext_pause_guard', None), 'idle_hidden', False)
+            capture_active = getattr(getattr(panel, '_ext_screenshot_guard', None), 'active', False)
+            if stopped:
+                modes.stop()
+            elif pause_idle:
+                modes.hide_compact()
+            elif capture_active:
+                # Hide visible compact windows without clearing an island's hover_hidden dodge state.
+                for view in modes.surfaces.values():
+                    if view.isVisible():
+                        modes._hide_surface(view)
+                modes._sync_heartbeat()
+            elif modes.wanted and not modes.empty_pause_hidden:
+                # Host hid lyric_window transiently (track switch / lyric retry); keep compact surfaces live.
+                modes.next_meta = 0.
+                modes.last_sample = 0.
+                modes.frame(force=True)
+                modes._sync_heartbeat()
+        return hide(window, *args, **kwargs)
+
+    window_cls.show, window_cls.hide, window_cls.showEvent = show_window, hide_window, show_event
+    panel_cls.__init__ = panel_init
+    if callable(stop):
+        @functools.wraps(stop)
+        def stop_panel(panel, checked=False):
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes.stop()
+            return stop(panel)
+        panel_cls.stop = stop_panel
+    # Decouple host sidecar translation fetching from teleprompter-only bilingual mode:
+    # fetch whenever ANY enabled surface (teleprompter / desktop_bar / dynamic_island) needs translation.
+    orig_fetch = module_globals.get('_h95f5_schedule_translation_fetch')
+    if callable(orig_fetch):
+        @functools.wraps(orig_fetch)
+        def schedule_translation_fetch(panel, force=False):
+            if not _any_surface_needs_translation(panel):
+                return False
+            old_mode = getattr(panel, '_h95f5_bilingual_mode', 'original')
+            if old_mode == 'bilingual':
+                return orig_fetch(panel, force=force)
+            panel._h95f5_bilingual_mode = 'bilingual'
+            try:
+                return orig_fetch(panel, force=force)
+            finally:
+                panel._h95f5_bilingual_mode = old_mode
+        module_globals['_h95f5_schedule_translation_fetch'] = schedule_translation_fetch
+    orig_trans_result = module_globals.get('_h95f5_translation_result')
+    if callable(orig_trans_result):
+        @functools.wraps(orig_trans_result)
+        def translation_result_wrap(panel, payload):
+            ok = orig_trans_result(panel, payload)
+            if ok:
+                modes = getattr(panel, '_ext_overlay_modes', None)
+                if modes is not None and modes.surfaces:
+                    modes.last_keys.clear()
+                    modes.frame(force=True)
+            return ok
+        module_globals['_h95f5_translation_result'] = translation_result_wrap
+    record_loaded = getattr(panel_cls, '_record_loaded_track', None)
+    if callable(record_loaded):
+        @functools.wraps(record_loaded)
+        def record_loaded_wrap(panel, *args, **kwargs):
+            out = record_loaded(panel, *args, **kwargs)
+            try:
+                if (_any_surface_needs_translation(panel)
+                        and getattr(panel, '_h95f5_bilingual_mode', 'original') != 'bilingual'):
+                    fetch = module_globals.get('_h95f5_schedule_translation_fetch')
+                    if callable(fetch):
+                        fetch(panel)
+            except Exception:
+                pass
+            return out
+        panel_cls._record_loaded_track = record_loaded_wrap
+    panel_cls._ext_overlay_modes_patched = True
+    return True
+
+
+def _pause_hide_options(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    enabled = raw.get('enabled')
+    seconds = raw.get('timeout_sec')
+    return {'enabled': enabled if isinstance(enabled, bool) else True,
+            'timeout_sec': 45 if isinstance(seconds, bool) else max(0, min(300, _as_int(seconds, 45)))}
+
+
+def pause_hide_cfg():
+    return _pause_hide_options(_load_raw_settings().get('pause_hide'))
+
+
+def save_pause_hide_cfg(enabled=None, timeout_sec=None):
+    changes = {}
+    if enabled is not None:
+        changes['enabled'] = bool(enabled)
+    if timeout_sec is not None:
+        changes['timeout_sec'] = timeout_sec
+    return save_ext_settings({'pause_hide': changes})['pause_hide']
 
 
 # Desktop lyric capture protection. Never change the host's saved output mode.
@@ -21731,6 +22864,448 @@ class _ScreenshotDetector:
         return False
 
 
+def _pause_remove_topmost(window):
+    if os.name != 'nt':
+        return
+    import ctypes
+    try:
+        # HWND_NOTOPMOST, preserving size, position, focus and owner Z-order.
+        ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(int(window.winId())), ctypes.c_void_p(-2),
+                                          0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200)
+    except (AttributeError, OSError, RuntimeError, ValueError):
+        pass  # Still hide if the native handle is being recreated.
+
+
+class _PauseOverlayGuard:
+    """Keep the host's line clock alive while the desktop overlay is idle."""
+    def __init__(self, panel, host):
+        self.panel = _weak(panel)
+        self.host = host
+        self.closed = False
+        self.reset()
+        self._generation = -1
+        self.no_focus(panel.lyric_window)
+
+    def options(self):
+        # Playback polling can run at display frequency. Settings writes advance this generation.
+        generation = _settings_generation()
+        if self._generation != generation:
+            self._options = pause_hide_cfg()
+            self._generation = generation
+        return self._options
+
+    def no_focus(self, window):
+        if hasattr(window, 'setAttribute'):
+            qt = self.host.get('Qt') or _qt()['Qt']
+            window.setAttribute(qt.WA_ShowWithoutActivating, True)
+
+    def reset(self):
+        self.idle_hidden = False
+        self.paused_since = None
+
+    def shutdown(self):
+        self.closed = True
+        self.reset()
+
+    def running(self):
+        panel = _deref(self.panel)
+        return (not self.closed and panel is not None and getattr(panel, '_is_started', False)
+                and not getattr(panel, '_quitting', False))
+
+    def enter_idle(self):
+        if self.idle_hidden or not self.running():
+            return
+        panel = _deref(self.panel)
+        window = panel.lyric_window
+        self.idle_hidden = True
+        for name in ('shake_timer', 'audio_emphasis_timer'):
+            timer = getattr(window, name, None)
+            if timer is not None:
+                timer.stop()
+        modes = getattr(panel, '_ext_overlay_modes', None)
+        if modes is not None:
+            modes._sync_heartbeat()
+        for visible in active_overlay_windows(panel):
+            if hasattr(visible, 'suspend_auto_hide'):
+                visible.suspend_auto_hide()
+            if visible.isVisible() or visible is not window:
+                _pause_remove_topmost(visible)
+                visible.hide()
+
+    def after_frame(self, window):
+        if self.closed or self.idle_hidden:
+            return
+        if not (getattr(window, '_stale_hidden', False) or
+                (getattr(window, '_track_card_mode', False) and getattr(window, '_track_card_hidden', False))):
+            return
+        if not (window.full_text or window.history_lines or window.fading_lines) and self.options()['enabled']:
+            self.enter_idle()
+
+    def wake(self, reason):
+        self.reset()
+        if not self.running():
+            return
+        window = _deref(self.panel).lyric_window
+        self.no_focus(window)
+        for name, needed in (('shake_timer', getattr(window, 'lyric_timeline', None)),
+                             ('audio_emphasis_timer', getattr(window, 'audio_emphasis_enabled', False))):
+            timer = getattr(window, name, None)
+            if needed and timer is not None and not timer.isActive():
+                timer.start()  # QTimer retains the host's last interval across stop().
+        modes = getattr(window, '_ext_overlay_modes', None)
+        if modes is not None and modes.surfaces:
+            modes.show('pause-resume')
+            return
+        window.show()  # During a capture the screenshot guard records a pending show.
+        if window.isVisible():
+            _SPLAYER_TOPMOST_COOLDOWN.pop(int(window.winId()), None)
+            topmost = self.host.get('_h85_set_topmost')
+            if callable(topmost):
+                topmost(window, 'pause-resume')
+            screenshot = getattr(window, '_ext_screenshot_guard', None)
+            if screenshot is not None:
+                screenshot.apply_affinity()
+
+    def disable(self):
+        panel = _deref(self.panel)
+        self.paused_since = None
+        modes = getattr(panel, '_ext_overlay_modes', None) if panel is not None else None
+        if modes is not None and modes.empty_pause_hidden:
+            modes.empty_pause_hidden = False
+            modes.empty_paused_since = None
+            modes.show('disabled')
+        if panel is not None and (self.idle_hidden or getattr(panel.lyric_window, '_stale_hidden', False)):
+            self.rebuild(panel.lyric_window, None, time.monotonic() * 1000.0)
+            self.wake('disabled')
+
+    @staticmethod
+    def rebuild(window, position, now):
+        window._stale_hidden = False
+        window._stale_progress_mono = now
+        window._stale_progress_position_ms = position
+        window.displayed_line_index = -1
+        window.line_alpha = 1.0
+
+    @staticmethod
+    def fade(window):
+        if window.history_lines:
+            try:
+                window._release_history_lines(len(window.history_lines))
+            except Exception as exc:
+                log('暂停历史字幕释放失败', exc=exc)
+            # The minimum-stay extension can hold back recent history rows.
+            if window.history_lines:
+                _min_stay_fade(window, list(window.history_lines))
+                _min_stay_disarm(window)
+        if window.full_text:
+            try:
+                window._append_current_fading_snapshot(visible_only=True, force=True)
+            except Exception as exc:
+                log('暂停字幕快照失败', exc=exc)
+        window.full_text = ''
+        window.history_lines = []
+        window.char_index = 0
+        window.line_alpha = 0.0
+        window.displayed_line_index = -1
+        window.char_timer.stop()
+        window._stale_hidden = True
+        window.update()
+        return True
+
+    def stale(self, original, window, position, synced, playback_status, now):
+        cfg = self.options()
+        status = str(playback_status or 'unknown').strip().lower()
+        hidden = bool(window._stale_hidden)
+        paused = status in ('paused', 'stopped')
+        if not cfg['enabled']:
+            self.paused_since = None
+            if self.idle_hidden:
+                self.disable()
+            return original(window, position, synced, playback_status, now)
+        if not paused or not synced or position is None:
+            self.paused_since = None
+        if hidden and status == 'playing':
+            self.rebuild(window, position, now)
+            self.wake('playing-resume')
+            return False
+
+        # Let the original handle unsynced clocks, progress, seek, and loop wrap.
+        # Never change its process-wide timeout constants, even temporarily.
+        if paused and synced and position is not None and self.paused_since is None:
+            self.paused_since = now
+        pos = _as_int(position, -1)
+        last = getattr(window, '_stale_progress_position_ms', None)
+        progressed = last is None or abs(pos - _as_int(last)) >= 250
+        if not synced or pos < 0 or progressed:
+            result = original(window, position, synced, playback_status, now)
+            if hidden and not window._stale_hidden:
+                self.wake('progress-resume')
+            return result
+        if hidden:
+            return True
+
+        timeout = cfg['timeout_sec'] * 1000
+        if paused:
+            # Only explicit pause/stop can use the immediate mode.
+            expired = now - self.paused_since >= (timeout or 250)
+        else:
+            duration = _as_int(getattr(window, 'song_duration', 0))
+            near_end = duration >= 30000 and pos >= duration - max(900, min(2500, int(duration * .006)))
+            if near_end:
+                timeout = max(8000, min(20000, timeout // 3))
+            elif status == 'playing':
+                timeout = max(15000, timeout // 2)
+            elif not timeout:
+                timeout = 45000
+            anchor = getattr(window, '_stale_progress_mono', None)
+            expired = anchor is not None and now - anchor >= timeout
+        return self.fade(window) if expired else False
+
+
+def _install_pause_hide_row(panel, guard):
+    anchor = getattr(panel, '_ext_screenshot_auto_hide_check', None)
+    if anchor is None:
+        return
+    layout, index = _layout_slot(anchor)
+    if index < 0 or not hasattr(layout, 'insertWidget'):
+        return
+    W = _qt()['QtWidgets']
+    card = anchor.parentWidget()
+    block = W.QWidget(card)
+    row = W.QHBoxLayout(block)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    check = W.QCheckBox('暂停超时释放全屏置顶', block)
+    check.setToolTip('暂停超过指定时间后淡出并隐藏歌词，恢复播放时自动显示，不抢占焦点。')
+    spin = W.QSpinBox(block)
+    spin.setRange(0, 300)
+    spin.setSuffix(' 秒')
+    spin.setSpecialValueText('0 秒（暂停即消失）')
+    spin.setKeyboardTracking(False)
+    spin.setToolTip('0 秒会过滤短于 250 毫秒的暂停，避免拖动进度条或切歌时闪烁。')
+    presets = W.QComboBox(block)
+    presets.addItem('快捷预设')
+    for seconds in (0, 5, 15, 30, 45):
+        presets.addItem(f'{seconds} 秒', seconds)
+    for widget in (check, W.QLabel('超时', block), spin, presets):
+        row.addWidget(widget)
+    row.addStretch()
+    layout.insertWidget(index + 1, block)
+    panel._ext_pause_hide_check = check
+    panel._ext_pause_timeout_spin = spin
+    cache = getattr(panel, '_h85_search_text_cache', None)
+    if isinstance(cache, dict):
+        cache.pop(id(card), None)
+
+    def sync(cfg):
+        for widget, setter, value in ((check, check.setChecked, cfg['enabled']),
+                                      (spin, spin.setValue, cfg['timeout_sec'])):
+            blocked = widget.blockSignals(True)
+            try:
+                setter(value)
+            finally:
+                widget.blockSignals(blocked)
+        spin.setEnabled(cfg['enabled'])
+        presets.setEnabled(cfg['enabled'])
+
+    def save():
+        previous = guard.options()
+        try:
+            cfg = save_pause_hide_cfg(check.isChecked(), spin.value())
+        except Exception as exc:
+            sync(previous)
+            _settings_save_failed(panel, '暂停超时', exc)
+            return
+        sync(cfg)
+        if not cfg['enabled']:
+            guard.disable()
+
+    def choose(index):
+        if index > 0:
+            spin.setValue(presets.itemData(index))
+            presets.setCurrentIndex(0)
+
+    sync(guard.options())
+    check.toggled.connect(_safe_slot(save))
+    spin.valueChanged.connect(_safe_slot(save))
+    presets.activated[int].connect(_safe_slot(choose))
+
+
+def _patch_pause_overlay_release(module_globals):
+    panel_cls = module_globals.get('ControlPanel')
+    window_cls = module_globals.get('LyricWindow')
+    original = getattr(window_cls, '_stale_subtitle_guard', None)
+    if panel_cls is None or not callable(original):
+        return False
+    if getattr(panel_cls, '_ext_pause_hide_patched', False):
+        return True
+
+    init = panel_cls.__init__
+
+    @functools.wraps(init)
+    def panel_init(panel, *args, **kwargs):
+        init(panel, *args, **kwargs)
+        try:
+            guard = _PauseOverlayGuard(panel, module_globals)
+            panel._ext_pause_guard = panel.lyric_window._ext_pause_guard = guard
+            _install_pause_hide_row(panel, guard)
+        except Exception as exc:
+            log('暂停超时释放置顶初始化失败', exc=exc)
+
+    @functools.wraps(original)
+    def stale(window, position_ms, synced, playback_status, now_mono):
+        modes = getattr(window, '_ext_overlay_modes', None)
+        if modes is not None:
+            modes.playback = str(playback_status or '').strip().lower()
+            modes.playback_at = time.monotonic()
+        guard = getattr(window, '_ext_pause_guard', None)
+        if guard is None or guard.closed:
+            return original(window, position_ms, synced, playback_status, now_mono)
+        return guard.stale(original, window, position_ms, synced, playback_status, now_mono)
+
+    panel_cls.__init__ = panel_init
+    window_cls._stale_subtitle_guard = stale
+
+    def wrap_frame(name):
+        method = getattr(window_cls, name, None)
+        if not callable(method):
+            return
+
+        @functools.wraps(method)
+        def frame(window, *args, **kwargs):
+            modes = getattr(window, '_ext_overlay_modes', None)
+            if name == 'update_fading' and modes is not None and modes.suppresses_source():
+                modes.prepare_fading()
+            result = method(window, *args, **kwargs)
+            guard = getattr(window, '_ext_pause_guard', None)
+            if guard is not None:
+                guard.after_frame(window)
+            if modes is not None and modes.surfaces:
+                if name == 'check_lyric_time':
+                    modes.frame()
+                elif window.fading_lines and (getattr(window, '_stale_hidden', False) or
+                                              getattr(window, '_track_card_hidden', False)):
+                    modes.fade_frame(window.fading_lines[-1])
+            return result
+
+        setattr(window_cls, name, frame)
+
+    def wrap_topmost(name):
+        method = module_globals.get(name)
+        if not callable(method):
+            return
+
+        @functools.wraps(method)
+        def topmost(*args, **kwargs):
+            target = args[0] if args else kwargs.get('window', kwargs.get('panel'))
+            guard = getattr(target, '_ext_pause_guard', None)
+            if guard is not None and guard.idle_hidden:
+                return False
+            modes = getattr(target, '_ext_overlay_modes', None)
+            if modes is not None and modes.suppresses_source():
+                return False  # Never promote the hidden full-screen source.
+            result = method(*args, **kwargs)
+            # When teleprompter coexists with compact overlays, re-elevate visible compact surfaces
+            # immediately after lyric_window is promoted so periodic topmost ticks never cover them.
+            if (result is not False and (name == '_h85_set_topmost' or result)
+                    and modes is not None and modes.surfaces and modes.source_enabled()
+                    and not getattr(modes, '_elevating_compact', False)
+                    and (target is modes.source or target is modes.panel)):
+                set_topmost = module_globals.get('_h85_set_topmost')
+                modes._elevating_compact = True
+                try:
+                    for surface_name in ('desktop_bar', 'dynamic_island'):
+                        view = modes.surfaces.get(surface_name)
+                        if view is not None and view.isVisible() and not getattr(view, 'hover_hidden', False):
+                            try:
+                                if callable(set_topmost):
+                                    _SPLAYER_TOPMOST_COOLDOWN.pop(int(view.winId()), None)
+                                    set_topmost(view, 'coexist-zorder')
+                                if hasattr(view, 'raise_'):
+                                    view.raise_()
+                            except Exception:
+                                pass
+                finally:
+                    modes._elevating_compact = False
+            return result
+
+        module_globals[name] = topmost
+
+    def wrap_launch(cls, name):
+        method = getattr(cls, name, None)
+        if not callable(method):
+            return
+
+        @functools.wraps(method)
+        def launch(owner, *args, **kwargs):
+            guard = getattr(owner, '_ext_pause_guard', None)
+            if guard is not None:
+                guard.paused_since = None
+            modes = getattr(owner, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes.empty_pause_hidden = False
+                modes.empty_paused_since = None
+            # A rejected launch must not restore the previous empty overlay.
+            # QAction.triggered(bool) is bound to the host's zero-argument start().
+            result = method(owner) if name == 'start' else method(owner, *args, **kwargs)
+            if guard is not None and guard.idle_hidden and result is not False and guard.running():
+                guard.wake(name)
+            return result
+
+        setattr(cls, name, launch)
+
+    wrap_frame('check_lyric_time')
+    wrap_frame('update_fading')
+    wrap_topmost('_h85_set_topmost')
+    wrap_topmost('_h85_topmost_tick')
+    wrap_launch(window_cls, 'start_lyric')
+    wrap_launch(panel_cls, '_launch_current_lyrics')
+    wrap_launch(panel_cls, 'start')
+
+    stop = getattr(panel_cls, 'stop', None)
+    if callable(stop):
+        @functools.wraps(stop)
+        def stopped(panel, checked=False):
+            guard = getattr(panel, '_ext_pause_guard', None)
+            if guard is not None:
+                guard.reset()
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes.stop()
+            return stop(panel)
+        panel_cls.stop = stopped
+
+    close = getattr(panel_cls, 'closeEvent', None)
+    if callable(close):
+        @functools.wraps(close)
+        def closed(panel, event):
+            result = close(panel, event)
+            guard = getattr(panel, '_ext_pause_guard', None)
+            if guard is not None and (getattr(panel, '_quitting', False) or event.isAccepted()):
+                guard.shutdown()
+                modes = getattr(panel, '_ext_overlay_modes', None)
+                if modes is not None:
+                    modes.shutdown()
+            return result
+        panel_cls.closeEvent = closed
+
+    exit_app = getattr(panel_cls, '_exit_app', None)
+    if callable(exit_app):
+        @functools.wraps(exit_app)
+        def quitting(panel, checked=False):
+            guard = getattr(panel, '_ext_pause_guard', None)
+            if guard is not None:
+                guard.shutdown()
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes.shutdown()
+            return exit_app(panel)
+        panel_cls._exit_app = quitting
+
+    panel_cls._ext_pause_hide_patched = True
+    return True
+
+
 class _ScreenshotGuard:
     """All state transitions, including deferred shows, run on the panel's Qt thread."""
     def __init__(self, panel, host):
@@ -21745,10 +23320,19 @@ class _ScreenshotGuard:
     def apply_affinity(self):
         panel = _deref(self.panel)
         if panel is not None and self.enabled and not self.closed:
-            ok = _screenshot_affinity(panel.lyric_window, True)
-            if not ok and self.affinity_ok is not False:
+            any_visible = False
+            all_ok = True
+            for window in active_overlay_windows(panel):
+                if not window.isVisible():
+                    continue
+                any_visible = True
+                if not _screenshot_affinity(window, True):
+                    all_ok = False
+            if not any_visible:
+                return
+            if not all_ok and self.affinity_ok is not False:
                 log('截屏捕获排除不可用，保留截屏临时隐藏')
-            self.affinity_ok = ok
+            self.affinity_ok = all_ok
 
     def enable(self, enabled):
         panel = _deref(self.panel)
@@ -21760,7 +23344,11 @@ class _ScreenshotGuard:
                 self.timer.stop()
             self.finish()
             if getattr(panel, '_h13_window_mode', 'normal') != 'exclude':
-                _screenshot_affinity(panel.lyric_window, False)
+                seen = set()
+                for window in active_overlay_windows(panel) + [panel.lyric_window]:
+                    if id(window) not in seen:
+                        seen.add(id(window))
+                        _screenshot_affinity(window, False)
             self.affinity_ok = None
             return
         self.apply_affinity()
@@ -21806,10 +23394,16 @@ class _ScreenshotGuard:
             self.finish()
             return
         self.active = True
-        window = panel.lyric_window
-        if window.isVisible():
-            self.hidden = not self.cancelled
-            window.hide()
+        for window in active_overlay_windows(panel):
+            if window.isVisible():
+                self.hidden = not self.cancelled
+                if window is panel.lyric_window:
+                    window.hide()
+                else:
+                    modes = getattr(panel, '_ext_overlay_modes', None)
+                    if modes is not None:
+                        _pause_remove_topmost(window)
+                    window.hide()
 
     def cancel(self):
         # The original stop can itself cause a refresh. Ignore those shows too.
@@ -21827,11 +23421,17 @@ class _ScreenshotGuard:
         panel = _deref(self.panel)
         restore = (self.active and not self.cancelled and not self.closed and panel is not None
                    and not getattr(panel, '_quitting', False)
+                   and not getattr(getattr(panel, '_ext_pause_guard', None), 'idle_hidden', False)
                    and (self.pending or (self.hidden and getattr(panel, '_is_started', False))))
         self.active = self.hidden = self.pending = self.cancelled = False
         self.until = 0.0
         if restore:
-            window = panel.lyric_window
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is not None and modes.surfaces:
+                if modes.wanted:
+                    modes.show('screenshot-end')
+                return
+            window = active_overlay_window(panel)
             window.show()
             self.apply_affinity()
             topmost = self.host.get('_h85_set_topmost')
@@ -21911,6 +23511,8 @@ def _patch_screenshot_auto_hide(module_globals):
 
     @functools.wraps(show)
     def show_window(window, *args, **kwargs):
+        if getattr(getattr(window, '_ext_pause_guard', None), 'idle_hidden', False):
+            return
         guard = getattr(window, '_ext_screenshot_guard', None)
         if guard is not None and guard.defer_show():
             return
@@ -21919,6 +23521,9 @@ def _patch_screenshot_auto_hide(module_globals):
     @functools.wraps(show_event)
     def shown(window, event):
         result = show_event(window, event)
+        if getattr(getattr(window, '_ext_pause_guard', None), 'idle_hidden', False):
+            window.hide()
+            return result
         guard = getattr(window, '_ext_screenshot_guard', None)
         if guard is not None:
             guard.apply_affinity()
@@ -21982,17 +23587,17 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '2.0.3'
+PROJECT_RELEASE_VERSION = '2.1.0'
 PROJECT_RELEASE_ANNOUNCEMENT = dict(
     version=PROJECT_RELEASE_VERSION,
-    badge='v2.0.3 更新公告',
-    title='社区插件入口全面升级 · 首页与设置置顶直达',
-    subtitle='更好找的一键下载入口 · 关梯子直连兜底 · 自动读封面 · 无缝切歌 · 纯插件零打扰',
+    badge=f'v{PROJECT_RELEASE_VERSION} 重大更新公告',
+    title='无限歌词（原巴士提词器）',
+    subtitle='WuxianLyric · 三态歌词自由同开、托盘一键切换与全面动效重塑。原有配置与更新通道保持不变。',
     highlights=[
-        ('✨ 社区插件入口全面提前（v2.0.3）', '在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片（未安装一键「↓ 下载社区插件」，安装后直达「✦ 打开乐友广场」与检查更新）；同时将「设置」页社区插件管理卡片置顶至最上方，顶部导航栏未安装时直接显示「✦ 下载社区插件」且不裁切。'),
-        ('🌐 延续 v2.0.2 全链路代理失效直连兜底', '当本机代理端口在运行中关闭或系统残留失效代理（ProxyError）时，巴士乐友广场（v1.3.1）全部接口、头像与歌曲封面、一键收听搜歌，以及插件下载、内置反馈上报与网易云词源探测均自动切换直连重试一次，告别「连接广场失败」。'),
-        ('🧩 巴士乐友广场 · 纯插件化零打扰', '独立可选插件，不下载则零后台社区联网；支持一键 SHA-256 校验安装/更新并自动打开，随时可在设置页卸载。'),
-        ('▶ 自动读封面 · 当前播放器无缝一键收听 · 内联评论', '推荐源聚焦网易云音乐、QQ音乐、酷狗音乐；发帖自动读取当前在听歌曲与封面；支持 SPlayer-Next 超级模式无缝切歌与桌面端原生直达；卡片内联评论与 Windows 11 主题边框同步。'),
+        ('✦ 三态同开 & 托盘右键快捷开关', '艺术悬浮提词、传统桌面歌词与灵动岛歌词支持任意组合同时开启，右键系统托盘即可一键开关任意形态或快速解锁；每种形态都可独立设置「双语 / 仅正文 / 仅译文」。'),
+        ('● 顶部灵动岛歌词全面精修', '支持自由调节宽高（300–1600 px 宽、自定义高度）、字号与 4 套丝滑转场，支持默认鼠标移入自动隐藏避让、逐字流光扫色与专辑封面淡入切换。'),
+        ('▤ 传统桌面歌词重塑与智能换行', '居中缩放调宽不漂移、支持自定义高度与毛玻璃/柔光/纯字底板，超长歌词智能平衡换行零省略号，彻底根治切歌滞留与偶发退出。'),
+        ('⏸ 自定义暂停隐藏与无焦点唤醒', '在「同步与输出」可设 0–300 秒暂停超时（选 0 秒即暂停即隐），淡出自动释放全屏置顶、恢复播放不抢焦点，三态均支持截屏自动关词。'),
     ],
 )
 PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'
@@ -22070,7 +23675,7 @@ def _show_release_announcement_dialog(panel, force=False):
     dlg = W.QDialog(panel)
     dlg.setObjectName('extReleaseAnnouncementDialog')
     dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-    dlg.setWindowTitle(f'{ann.get("badge") or ("v" + version + " 更新公告")} · LimbusLyric')
+    dlg.setWindowTitle(f'{ann.get("badge") or ("v" + version + " 更新公告")} · 无限歌词')
     dlg.setAttribute(Qt.WA_DeleteOnClose, True)
     dlg.setMinimumSize(560, 480)
     dlg.resize(640, 650)
@@ -22218,7 +23823,7 @@ def _show_release_announcement_dialog(panel, force=False):
     footer.setSpacing(10)
     mgr = getattr(panel, '_ext_community_manager', None)
     installed = bool(mgr is not None and getattr(mgr, 'module', None))
-    cta_text = '✦ 立即进入巴士乐友广场' if installed else '✦ 立即安装并体验乐友广场'
+    cta_text = '✦ 立即进入无限乐友广场' if installed else '✦ 立即安装并体验乐友广场'
     cta_btn = W.QPushButton(cta_text, dlg)
     cta_btn.setObjectName('extAnnouncementCommunityBtn')
     cta_btn.setCursor(Qt.PointingHandCursor)
@@ -22463,7 +24068,7 @@ def _patch_project_downloads(g):
                 f'sha256={candidate.get("installer_sha256") or ""} | '
                 f'silent={silent} | target={target or "安装向导"}'))
             message = ('安装程序已启动，将在原目录静默更新，完成后自动重启提词器…'
-                       if silent else '安装向导已启动，LimbusLyric 正在退出…')
+                       if silent else '安装向导已启动，无限歌词正在退出…')
             try:
                 panel.h12_update_status.setPlainText(g['_h15_update_status'](candidate) + '\n\n' + message)
             finally:
@@ -22525,7 +24130,7 @@ def _patch_project_downloads(g):
             if target_dir:
                 explanation = (f'SHA-256 校验成功后，将原地覆盖更新到当前文件夹：\n{target_dir}\n\n'
                                '不会新建文件夹，也不会弹出黑色命令窗口。更新期间主窗口会短暂关闭，'
-                               '并显示带巴士图标的安装进度条，完成后自动重新启动提词器。')
+                               '并显示无限歌词的安装进度条，完成后自动重新启动无限歌词。')
             else:
                 current_dir = _project_current_install_dir()
                 explanation = ('SHA-256 校验成功后，提词器会关闭并打开安装向导，不会弹出黑色命令窗口。'
@@ -22702,8 +24307,6 @@ def _patch_project_updater(module_globals):
         def load(panel, *args, **kwargs):
             result = method(panel, *args, **kwargs)
             refresh_version(panel)
-            if is_init and hasattr(panel, 'setWindowTitle'):
-                panel.setWindowTitle('LimbusLyric · v' + PROJECT_RELEASE_VERSION)
             if is_init:
                 try:
                     schedule_cleanup(panel)
@@ -22894,6 +24497,16 @@ def install(module_globals):
         except Exception as exc:
             _STATE['screenshot_patch'] = False
             log('截屏自动关词安装失败', exc=exc)
+        try:
+            _STATE['pause_hide_patch'] = bool(_patch_pause_overlay_release(module_globals))
+        except Exception as exc:
+            _STATE['pause_hide_patch'] = False
+            log('暂停超时释放置顶安装失败', exc=exc)
+        try:
+            _STATE['overlay_modes_patch'] = bool(_patch_overlay_modes(module_globals))
+        except Exception as exc:
+            _STATE['overlay_modes_patch'] = False
+            log('歌词呈现形态安装失败', exc=exc)
         engine = module_globals.get('LyricSearchEngine')
         if engine is not None:
             try:
@@ -22940,4 +24553,6 @@ def status():
                               'ui': bool(_STATE.get('vocalizations_ui'))},
             'climax_fx': climax_fx_status(),
             'screenshot_auto_hide': screenshot_auto_hide_cfg(),
+            'pause_hide': pause_hide_cfg(),
+            'overlay_mode': overlay_mode_cfg(),
             'named_fonts': named_fonts_path(), 'log': log_path()}

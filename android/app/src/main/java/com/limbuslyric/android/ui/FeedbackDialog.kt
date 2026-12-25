@@ -812,7 +812,7 @@ internal fun DailyLogViewerDialog(
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         if (clipboard != null) {
                             clipboard.setPrimaryClip(
-                                ClipData.newPlainText("LimbusLyric 排障日志", activeBundle.previewText)
+                                ClipData.newPlainText("无限歌词排障日志", activeBundle.previewText)
                             )
                             Toast.makeText(context, "已复制今日脱敏日志", Toast.LENGTH_SHORT).show()
                         }
@@ -849,8 +849,8 @@ internal fun DailyLogViewerDialog(
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "LimbusLyric 排障日志 (${activeBundle.date})")
-                                    clipData = ClipData.newRawUri("LimbusLyric 排障日志", uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "无限歌词排障日志 (${activeBundle.date})")
+                                    clipData = ClipData.newRawUri("无限歌词排障日志", uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 val chooser = Intent.createChooser(shareIntent, "分享今日排障日志").apply {

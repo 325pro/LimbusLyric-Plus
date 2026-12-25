@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.0.3'
+export const pcVersion = '2.1.0'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,23 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.0.3.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v2.0.3_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.1.0.zip', size: '204.2 MB' },
+  setup: { url: '/app/LimbusLyric_PC_v2.1.0_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-24', title: '社区插件入口全面升级（首页直达 · 设置置顶 · 顶栏零裁切）',
+    version: pcVersion, date: '2026-12-25', title: '无限歌词 · 三态同开、托盘一键切换与灵动岛/桌面歌词全面重塑',
+    notes: [
+      '巴士提词器正式更名为无限歌词（WuxianLyric），H96 扩展升级至 1.20.0；原有安装标识、配置目录与自动更新通道保持不变，老用户可直接原位覆盖升级。',
+      '艺术悬浮提词、传统桌面歌词与灵动岛歌词支持任意 1 / 2 / 3 种形态同时开启，互不冲突；右键系统托盘即可一键开启/关闭各形态或快速解锁，且三形态各自独立设置「双语 / 仅正文 / 仅译文」。',
+      '顶部灵动岛歌词全面精修：支持自定义宽度（300–1600 px）、高度（自动或 32–160 px）、字号与 4 套丝滑转场，默认开启「鼠标移入自动隐藏避让」不挡标题栏与浏览器标签，支持逐字流光扫色与专辑封面淡入切换。',
+      '传统桌面歌词视觉与体验重塑：新增毛玻璃 / 柔光 / 纯字三套底板与矢量按钮，宽度调节改为居中缩放不平移漂移，支持自定义高度与 6 种丝滑转场；超长歌词智能平衡换行告别省略号，并彻底根治切歌滞留与偶发退出问题。',
+      '新增自定义暂停超时（0–300 秒，默认 45 秒，设 0 秒即可暂停即隐）：淡出后自动释放全屏置顶、恢复播放无焦点唤醒；优化 Win10 捕获排除时机，三态均支持截屏自动关词。',
+    ],
+  },
+  {
+    version: '2.0.3', date: '2026-12-24', title: '社区插件入口全面升级（首页直达 · 设置置顶 · 顶栏零裁切）',
     notes: [
       '在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片：未安装时提供高亮「↓ 下载社区插件」按钮，安装后直达「✦ 打开乐友广场」与「检查更新」，首次打开主界面即可一眼找到。',
       '将「设置」页「扩展插件 · 巴士乐友广场（可选）」卡片置顶至最上方，优化主题主色按钮样式；修复顶部导航栏社区按钮垂直裁切问题，未安装时直接显示「✦ 下载社区插件」，延续纯插件化零打扰设计。',
@@ -161,6 +171,16 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.7.0', date: '2026-12-25', title: '无限歌词 · 挖孔屏灵动岛、独立双语与桌面歌词双击解锁',
+    notes: [
+      '巴士提词器正式更名为无限歌词（WuxianLyric），保留应用包名与原有双签名更新通道，老用户可从「支持」页直接原位更新。',
+      '新增挖孔屏灵动岛歌词：胶囊自动对齐顶部摄像头挖孔（无挖孔默认居中），支持自定义宽高、字号、4 套丝滑转场与逐帧防抖柔光扫色，轻触即可展开封面与播放控制。',
+      '经典桌面歌词全面优化：超长歌词改为智能平衡多行换行（告别省略号截断），并新增「锁定后双击快捷解锁」（默认开启），无需切回软件即可随时解锁拖动，同时左右空白区仍可点击穿透。',
+      '3D 艺术提词、经典桌面歌词与灵动岛三种形态支持各自独立设置「双语 / 仅原文 / 仅译文」，互不影响。',
+      '三形态共用自定义暂停自动隐藏（0–300 秒，默认 45 秒，选 0 秒即暂停即隐，也可关闭），恢复播放时立即同步当前句。',
+    ],
+  },
+  {
     version: '1.6.3', date: '2026-12-24', title: '弹幕式歌词显示区域调节与一键带日志反馈',
     notes: [
       '3D 艺术提词新增弹幕式「显示区域」调节：支持 1/4 屏、半屏、3/4 屏、全屏快捷切换与 20%–100% 滑块，可选择顶部/居中/底部锚点或自定义上下左右范围，拖动时在手机缩略图与真实悬浮屏幕上同步实时亮框预览。',
@@ -227,9 +247,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.6.3',
-  release: { url: '/app/LimbusLyric_v1.6.3_install.apk', size: '11.5 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.6.3_update.apk', size: '11.5 MB' },
+  version: '1.7.0',
+  release: { url: '/app/LimbusLyric_v1.7.0_install.apk', size: '11.6 MB' },
+  legacy: { url: '/app/LimbusLyric_v1.7.0_update.apk', size: '11.6 MB' },
   changelog: androidLog,
 }
 

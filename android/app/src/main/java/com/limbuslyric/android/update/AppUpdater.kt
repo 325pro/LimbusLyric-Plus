@@ -315,7 +315,7 @@ class AppUpdater(private val app: Application) {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.fromParts("package", app.packageName, null)))
         }.onFailure {
-            mutableState.update { it.copy(errorMessage = "请在系统设置中允许 LimbusLyric 安装未知应用，再返回继续。") }
+            mutableState.update { it.copy(errorMessage = "请在系统设置中允许无限歌词安装未知应用，再返回继续。") }
         }
     }
 

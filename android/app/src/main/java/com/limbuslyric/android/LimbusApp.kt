@@ -25,6 +25,12 @@ import java.io.File
 import java.io.IOException
 import kotlin.random.Random
 
+internal fun migrateIslandDisplay(legacyDisplay: Display, legacyDualLine: Boolean): Display = when {
+    legacyDisplay == Display.TRANSLATION -> Display.TRANSLATION
+    legacyDualLine -> Display.BOTH
+    else -> Display.ORIGINAL
+}
+
 data class OverlayStatus(val running: Boolean = false, val source: String = "", val line: String = "")
 
 data class AnnouncementPrefs(
@@ -291,11 +297,26 @@ class LimbusApp : Application() {
         put("stroke", s.stroke); put("glow", s.glow); put("display", s.display.name)
         put("overlayMode", s.overlayMode.name)
         put("desktopBarLocked", s.desktopBarLocked)
+        put("desktopBarDoubleTapUnlock", s.desktopBarDoubleTapUnlock)
         put("desktopBarYFraction", s.desktopBarYFraction.coerceIn(0.04f, 0.88f).toDouble())
         put("desktopBarFontSp", s.desktopBarFontSp.coerceIn(14, 34))
         put("desktopBarHighlightColor", s.desktopBarHighlightColor)
         put("desktopBarDualLine", s.desktopBarDualLine)
+        put("desktopBarDisplay", s.desktopBarDisplay.name)
         put("desktopBarMotion", s.desktopBarMotion.name)
+        put("pauseHideEnabled", s.pauseHideEnabled)
+        put("pauseHideTimeoutSec", s.pauseHideTimeoutSec.coerceIn(0, 300))
+        put("islandLocked", s.islandLocked)
+        put("islandNotchStyle", s.islandNotchStyle)
+        put("islandDualLine", s.islandDisplay == Display.BOTH)
+        put("islandDisplay", s.islandDisplay.name)
+        put("islandWidthDp", s.islandWidthDp.coerceIn(180, 420))
+        put("islandHeightDp", if (s.islandHeightDp <= 0) 0 else s.islandHeightDp.coerceIn(32, 110))
+        put("islandFontSp", s.islandFontSp.coerceIn(12, 22))
+        put("islandMotion", s.islandMotion.name)
+        put("islandOffsetXDp", s.islandOffsetXDp.coerceIn(-120, 120))
+        put("islandOffsetYDp", s.islandOffsetYDp.coerceIn(0, 96))
+        put("islandAccentColor", s.islandAccentColor or 0xFF000000.toInt())
         val customArea = DisplayAreaMath.sanitizeCustom(
             s.displayAreaLeft, s.displayAreaTop, s.displayAreaRight, s.displayAreaBottom
         )
@@ -322,15 +343,39 @@ class LimbusApp : Application() {
             optDouble("displayAreaRight", d.displayAreaRight.toDouble()).toFloat(),
             optDouble("displayAreaBottom", d.displayAreaBottom.toDouble()).toFloat()
         )
+        val legacyDisplay = choice("display", d.display)
+        val decodedDesktopBarDisplay = choice("desktopBarDisplay", legacyDisplay)
+        val legacyIslandDual = optBoolean("islandDualLine", d.islandDualLine)
+        val migratedIsland = migrateIslandDisplay(legacyDisplay, legacyIslandDual)
+        val decodedIslandDisplay = if (has("islandDisplay")) {
+            choice("islandDisplay", migratedIsland)
+        } else {
+            migratedIsland
+        }
         LyricStyle(
             overlayMode = choice("overlayMode", d.overlayMode),
             desktopBarLocked = optBoolean("desktopBarLocked", d.desktopBarLocked),
+            desktopBarDoubleTapUnlock = optBoolean("desktopBarDoubleTapUnlock", d.desktopBarDoubleTapUnlock),
             desktopBarYFraction = optDouble("desktopBarYFraction", d.desktopBarYFraction.toDouble())
                 .toFloat().takeIf { it.isFinite() }?.coerceIn(0.04f, 0.88f) ?: d.desktopBarYFraction,
             desktopBarFontSp = optInt("desktopBarFontSp", d.desktopBarFontSp).coerceIn(14, 34),
             desktopBarHighlightColor = optInt("desktopBarHighlightColor", d.desktopBarHighlightColor) or 0xFF000000.toInt(),
             desktopBarDualLine = optBoolean("desktopBarDualLine", d.desktopBarDualLine),
+            desktopBarDisplay = decodedDesktopBarDisplay,
             desktopBarMotion = choice("desktopBarMotion", d.desktopBarMotion),
+            pauseHideEnabled = optBoolean("pauseHideEnabled", d.pauseHideEnabled),
+            pauseHideTimeoutSec = optInt("pauseHideTimeoutSec", d.pauseHideTimeoutSec).coerceIn(0, 300),
+            islandLocked = optBoolean("islandLocked", d.islandLocked),
+            islandNotchStyle = optBoolean("islandNotchStyle", d.islandNotchStyle),
+            islandDualLine = decodedIslandDisplay == Display.BOTH,
+            islandDisplay = decodedIslandDisplay,
+            islandWidthDp = optInt("islandWidthDp", d.islandWidthDp).coerceIn(180, 420),
+            islandHeightDp = optInt("islandHeightDp", d.islandHeightDp).let { if (it <= 0) 0 else it.coerceIn(32, 110) },
+            islandFontSp = optInt("islandFontSp", d.islandFontSp).coerceIn(12, 22),
+            islandMotion = choice("islandMotion", d.islandMotion),
+            islandOffsetXDp = optInt("islandOffsetXDp", d.islandOffsetXDp).coerceIn(-120, 120),
+            islandOffsetYDp = optInt("islandOffsetYDp", d.islandOffsetYDp).coerceIn(0, 96),
+            islandAccentColor = optInt("islandAccentColor", d.islandAccentColor) or 0xFF000000.toInt(),
             displayAreaAnchor = choice("displayAreaAnchor", d.displayAreaAnchor),
             displayAreaPercent = optInt("displayAreaPercent", d.displayAreaPercent)
                 .coerceIn(DisplayAreaMath.MIN_PERCENT, DisplayAreaMath.MAX_PERCENT),

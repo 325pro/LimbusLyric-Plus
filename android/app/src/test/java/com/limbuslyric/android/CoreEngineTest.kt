@@ -76,10 +76,260 @@ class CoreEngineTest {
         }
     }
 
+    @Test fun dynamicIslandAndPauseDefaults() {
+        val style = LyricStyle()
+        assertEquals(OverlayMode.TELEPROMPTER, style.overlayMode)
+        assertTrue(style.pauseHideEnabled)
+        assertEquals(45, style.pauseHideTimeoutSec)
+        val island = style.copy(overlayMode = OverlayMode.DYNAMIC_ISLAND)
+        assertEquals(OverlayMode.DYNAMIC_ISLAND, island.overlayMode)
+        assertFalse(island.islandLocked)
+        assertTrue(island.islandNotchStyle)
+        assertFalse(island.copy(islandNotchStyle = false).islandNotchStyle)
+        assertTrue(island.islandDualLine)
+        assertEquals(300, island.islandWidthDp)
+        assertEquals(0, island.islandHeightDp)
+        assertEquals(15, island.islandFontSp)
+        assertEquals(IslandMotionStyle.FLUID, island.islandMotion)
+        assertEquals(0, island.islandOffsetXDp)
+        assertEquals(0, island.islandOffsetYDp)
+        assertEquals(0xFF29A8F5.toInt(), island.islandAccentColor)
+        assertEquals(4, IslandMotionStyle.entries.size)
+    }
+
+    @Test fun dynamicIslandWidthFollowsBaseComfortWidthAndExtendsToScreenMargin() {
+        val layout = DynamicIslandLayout
+        // Short lines immediately respect islandWidthDp as minimum comfortable width.
+        assertEquals(300f, layout.compactWidthDp(15f, 0f, 300, 390f, true), .01f)
+        assertEquals(360f, layout.compactWidthDp(15f, 0f, 360, 390f, true), .01f)
+        assertEquals(180f, layout.compactWidthDp(15f, 0f, 180, 390f, true), .01f)
+        assertEquals(180f, layout.compactWidthDp(15f, 0f, 100, 390f, true), .01f)
+        assertEquals(420f, layout.compactWidthDp(15f, 0f, 420, 540f, true), .01f)
+        assertEquals(420f, layout.compactWidthDp(15f, 0f, 500, 540f, true), .01f)
+        // Longer lyrics smoothly expand past islandWidthDp toward screenWidth - 16dp.
+        assertEquals(219f, layout.compactWidthDp(90.2f, 20f, 180, 390f, true), .01f)
+        assertEquals(268f, layout.compactWidthDp(80f, 140f, 200, 390f, true), .01f)
+        assertEquals(244f, layout.compactWidthDp(80f, 140f, 200, 390f, false), .01f)
+        assertEquals(348f, layout.compactWidthDp(220f, 0f, 300, 390f, true), .01f)
+        // Very long lyrics cap cleanly at screenWidth - 16dp.
+        assertEquals(374f, layout.compactWidthDp(640f, 0f, 300, 390f, true), .01f)
+        assertEquals(144f, layout.compactWidthDp(640f, 0f, 380, 160f, true), .01f)
+        assertEquals(524f, layout.compactWidthDp(640f, 0f, 420, 540f, true), .01f)
+    }
+
+    @Test fun dynamicIslandFontScalingCustomHeightAndCoverProportions() {
+        val layout = DynamicIslandLayout
+        assertEquals(15f, layout.mainFontSp(15), .01f)
+        assertEquals(10.8f, layout.subFontSp(15), .01f)
+        assertEquals(12f, layout.mainFontSp(8), .01f)
+        assertEquals(9f, layout.subFontSp(8), .01f)
+        assertEquals(22f, layout.mainFontSp(30), .01f)
+        assertEquals(15.84f, layout.subFontSp(30), .01f)
+
+        val singleDefault = layout.compactHeightDp(layout.mainFontSp(15), layout.subFontSp(15), false, 0)
+        val dualDefault = layout.compactHeightDp(layout.mainFontSp(15), layout.subFontSp(15), true, 0)
+        assertTrue(singleDefault in 38f..42f)
+        assertTrue(dualDefault in 56f..60f)
+        assertTrue(layout.compactHeightDp(layout.mainFontSp(22), layout.subFontSp(22), false) > singleDefault)
+        assertTrue(layout.compactHeightDp(layout.mainFontSp(22), layout.subFontSp(22), true) > dualDefault)
+
+        // Custom height clamping (0 = auto, 32..110 = custom).
+        assertEquals(32f, layout.compactHeightDp(15f, 10.8f, false, 18), .01f)
+        assertEquals(32f, layout.compactHeightDp(15f, 10.8f, true, 32), .01f)
+        assertEquals(84f, layout.compactHeightDp(15f, 10.8f, true, 84), .01f)
+        assertEquals(110f, layout.compactHeightDp(15f, 10.8f, false, 150), .01f)
+
+        // Height-driven cover scaling within [18, 44] dp and smooth dualMix interpolation.
+        assertEquals(19.84f, layout.coverSizeDp(32f, false), .01f)
+        assertEquals(18f, layout.coverSizeDp(32f, true), .01f)
+        assertEquals(24.8f, layout.coverSizeDp(40f, false), .01f)
+        assertEquals(30.16f, layout.coverSizeDp(58f, true), .01f)
+        assertEquals(44f, layout.coverSizeDp(110f, false), .01f)
+        assertEquals(44f, layout.coverSizeDp(110f, true), .01f)
+        val coverMidMix = layout.coverSizeDp(70f, 0.5f)
+        assertTrue(coverMidMix in layout.coverSizeDp(70f, 1f)..layout.coverSizeDp(70f, 0f))
+
+        // Slim custom heights (<48dp) automatically switch to single line to keep lyrics readable.
+        assertFalse(layout.effectiveDual(true, 32))
+        assertFalse(layout.effectiveDual(true, 46))
+        assertTrue(layout.effectiveDual(true, 48))
+        assertTrue(layout.effectiveDual(true, 0))
+        assertFalse(layout.effectiveDual(false, 80))
+
+        // Slim single-line (32dp) stays >= 13dp readable; taller dual fits cleanly without clipping.
+        val (slimSingleMain, _) = layout.fitTextSizesDp(22f, 15.84f, false, 32f)
+        assertTrue(slimSingleMain in 13f..20f && slimSingleMain * 1.24f <= 24.5f)
+        val (dualAt48Main, dualAt48Sub) = layout.fitTextSizesDp(18f, 12.96f, true, 48f)
+        assertTrue((dualAt48Main + dualAt48Sub) * 1.28f <= 40.5f)
+        val (tallDualMain, tallDualSub) = layout.fitTextSizesDp(18f, 12.96f, true, 88f)
+        assertEquals(18f, tallDualMain, .01f)
+        assertEquals(12.96f, tallDualSub, .01f)
+
+        // Tall corner scaling keeps 110dp capsule-like without violating notch ear invariant (h - r >= ear).
+        val ear110 = minOf(14f, 300f / 6f, 110f * 0.36f)
+        val r110 = layout.notchBottomCornerDp(300f, 110f, ear110, 1f, 0f)
+        assertEquals(36f, r110, .01f)
+        assertTrue(110f - r110 >= ear110)
+        val ear32 = minOf(14f, 300f / 6f, 32f * 0.36f)
+        val r32 = layout.notchBottomCornerDp(300f, 32f, ear32, 0f, 0f)
+        assertTrue(32f - r32 >= ear32 - .01f)
+
+        // Sweep edge mapping across [-w, advance + w] avoids pre-lighting p=0 and finishes smoothly at p=1.
+        assertEquals(-10f, layout.sweepEdgeDp(120f, 0f), .01f)
+        assertEquals(60f, layout.sweepEdgeDp(120f, 0.5f), .01f)
+        assertEquals(130f, layout.sweepEdgeDp(120f, 1f), .01f)
+    }
+
+    @Test fun dynamicIslandMotionStylesCoverAllFourCurvesAndEndpoints() {
+        assertEquals(360L, IslandMotion.durationMs(IslandMotionStyle.FLUID))
+        assertEquals(320L, IslandMotion.durationMs(IslandMotionStyle.DISSOLVE))
+        assertEquals(360L, IslandMotion.durationMs(IslandMotionStyle.SLIDE))
+        assertEquals(420L, IslandMotion.durationMs(IslandMotionStyle.SPRING))
+
+        val travel = 14f
+        for (style in IslandMotionStyle.entries) {
+            val start = IslandMotion.sample(style, 0f, travel)
+            val mid = IslandMotion.sample(style, 0.36f, travel)
+            val end = IslandMotion.sample(style, 1f, travel)
+            // Start boundary: outgoing fully visible at rest, incoming invisible.
+            assertEquals(1f, start.outAlpha, .001f)
+            assertEquals(0f, start.outX, .001f)
+            assertEquals(0f, start.outY, .001f)
+            assertEquals(1f, start.outScale, .001f)
+            assertEquals(0f, start.inAlpha, .001f)
+            assertEquals(0f, start.inSubAlpha, .001f)
+            // Mid-frame: overlap present and translation lags main lyric slightly.
+            assertTrue(mid.outAlpha in 0.01f..0.95f)
+            assertTrue(mid.inAlpha in 0.1f..0.95f)
+            assertTrue(mid.inSubAlpha < mid.inAlpha)
+            // End boundary: outgoing gone, incoming & subtitle settled cleanly at rest.
+            assertEquals(0f, end.outAlpha, .001f)
+            assertEquals(0f, end.outBlurHalo, .001f)
+            assertEquals(1f, end.inAlpha, .001f)
+            assertEquals(0f, end.inX, .001f)
+            assertEquals(0f, end.inY, .001f)
+            assertEquals(1f, end.inScale, .001f)
+            assertEquals(1f, end.inSubAlpha, .001f)
+            assertEquals(0f, end.inSubX, .001f)
+            assertEquals(0f, end.inSubY, .001f)
+            assertEquals(1f, end.inSubScale, .001f)
+        }
+
+        // Style-specific kinematics.
+        val fluidMid = IslandMotion.sample(IslandMotionStyle.FLUID, 0.30f, travel)
+        assertTrue(fluidMid.outY < 0f && fluidMid.inY > 0f && fluidMid.outBlurHalo > 0f)
+
+        val dissolveMid = IslandMotion.sample(IslandMotionStyle.DISSOLVE, 0.35f, travel)
+        assertEquals(0f, dissolveMid.outX, .001f)
+        assertEquals(0f, dissolveMid.outY, .001f)
+        assertEquals(0f, dissolveMid.inX, .001f)
+        assertEquals(0f, dissolveMid.inY, .001f)
+        assertEquals(0f, dissolveMid.inSubY, .001f)
+
+        val slideMid = IslandMotion.sample(IslandMotionStyle.SLIDE, 0.30f, travel)
+        assertTrue(slideMid.outX < 0f && slideMid.inX > 0f)
+        assertEquals(0f, slideMid.outY, .001f)
+        assertEquals(0f, slideMid.inY, .001f)
+
+        val springPeak = IslandMotion.sample(IslandMotionStyle.SPRING, 0.62f, travel)
+        assertTrue(springPeak.inY < 0f && springPeak.inScale > 1f)
+    }
+
+    @Test fun dynamicIslandSweepClampsAndSkipsMissingTiming() {
+        val layout = DynamicIslandLayout
+        assertEquals(0f, layout.lineProgress(0.0, 100L, 900L)!!, .001f)
+        assertEquals(.25f, layout.lineProgress(300.0, 100L, 900L)!!, .001f)
+        assertEquals(1f, layout.lineProgress(1000.0, 100L, 900L)!!, .001f)
+        assertNull(layout.lineProgress(1000.0, 100L, null))
+        assertNull(layout.lineProgress(1000.0, 100L, 100L))
+    }
+
+    @Test fun dynamicIslandAnchorsFollowCutoutAndClampExpandedBounds() {
+        val layout = DynamicIslandLayout
+        assertEquals(420 to 6, layout.anchorFor(1080, 540, 0, 80, 240, 0, 6))
+        assertEquals(60 to 0, layout.anchorFor(1080, 180, 4, 64, 240, 0, 0))
+        assertEquals(60 to 70, layout.anchorFor(1080, 180, 4, 64, 240, 0, 6, notch = false))
+        assertEquals(420 to 0, layout.anchorFor(1080, null, 0, 0, 240, 0, 0))
+        assertEquals(0 to 6, layout.anchorFor(1080, 32, 0, 80, 240, 0, 6))
+        assertEquals(430 to 6, layout.anchorFor(1080, null, 0, 0, 240, 10, 6))
+        assertEquals(420 to 6, layout.anchorFor(1080, -1, 0, 80, 240, 0, 6))
+        assertEquals(0 to 0, layout.anchorFor(320, null, 0, 0, 360, -120, -20))
+        assertEquals(50 to 66, layout.anchorFor(360, 338, 0, 42, 310, 120, 96, 200, 134))
+    }
+
+    @Test fun dynamicIslandCenterShiftAndPlaybackJitterFilteringStayRockSteady() {
+        val layout = DynamicIslandLayout
+        // Centered / cutout-anchored shift must NOT dither when width toggles odd vs even.
+        assertEquals(0, layout.centeredWindowShiftX(1080, 540, 0, 80, 420, 0))
+        assertEquals(0, layout.centeredWindowShiftX(1080, 540, 0, 80, 421, 0))
+        assertEquals(0, layout.centeredWindowShiftX(1080, null, 0, 0, 420, 0))
+        assertEquals(0, layout.centeredWindowShiftX(1080, null, 0, 0, 421, 0))
+        assertEquals(15, layout.centeredWindowShiftX(1080, 540, 0, 80, 420, 15))
+        assertEquals(15, layout.centeredWindowShiftX(1080, 540, 0, 80, 421, 15))
+        // Off-center cutout still clamps cleanly when close to screen edge.
+        assertEquals(-420, layout.centeredWindowShiftX(1080, 32, 0, 80, 240, 0))
+
+        // Playback position jitter filter:
+        // - sub-frame noise <=25ms and small reverse jitter [-59..-26]ms hold steady;
+        // - forward drift [26..279]ms tracks smoothly at 30% (no constant 75-100ms lag);
+        // - larger backward drift [-279..-60]ms converges softly at 20% of excess (no 280ms sawtooth snap);
+        // - real seeks >=280ms snap immediately.
+        assertEquals(5000L, layout.smoothPlaybackPosition(5000L, 5020L))
+        assertEquals(5000L, layout.smoothPlaybackPosition(5000L, 4980L))
+        assertEquals(5000L, layout.smoothPlaybackPosition(5000L, 4950L))
+        assertEquals(4970L, layout.smoothPlaybackPosition(5000L, 4790L))
+        assertEquals(5024L, layout.smoothPlaybackPosition(5000L, 5080L))
+        assertEquals(5060L, layout.smoothPlaybackPosition(5000L, 5200L))
+        assertEquals(5300L, layout.smoothPlaybackPosition(5000L, 5300L))
+        assertEquals(4700L, layout.smoothPlaybackPosition(5000L, 4700L))
+    }
+
+    @Test fun desktopBarBalancedWrappingEliminatesEllipsisForLongLyrics() {
+        // Monospace-like proxy measurement: Latin/space = 10px, CJK = 18px.
+        fun measure(s: String): Float = s.sumOf { ch -> if (ch.code < 0x80) 10L else 18L }.toFloat()
+
+        // Real-world long English lyric from user screenshot should split cleanly at comma into 2 balanced lines.
+        val longEn = "And if we don't meet before I leave, I hope I'll see you later"
+        val enWrapped = wrapDesktopBarLines(longEn, 420f, ::measure)
+        assertEquals(2, enWrapped.size)
+        assertEquals("And if we don't meet before I leave,", enWrapped[0])
+        assertEquals("I hope I'll see you later", enWrapped[1])
+        assertTrue(enWrapped.none { it.contains("...") || it.contains("…") })
+        assertEquals(longEn, enWrapped.joinToString(" "))
+
+        // Short line stays single line untouched.
+        assertEquals(listOf("Moonlight rests"), wrapDesktopBarLines("Moonlight rests", 420f, ::measure))
+
+        // Long Chinese lyric wraps evenly at punctuation without losing any character.
+        val longZh = "如果离别之前我们没能再次相遇，希望往后某一天还能在风里重逢"
+        val zhWrapped = wrapDesktopBarLines(longZh, 360f, ::measure)
+        assertEquals(2, zhWrapped.size)
+        assertTrue(zhWrapped[0].endsWith("，"))
+        assertEquals(longZh, zhWrapped.joinToString(""))
+        assertTrue(zhWrapped.none { it.contains("...") || it.contains("…") })
+
+        // Ultra-long rap lyric expands up to 3 balanced lines with zero truncation.
+        val rap = "Running through the neon rain tonight, chasing every shadow on the boulevard, never looking back until the morning light arrives"
+        val rapWrapped = wrapDesktopBarLines(rap, 460f, ::measure, maxLines = 3)
+        assertEquals(3, rapWrapped.size)
+        assertEquals(rap, rapWrapped.joinToString(" "))
+        assertTrue(rapWrapped.all { measure(it) <= 460f / 0.88f })
+    }
+
+    @Test fun pauseHideDisabledImmediateAndCustomDelays() {
+        assertNull(DynamicIslandLayout.pauseHideDelayMs(false, 0))
+        assertNull(DynamicIslandLayout.pauseHideDelayMs(false, 45))
+        assertEquals(250L, DynamicIslandLayout.pauseHideDelayMs(true, 0))
+        assertEquals(250L, DynamicIslandLayout.pauseHideDelayMs(true, -10))
+        assertEquals(15000L, DynamicIslandLayout.pauseHideDelayMs(true, 15))
+        assertEquals(300000L, DynamicIslandLayout.pauseHideDelayMs(true, 450))
+    }
+
     @Test fun desktopBarDefaultsPreserveExistingStyles() {
         val defaults = LyricStyle()
         assertEquals(OverlayMode.TELEPROMPTER, defaults.overlayMode)
         assertFalse(defaults.desktopBarLocked)
+        assertTrue(defaults.desktopBarDoubleTapUnlock)
         assertEquals(0.14f, defaults.desktopBarYFraction, 0.0001f)
         assertEquals(20, defaults.desktopBarFontSp)
         assertEquals(0xFFEF6B6B.toInt(), defaults.desktopBarHighlightColor)
@@ -88,15 +338,22 @@ class CoreEngineTest {
         assertEquals(ExitStyle.FADE, defaults.exitStyle)
         assertEquals(20, defaults.exitFlavor)
         assertEquals(DesktopBarMotionStyle.GLIDE, defaults.desktopBarMotion)
+        // Passthrough policy across all 4 (locked, doubleTapUnlock) combinations.
+        assertFalse(desktopBarPassthrough(locked = false, doubleTapUnlock = true))
+        assertFalse(desktopBarPassthrough(locked = false, doubleTapUnlock = false))
+        assertFalse(desktopBarPassthrough(locked = true, doubleTapUnlock = true))
+        assertTrue(desktopBarPassthrough(locked = true, doubleTapUnlock = false))
         val desktop = defaults.copy(
             overlayMode = OverlayMode.DESKTOP_BAR,
             desktopBarLocked = true,
+            desktopBarDoubleTapUnlock = false,
             entranceStyle = EntranceStyle.BOUNCE,
             exitStyle = ExitStyle.BLUR_DECAY,
             exitFlavor = 65,
             desktopBarMotion = DesktopBarMotionStyle.TYPEWRITER
         )
         assertEquals(OverlayMode.DESKTOP_BAR, desktop.overlayMode)
+        assertFalse(desktop.desktopBarDoubleTapUnlock)
         assertEquals(defaults.routeKey, desktop.routeKey)
     }
 
@@ -106,12 +363,63 @@ class CoreEngineTest {
         fun at(index: Int, style: LyricStyle) = desktopBarLines(lines, index, style, "歌名", "歌手")
         assertEquals("歌名" to "歌手", at(-1, bar))
         assertEquals("First" to "第一句", at(0, bar))
-        assertEquals("First" to "Next", at(0, bar.copy(display = Display.ORIGINAL)))
-        assertEquals("第一句" to "下一句", at(0, bar.copy(display = Display.TRANSLATION)))
+        assertEquals("First" to "Next", at(0, bar.copy(desktopBarDisplay = Display.ORIGINAL)))
+        assertEquals("第一句" to "下一句", at(0, bar.copy(desktopBarDisplay = Display.TRANSLATION)))
         assertEquals("First" to "", at(0, bar.copy(desktopBarDualLine = false)))
-        assertEquals("Next" to "", at(1, bar.copy(display = Display.ORIGINAL)))
+        assertEquals("Next" to "", at(1, bar.copy(desktopBarDisplay = Display.ORIGINAL)))
         val noTranslation = listOf(LyricLine(1000, "First"), lines.last())
         assertEquals("First" to "Next", desktopBarLines(noTranslation, 0, bar, "歌名", "歌手"))
+    }
+
+    @Test fun threeOverlayModesKeepIndependentLyricDisplaySettings() {
+        val lines = listOf(LyricLine(1000, "Did we bathe in the sun", "我们曾沐浴阳光吗"), LyricLine(3000, "Next line", "下一句"))
+        // Teleprompter = ORIGINAL, Desktop Bar = BOTH, Dynamic Island = TRANSLATION -> zero cross-talk.
+        val independent = LyricStyle(
+            display = Display.ORIGINAL,
+            desktopBarDisplay = Display.BOTH,
+            islandDisplay = Display.TRANSLATION,
+            islandDualLine = false
+        )
+        assertEquals(Display.ORIGINAL, independent.copy(overlayMode = OverlayMode.TELEPROMPTER).activeDisplay)
+        assertEquals(Display.BOTH, independent.copy(overlayMode = OverlayMode.DESKTOP_BAR).activeDisplay)
+        assertEquals(Display.TRANSLATION, independent.copy(overlayMode = OverlayMode.DYNAMIC_ISLAND).activeDisplay)
+
+        // Desktop bar ignores teleprompter display=ORIGINAL and renders bilingual.
+        assertEquals(
+            "Did we bathe in the sun" to "我们曾沐浴阳光吗",
+            desktopBarLines(lines, 0, independent, "Song", "Artist")
+        )
+        // Dynamic island ignores both teleprompter=ORIGINAL and desktopBar=BOTH, rendering translation only.
+        assertEquals(
+            "我们曾沐浴阳光吗" to "",
+            DynamicIslandLayout.resolveLines(lines[0], "Song", independent)
+        )
+        // Island BOTH / ORIGINAL / fallback when translation is empty.
+        assertEquals(
+            "Did we bathe in the sun" to "我们曾沐浴阳光吗",
+            DynamicIslandLayout.resolveLines(lines[0], "Song", independent.copy(islandDisplay = Display.BOTH))
+        )
+        assertEquals(
+            "Did we bathe in the sun" to "",
+            DynamicIslandLayout.resolveLines(lines[0], "Song", independent.copy(islandDisplay = Display.ORIGINAL))
+        )
+        assertEquals(
+            "Only original" to "",
+            DynamicIslandLayout.resolveLines(LyricLine(1000, "Only original"), "Song", independent)
+        )
+
+        // Legacy islandDisplay upgrade migration across all 6 (legacyDisplay, legacyDualLine) combinations.
+        assertEquals(Display.BOTH, migrateIslandDisplay(Display.BOTH, true))
+        assertEquals(Display.ORIGINAL, migrateIslandDisplay(Display.BOTH, false))
+        assertEquals(Display.BOTH, migrateIslandDisplay(Display.ORIGINAL, true))
+        assertEquals(Display.ORIGINAL, migrateIslandDisplay(Display.ORIGINAL, false))
+        assertEquals(Display.TRANSLATION, migrateIslandDisplay(Display.TRANSLATION, true))
+        assertEquals(Display.TRANSLATION, migrateIslandDisplay(Display.TRANSLATION, false))
+
+        // Locked double-tap desktop bar shrinks window width around visible ink with 96dp minimum and full-width cap.
+        assertEquals(288, desktopBarTightWidthPx(maxBarWidthPx = 1008, maxActiveInkWidthPx = 60f, density = 3f))
+        assertEquals(484, desktopBarTightWidthPx(maxBarWidthPx = 1008, maxActiveInkWidthPx = 400f, density = 3f))
+        assertEquals(1008, desktopBarTightWidthPx(maxBarWidthPx = 1008, maxActiveInkWidthPx = 1200f, density = 3f))
     }
 
     @Test fun desktopBarTransitionClassifiesPromoteCrossSlideAndReveal() {

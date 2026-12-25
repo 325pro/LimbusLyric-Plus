@@ -93,7 +93,7 @@ internal object CommunityPackage {
         require(resolve(root, "index.html").let { it.isFile && it.length() > 0 })
         val info = JSONObject(metadata.readText())
         require(info.getString("id") == "community" && info.getString("entry") == "index.html")
-        require(info.getInt("min_host") in 1..10) { "请先升级巴士提词器" }
+        require(info.getInt("min_host") in 1..10) { "请先升级无限歌词" }
         return (info.get("version") as String).also { require(release.matches(it)) }
     }
 

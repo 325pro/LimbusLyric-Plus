@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.Rect
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.IBinder
@@ -26,6 +28,9 @@ import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.PlaybackSnapshot
 import com.limbuslyric.android.overlay.Display
 import com.limbuslyric.android.overlay.DesktopBarOverlayView
+import com.limbuslyric.android.overlay.desktopBarPassthrough
+import com.limbuslyric.android.overlay.DynamicIslandLayout
+import com.limbuslyric.android.overlay.DynamicIslandOverlayView
 import com.limbuslyric.android.overlay.OverlayMode
 import com.limbuslyric.android.overlay.LyricOverlayView
 import com.limbuslyric.android.overlay.LyricSource
@@ -42,9 +47,11 @@ class LyricOverlayService : Service() {
     private var overlay: View? = null
     private var windowParams: LayoutParams? = null
     private var barLocked = false
+    private var barDoubleTapUnlock = true
     private var barFraction = 0.14f
     private var savedBarFraction = barFraction
     private var barAreaHeight = 1
+    private var barMaxWidthPx = 1
     private val loaded = MutableStateFlow(Loaded("", LyricResult("")))
     private data class Loaded(val key: String, val value: LyricResult)
     private data class Search(
@@ -55,6 +62,15 @@ class LyricOverlayService : Service() {
         val clock: Clock, val data: Loaded, val style: LyricStyle,
         val face: android.graphics.Typeface, val offsetMs: Int
     )
+    private data class Presented(
+        val key: String, val title: String, val artist: String, val lines: List<LyricLine>,
+        val index: Int, val position: Long, val duration: Long, val offsetMs: Int
+    ) {
+        // Convert lyric timestamps to the playback clock without shifting the song progress bar.
+        val lineStartMs get() = lines.getOrNull(index)?.timeMs?.minus(offsetMs)
+        val lineEndMs get() = lines.getOrNull(index + 1)?.timeMs?.minus(offsetMs)
+            ?: duration.takeIf { it > 0L }
+    }
     private var lastOffset = 0
 
     private fun publish(key: String, result: LyricResult) {
@@ -78,22 +94,32 @@ class LyricOverlayService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), flags)
         val stop = PendingIntent.getService(this, 2,
             Intent(this, LyricOverlayService::class.java).setAction(STOP), flags)
-        val desktop = style.overlayMode == OverlayMode.DESKTOP_BAR
+        val island = style.overlayMode == OverlayMode.DYNAMIC_ISLAND
+        val compact = style.overlayMode != OverlayMode.TELEPROMPTER
+        val locked = if (island) style.islandLocked else style.desktopBarLocked
+        val label = if (island) "灵动岛歌词" else "桌面歌词"
         val icon = android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_lyric)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_lyric)
-            .setContentTitle(if (desktop) "LimbusLyric · 经典桌面歌词" else "LimbusLyric · 悬浮提词已启动")
+            .setContentTitle(when (style.overlayMode) {
+                OverlayMode.DYNAMIC_ISLAND -> "无限歌词 · 灵动岛歌词"
+                OverlayMode.DESKTOP_BAR -> "无限歌词 · 经典桌面歌词"
+                OverlayMode.TELEPROMPTER -> "无限歌词 · 3D 艺术提词"
+            })
             .setContentText(when {
-                !desktop -> "轻触返回控制面板，歌词层不拦截点击"
-                style.desktopBarLocked -> "已锁定，点击可穿透歌词。轻触返回控制面板"
+                !compact -> "轻触返回控制面板，歌词层不拦截点击"
+                locked && !island && style.desktopBarDoubleTapUnlock ->
+                    "已锁定桌面歌词，双击歌词或点通知栏按钮即可解锁"
+                locked -> "已锁定，点击可穿透歌词。轻触返回控制面板"
+                island -> "轻触灵动岛展开播放控制。轻触通知返回控制面板"
                 else -> "按住歌词条背景上下拖动。轻触返回控制面板"
             })
             .setContentIntent(panel).setOngoing(true).setOnlyAlertOnce(true)
-        if (desktop) {
+        if (compact) {
             val toggle = PendingIntent.getService(this, 3,
                 Intent(this, LyricOverlayService::class.java).setAction(ACTION_TOGGLE_LOCK), flags)
-            val label = if (style.desktopBarLocked) "解锁桌面歌词" else "锁定桌面歌词"
-            builder.addAction(Notification.Action.Builder(icon, label, toggle).build())
+            val action = (if (locked) "解锁" else "锁定") + label
+            builder.addAction(Notification.Action.Builder(icon, action, toggle).build())
         }
         return builder.addAction(Notification.Action.Builder(icon, "停止悬浮提词", stop).build()).build()
     }
@@ -138,11 +164,25 @@ class LyricOverlayService : Service() {
 
     private fun toggleLock() {
         val style = app.style.value
-        if (style.overlayMode != OverlayMode.DESKTOP_BAR) return
-        app.change(style.copy(desktopBarLocked = !style.desktopBarLocked))
-        if (!style.desktopBarLocked) {
-            Toast.makeText(this, "已锁定桌面歌词，可在通知栏或主界面解锁", Toast.LENGTH_SHORT).show()
+        val island = style.overlayMode == OverlayMode.DYNAMIC_ISLAND
+        if (!island && style.overlayMode != OverlayMode.DESKTOP_BAR) return
+        val lock = !(if (island) style.islandLocked else style.desktopBarLocked)
+        app.change(if (island) style.copy(islandLocked = lock) else style.copy(desktopBarLocked = lock))
+        if (lock) {
+            val message = when {
+                island -> "已锁定灵动岛歌词，可在通知栏或主界面解锁"
+                style.desktopBarDoubleTapUnlock -> "已锁定桌面歌词，双击歌词即可解锁（也可在通知栏解锁）"
+                else -> "已锁定并穿透桌面歌词，可在通知栏或主界面解锁"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun unlockDesktopBarByDoubleTap() {
+        val style = app.style.value
+        if (style.overlayMode != OverlayMode.DESKTOP_BAR || !style.desktopBarLocked) return
+        app.change(style.copy(desktopBarLocked = false))
+        Toast.makeText(this, "已解除桌面歌词锁定", Toast.LENGTH_SHORT).show()
     }
 
     private fun openPanel() {
@@ -163,7 +203,7 @@ class LyricOverlayService : Service() {
         } else 1f
     }
 
-    private fun measureBarArea(params: LayoutParams) {
+    private fun measureBarArea(params: LayoutParams, locked: Boolean = barLocked, doubleTapUnlock: Boolean = barDoubleTapUnlock) {
         val metrics = resources.displayMetrics
         var width = metrics.widthPixels
         barAreaHeight = metrics.heightPixels
@@ -177,7 +217,9 @@ class LyricOverlayService : Service() {
                 barAreaHeight = screen.bounds.height() - insets.top - insets.bottom
             }
         }
-        params.width = (width - (24 * metrics.density).roundToInt()).coerceAtLeast(1)
+        barMaxWidthPx = (width - (24 * metrics.density).roundToInt()).coerceAtLeast(1)
+        // Shrink locked double-tap bar to WRAP_CONTENT so left/right whitespace stays touch-transparent.
+        params.width = if (locked && doubleTapUnlock) WRAP_CONTENT else barMaxWidthPx
     }
 
     private fun travel(view: View) = (barAreaHeight - view.height).coerceAtLeast(1)
@@ -203,11 +245,147 @@ class LyricOverlayService : Service() {
         if (finished) app.change(app.style.value.copy(desktopBarYFraction = barFraction))
     }
 
+    private var islandScreen = Point()
+    private var topCutout: Rect? = null
+    private var coverKey: String? = null
+    private var coverJob: Job? = null
+
+    private fun updateCover(view: DynamicIslandOverlayView, key: String) {
+        if (key == coverKey) return
+        coverJob?.cancel()
+        coverKey = key
+        view.setCover(null)
+        if (key == DEMO || key.isBlank()) return
+        coverJob = scope.launch {
+            // Some players publish artwork in a later metadata callback.
+            for (wait in listOf(0L, 450L, 1200L)) {
+                delay(wait)
+                val bitmap = withContext(Dispatchers.IO) {
+                    app.tracker.readCurrentCoverSource()?.takeIf { it.songKey == key }?.bitmap
+                }
+                if (view !== overlay || coverKey != key) return@launch
+                if (bitmap != null && !bitmap.isRecycled) {
+                    view.setCover(bitmap)
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun readTopCutout(rects: List<Rect>): Rect? =
+        rects.filter { !it.isEmpty && it.top >= 0 && it.top < islandScreen.y / 6 &&
+            it.bottom < islandScreen.y / 3 && it.centerX() in 0 until islandScreen.x }
+            .minByOrNull { it.top }?.let { Rect(it) }
+
+    @Suppress("DEPRECATION")
+    private fun measureIsland(view: DynamicIslandOverlayView, style: LyricStyle) {
+        val metrics = resources.displayMetrics
+        islandScreen = Point(metrics.widthPixels, metrics.heightPixels)
+        topCutout = null
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val screen = windows.currentWindowMetrics
+                islandScreen.set(screen.bounds.width(), screen.bounds.height())
+                topCutout = readTopCutout(screen.windowInsets.displayCutout?.boundingRects.orEmpty())
+            } else {
+                windows.defaultDisplay.getRealSize(islandScreen)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    topCutout = readTopCutout(windows.defaultDisplay.cutout?.boundingRects.orEmpty())
+                }
+            }
+        }
+        view.configure(style, islandScreen.x, islandScreen.y, topCutout?.bottom ?: 0)
+    }
+
+    private fun anchorIsland(params: LayoutParams, width: Int, height: Int, style: LyricStyle) {
+        val d = resources.displayMetrics.density
+        val hole = topCutout
+        val offsetXPx = (style.islandOffsetXDp * d).roundToInt()
+        val offsetYPx = ((style.islandOffsetYDp + if (style.islandNotchStyle) 0 else 6) * d).roundToInt()
+        val (_, top) = DynamicIslandLayout.anchorFor(
+            islandScreen.x, hole?.centerX(), hole?.top ?: 0, hole?.bottom ?: 0,
+            width, offsetXPx, offsetYPx,
+            islandScreen.y, height, style.islandNotchStyle
+        )
+        // Compute center-relative shift directly so odd/even width updates never dither params.x by 1px.
+        params.x = DynamicIslandLayout.centeredWindowShiftX(
+            islandScreen.x, hole?.centerX(), hole?.top ?: 0, hole?.bottom ?: 0,
+            width, offsetXPx, islandScreen.y
+        )
+        params.y = top
+    }
+
+    private fun positionIsland(force: Boolean = false) {
+        val view = overlay as? DynamicIslandOverlayView ?: return
+        val params = windowParams ?: return
+        val oldX = params.x
+        val oldY = params.y
+        val style = app.style.value
+        val d = resources.displayMetrics.density
+        anchorIsland(params, view.width.takeIf { it > 0 } ?: (style.islandWidthDp * d).roundToInt(),
+            view.height.takeIf { it > 0 } ?: (40 * d).roundToInt(), style)
+        if (force || oldX != params.x || oldY != params.y) {
+            try {
+                windows.updateViewLayout(view, params)
+            } catch (_: RuntimeException) {
+                windowFailure()
+            }
+        }
+    }
+
+    private fun createIsland(params: LayoutParams, style: LyricStyle): DynamicIslandOverlayView {
+        params.width = WRAP_CONTENT
+        params.height = WRAP_CONTENT
+        params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            params.setFitInsetsTypes(0)
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        val view = DynamicIslandOverlayView(this, app.tracker::skipPrevious, app.tracker::togglePlayPause,
+            app.tracker::skipNext, ::toggleLock, ::openPanel, { shutdown(); stopSelf() })
+        view.visibility = View.INVISIBLE
+        measureIsland(view, style)
+        val d = resources.displayMetrics.density
+        anchorIsland(params, (style.islandWidthDp * d).roundToInt(), (40 * d).roundToInt(), style)
+        view.addOnLayoutChangeListener { v, l, t, r, b, ol, ot, oright, ob ->
+            if (v === overlay && (r - l != oright - ol || b - t != ob - ot)) positionIsland()
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            view.setOnApplyWindowInsetsListener { v, insets ->
+                if (topCutout == null && v === overlay) {
+                    // WindowInsets reports window-relative rectangles, unlike display metrics.
+                    val origin = IntArray(2)
+                    v.getLocationOnScreen(origin)
+                    topCutout = readTopCutout(insets.displayCutout?.boundingRects.orEmpty().map {
+                        Rect(it).apply { offset(origin[0], origin[1]) }
+                    })
+                    topCutout?.let { hole ->
+                        view.configure(app.style.value, islandScreen.x, islandScreen.y, hole.bottom)
+                        positionIsland()
+                    }
+                }
+                insets
+            }
+        }
+        return view
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (overlay is DesktopBarOverlayView) {
+        val island = overlay as? DynamicIslandOverlayView
+        if (island != null) {
+            measureIsland(island, app.style.value)
+            positionIsland(force = true)
+            island.requestLayout()
+            island.requestApplyInsets()
+        } else if (overlay is DesktopBarOverlayView) {
             try {
                 measureBarArea(windowParams ?: return)
+                (overlay as DesktopBarOverlayView).setMaxBarWidthPx(barMaxWidthPx)
                 positionBar(force = true)
                 overlay?.requestLayout()
             } catch (_: RuntimeException) {
@@ -221,17 +399,25 @@ class LyricOverlayService : Service() {
         val params = LayoutParams(MATCH_PARENT, if (desktop) WRAP_CONTENT else MATCH_PARENT,
             LayoutParams.TYPE_APPLICATION_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT)
-        val view = if (desktop) {
+        val view: View = if (style.overlayMode == OverlayMode.DYNAMIC_ISLAND) {
+            createIsland(params, style)
+        } else if (desktop) {
             barLocked = style.desktopBarLocked
+            barDoubleTapUnlock = style.desktopBarDoubleTapUnlock
             barFraction = style.desktopBarYFraction
             savedBarFraction = barFraction
             params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCH_MODAL
-            measureBarArea(params)
+            measureBarArea(params, barLocked, barDoubleTapUnlock)
             params.y = (barFraction * barAreaHeight).roundToInt()
-            DesktopBarOverlayView(this, app.tracker::skipPrevious, app.tracker::togglePlayPause,
-                app.tracker::skipNext, ::openPanel, ::toggleLock, { shutdown(); stopSelf() }, ::dragBar).apply {
-                visibility = View.INVISIBLE
+            DesktopBarOverlayView(
+                this, app.tracker::skipPrevious, app.tracker::togglePlayPause,
+                app.tracker::skipNext, ::openPanel, ::toggleLock, { shutdown(); stopSelf() },
+                ::dragBar, ::unlockDesktopBarByDoubleTap
+            ).apply {
+                setMaxBarWidthPx(barMaxWidthPx)
+                // Start GONE so hidden locked bars never intercept touches before lyrics appear.
+                visibility = View.GONE
                 addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
                     if (v === this@LyricOverlayService.overlay && bottom - top != oldBottom - oldTop) positionBar()
                 }
@@ -241,7 +427,11 @@ class LyricOverlayService : Service() {
             params.flags = params.flags or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS
             LyricOverlayView(this)
         }
-        setPassthrough(params, !desktop || barLocked)
+        setPassthrough(params, when (style.overlayMode) {
+            OverlayMode.TELEPROMPTER -> true
+            OverlayMode.DESKTOP_BAR -> desktopBarPassthrough(barLocked, barDoubleTapUnlock)
+            OverlayMode.DYNAMIC_ISLAND -> style.islandLocked
+        })
         windows.addView(view, params)
         windowParams = params
         overlay = view
@@ -252,6 +442,9 @@ class LyricOverlayService : Service() {
         val view = overlay ?: return
         overlay = null
         windowParams = null
+        coverJob?.cancel()
+        coverJob = null
+        coverKey = null
         (view as? LyricOverlayView)?.clearAll()
         runCatching { windows.removeViewImmediate(view) }
         lastLines = null
@@ -259,20 +452,37 @@ class LyricOverlayService : Service() {
     }
 
     private fun syncWindow(style: LyricStyle) {
-        val desktop = style.overlayMode == OverlayMode.DESKTOP_BAR
-        if (desktop != (overlay is DesktopBarOverlayView)) {
+        val current = when (overlay) {
+            is DynamicIslandOverlayView -> OverlayMode.DYNAMIC_ISLAND
+            is DesktopBarOverlayView -> OverlayMode.DESKTOP_BAR
+            else -> OverlayMode.TELEPROMPTER
+        }
+        if (current != style.overlayMode) {
             AppLogger.i("OverlayService", "切换悬浮窗形态 -> ${style.overlayMode.name}")
             detach()
             attach(style)
-        } else if (desktop) {
+        } else if (current == OverlayMode.DYNAMIC_ISLAND) {
+            val params = windowParams ?: return
+            val locked = (params.flags and LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+            val island = overlay as DynamicIslandOverlayView
+            island.configure(style, islandScreen.x, islandScreen.y, topCutout?.bottom ?: 0)
+            val changed = locked != style.islandLocked
+            if (changed) setPassthrough(params, style.islandLocked)
+            positionIsland(force = changed)
+            if (!changed) return
+        } else if (current == OverlayMode.DESKTOP_BAR) {
             if (savedBarFraction != style.desktopBarYFraction) {
                 savedBarFraction = style.desktopBarYFraction
                 barFraction = savedBarFraction
                 positionBar()
             }
-            if (barLocked == style.desktopBarLocked) return
+            if (barLocked == style.desktopBarLocked && barDoubleTapUnlock == style.desktopBarDoubleTapUnlock) return
             barLocked = style.desktopBarLocked
-            setPassthrough(windowParams ?: return, barLocked)
+            barDoubleTapUnlock = style.desktopBarDoubleTapUnlock
+            val params = windowParams ?: return
+            setPassthrough(params, desktopBarPassthrough(barLocked, barDoubleTapUnlock))
+            measureBarArea(params, barLocked, barDoubleTapUnlock)
+            (overlay as? DesktopBarOverlayView)?.setMaxBarWidthPx(barMaxWidthPx)
             positionBar(force = true)
         } else return
         getSystemService(NotificationManager::class.java)?.notify(ID, notification(style))
@@ -366,7 +576,8 @@ class LyricOverlayService : Service() {
             }
         }
         scope.launch {
-            var resumeAt = 0L
+            var pausedSince: Long? = null
+            var retained: Presented? = null
             combine(clocks, loaded, app.style, app.fonts, app.offsets) { clock, data, style, fonts, offsets ->
                 val offset = if (clock.demo) 0 else offsets[clock.snapshot.songKey] ?: 0
                 Frame(clock, data, style, app.faceFor(data.key, style, fonts), offset)
@@ -380,37 +591,75 @@ class LyricOverlayService : Service() {
                 }
                 val art = overlay as? LyricOverlayView
                 val bar = overlay as? DesktopBarOverlayView
+                val island = overlay as? DynamicIslandOverlayView
                 val appearance = style to face
                 val song = clock.snapshot
                 val key = if (clock.demo) DEMO else song.songKey
                 val match = data.key == key
                 val lines = if (match) data.value.lines else emptyList()
                 val playing = clock.demo || (song.isPlaying && song.title.isNotBlank())
+                val title = if (clock.demo) "月光练习曲" else song.title
+                val artist = if (clock.demo) "屏幕演示" else song.artist
+                val duration = if (clock.demo) DEMO_MS else song.durationMs
                 if (!playing) {
-                    art?.clearAll()
-                    bar?.render(song.title, song.artist, false, lines,
-                        lineIndex(lines, song.currentPositionMs() + offsetMs), style, face, reset = true)
+                    // collectLatest cancels the pending delay on resume. Metadata, layout and
+                    // style changes re-enter here with the same monotonic pause origin.
+                    val now = SystemClock.elapsedRealtime()
+                    val started = pausedSince ?: now.also { pausedSince = it }
+                    val timeout = DynamicIslandLayout.pauseHideDelayMs(style.pauseHideEnabled, style.pauseHideTimeoutSec)
+                    val remaining = timeout?.let { it - (now - started) }
                     lastPlaying = false
+                    app.status.value = OverlayStatus(true, if (title.isBlank()) "等待播放器" else "已暂停")
+                    if (remaining == null || remaining > 0L) {
+                        val pos = song.currentPositionMs(now)
+                        val index = lineIndex(lines, pos + offsetMs)
+                        // Some players clear metadata or rewind to zero on pause. Keep the
+                        // last presented line, but accept a different song or newly loaded lyrics.
+                        val frame = retained?.takeIf {
+                            title.isBlank() || (it.key == key && it.index in it.lines.indices)
+                        } ?: Presented(key, title, artist, lines, index, pos, duration, offsetMs)
+                        retained = frame
+                        if (frame.index in frame.lines.indices) {
+                            // The two legacy views treat running=false as a request to clear.
+                            // The locked bar has no play icon, so keep its valid line bound.
+                            art?.render(frame.key, frame.lines, frame.index, true, style, face, reset = false)
+                        }
+                        bar?.render(frame.title, frame.artist, style.desktopBarLocked, frame.lines,
+                            frame.index, style, face)
+                        if (island != null) {
+                            updateCover(island, frame.key.takeIf { frame.title.isNotBlank() }.orEmpty())
+                            val frozenPosition = if (key == frame.key && pos > 0L) pos else frame.position
+                            island.render(frame.title, frame.artist, false, frame.lines.getOrNull(frame.index),
+                                face, frozenPosition, frame.duration, 0f, frame.lineStartMs, frame.lineEndMs)
+                            island.visibility = View.VISIBLE
+                        }
+                        if (remaining == null) return@collectLatest
+                        delay(remaining)
+                    }
+                    val latest = app.tracker.playback.value
+                    if (app.demo.value || (latest.isPlaying && latest.title.isNotBlank())) return@collectLatest
+                    val currentStyle = app.style.value
+                    if (!currentStyle.pauseHideEnabled || currentStyle.pauseHideTimeoutSec != style.pauseHideTimeoutSec)
+                        return@collectLatest
+                    art?.clearAll()
+                    bar?.animate()?.cancel()
+                    bar?.visibility = View.GONE
+                    island?.hideForPause()
+                    if (coverJob?.isActive == true) {
+                        coverJob?.cancel()
+                        coverKey = null
+                    }
                     lastLines = null
-                    resumeAt = 0L
-                    app.status.value = OverlayStatus(true, if (song.title.isBlank()) "等待播放器" else "已暂停")
                     return@collectLatest
                 }
-                // Require a stable PLAYING edge before re-entering the animated overlay.
-                // The deadline survives metadata updates that restart collectLatest.
-                if (art != null && !clock.demo && !lastPlaying) {
-                    if (resumeAt == 0L) resumeAt = SystemClock.elapsedRealtime() + 120L
-                    delay((resumeAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
-                }
+                pausedSince = null
+                if (island != null) updateCover(island, key)
                 while (currentCoroutineContext().isActive) {
                     val live = app.tracker.playback.value
                     if (clock.demo != app.demo.value ||
                         (clock.demo && live.isPlaying && live.title.isNotBlank()) ||
                         (!clock.demo && (!live.isPlaying || live.songKey != key))) {
-                        art?.clearAll()
-                        lastPlaying = false
-                        lastLines = null
-                        resumeAt = 0L
+                        // The next clock emission decides whether to retain, replace or hide.
                         return@collectLatest
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -420,10 +669,11 @@ class LyricOverlayService : Service() {
                     val reset = key != lastKey || lastSerial != serial || lines !== lastLines || index < lastIndex ||
                         (offsetMs != lastOffset && index != lastIndex)
                     lastOffset = offsetMs
+                    val current = Presented(key, title, artist, lines, index, pos, duration, offsetMs)
+                    retained = current
                     if (reset || index != lastIndex || lastPlaying != playing || lastAppearance != appearance) {
-                        art?.render(key, lines, index, playing, style, face, reset)
-                        bar?.render(if (clock.demo) "月光练习曲" else song.title,
-                            if (clock.demo) "屏幕演示" else song.artist, playing, lines, index, style, face, reset = reset)
+                        art?.render(key, lines, index, true, style, face, reset)
+                        bar?.render(title, artist, true, lines, index, style, face, reset = reset)
                         lastKey = key
                         lastSerial = serial
                         lastIndex = index
@@ -432,7 +682,12 @@ class LyricOverlayService : Service() {
                         lastAppearance = appearance
                     }
                     val line = lines.getOrNull(index)
-                    val text = if (style.display == Display.TRANSLATION && !line?.translation.isNullOrBlank())
+                    if (island != null) {
+                        island.render(title, artist, true, line, face, pos, duration,
+                            if (clock.demo) 1f else song.playbackSpeed, current.lineStartMs, current.lineEndMs)
+                        island.visibility = View.VISIBLE
+                    }
+                    val text = if (style.activeDisplay == Display.TRANSLATION && !line?.translation.isNullOrBlank())
                         line!!.translation else line?.text.orEmpty()
                     app.status.value = OverlayStatus(true, if (match) data.value.source else "正在切歌…", text)
                     if (lines.isEmpty()) break

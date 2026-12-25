@@ -58,7 +58,7 @@ function App() {
   }
 
   useLayoutEffect(() => {
-    document.title = label + ' · 巴士提词器 LimbusLyric'
+    document.title = label + ' · 无限歌词 WuxianLyric'
     scrollToRoute()
   }, [hash])
 
@@ -83,8 +83,8 @@ function App() {
           <ExternalLink /> 下载 APK 请在默认浏览器中打开 <ArrowUpRight />
         </button>}
         <div className="shell mast-inner">
-          <a className="brand" href="#/" aria-label="LimbusLyric 巴士提词器首页">
-            <Logo /><span>LimbusLyric</span><span className="brand-cn">巴士提词器</span>
+          <a className="brand" href="#/" aria-label="无限歌词 WuxianLyric 首页">
+            <Logo /><span>WuxianLyric</span><span className="brand-cn">无限歌词</span>
           </a>
           <nav aria-label="主导航">
             {navigation.map(([href, text]) => (
@@ -106,7 +106,7 @@ function App() {
         {route === feedbackRoute && <FeedbackPage platform={platform} />}
       </main>
       <footer className="shell footer">
-        <span><Heart /> LimbusLyric · 巴士提词器</span>
+        <span><Heart /> 无限歌词 · WuxianLyric（原巴士提词器）</span>
         <External className="text-link" href={repo + '/blob/main/LICENSE'}>GPL-3.0 <ArrowUpRight /></External>
       </footer>
       {guide && <BrowserGuide close={() => setGuide(false)} />}

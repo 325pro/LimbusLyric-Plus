@@ -1,9 +1,9 @@
 ﻿; LimbusLyric installer - fast-glyph + H96 extension (named fonts / same-title guard / source failover)
 ; Payload is the frozen onedir build; the paths below are build-machine paths.
-#define MyAppName "LimbusLyric"
+#define MyAppName "无限歌词 WuxianLyric"
 #define MyAppVersion "1.8.9.137"
-#define MyExtVersion "1.19.3"
-#define MyReleaseVersion "2.0.3"
+#define MyExtVersion "1.20.0"
+#define MyReleaseVersion "2.1.0"
 #define MyAiVersion "1.5.1"
 #define MyBuildTag "H96EXT"
 #define MyAppPublisher "LimbusLyric"
@@ -18,7 +18,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}（H96 扩展 {#MyExtVersion} / 发布版 {#MyReleaseVersion} / AI {#MyAiVersion}）
 AppPublisher={#MyAppPublisher}
-AppComments=巴士提词器：多平台歌词同步 + SPlayer-Next 零操作直连 + AI 乐评与双语歌词回传工作台
+AppComments=无限歌词（原巴士提词器）支持艺术悬浮提词、传统桌面歌词和灵动岛歌词，可自定义暂停隐藏时间。
 DefaultDirName={localappdata}\Programs\LimbusLyric
 UsePreviousAppDir=yes
 AppendDefaultDirName=no
@@ -26,7 +26,7 @@ DefaultGroupName=LimbusLyric
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutDir}
-OutputBaseFilename=巴士提词器_独立安装包_v1.8.9.137_AI_v2.0.3
+OutputBaseFilename=无限歌词_独立安装包_v1.8.9.137_AI_v2.1.0
 SetupIconFile={#SetupIcon}
 UninstallDisplayIcon={app}\_internal\xiaofen.ico
 Compression=lzma2/max
@@ -42,7 +42,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 VersionInfoVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=LimbusLyric 安装程序（H96 扩展 {#MyExtVersion}）
+VersionInfoDescription=无限歌词 WuxianLyric 安装程序（H96 扩展 {#MyExtVersion}）
 VersionInfoProductTextVersion={#MyReleaseVersion}
 
 [Languages]
@@ -56,8 +56,8 @@ LanguageID=$0804
 LanguageCodePage=936
 
 [Messages]
-SetupAppTitle=巴士提词器 LimbusLyric
-SetupWindowTitle=巴士提词器 LimbusLyric 安装与更新
+SetupAppTitle=无限歌词 WuxianLyric
+SetupWindowTitle=无限歌词 WuxianLyric 安装与更新
 UninstallAppTitle=卸载
 UninstallAppFullTitle=%1 卸载
 InformationTitle=信息
@@ -77,7 +77,7 @@ ButtonBrowse=浏览(&B)...
 ButtonWizardBrowse=浏览(&R)...
 ClickNext=点击“下一步”继续，或点击“取消”退出安装程序。
 WelcomeLabel1=欢迎使用 [name] 安装向导
-WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n建议先退出正在运行的 LimbusLyric（托盘图标右键 → 退出），再继续安装。
+WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n建议先退出正在运行的无限歌词（托盘图标右键 → 退出），再继续安装。
 WizardSelectDir=选择安装位置
 SelectDirDesc=您想将 [name] 安装在哪里？
 SelectDirLabel3=安装程序将把 [name] 安装到下面的文件夹。
@@ -134,7 +134,7 @@ Name: "{autoprograms}\LimbusLyric\使用手册"; Filename: "{app}\docs\使用手
 Name: "{autoprograms}\LimbusLyric\扩展说明（字体/同名消歧/换源）"; Filename: "{app}\docs\扩展说明.md"; Check: FileExists(ExpandConstant('{app}\docs\扩展说明.md'))
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "启动 LimbusLyric"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "启动无限歌词"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: IsAutoUpdateRelaunch
 
 [UninstallDelete]
