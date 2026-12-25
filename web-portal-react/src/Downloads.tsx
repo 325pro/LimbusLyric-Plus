@@ -225,7 +225,7 @@ function Hero({ android, platform, stats }: Props) {
         <p className="tagline">让歌词，浮在你的屏幕上。</p>
         <figure className="founder-note">
           <figcaption>作者初衷</figcaption>
-          <blockquote>我的初衷就是为了让更多人有免费的，更好的体验</blockquote>
+          <blockquote>为了让更多人有免费的，更好的体验</blockquote>
         </figure>
         <p className="intro">在电脑和手机上，用你最舒服的方式看歌词。电脑端支持 3D 艺术字、传统桌面歌词与顶部灵动岛任意组合同开、托盘右键一键切换，各形态独立设置双语或仅正文；手机端新增挖孔屏灵动岛与桌面歌词双击解锁。暂停时可设 0 秒即隐，也可多留一会儿。</p>
         {stats && <div className="stats">
