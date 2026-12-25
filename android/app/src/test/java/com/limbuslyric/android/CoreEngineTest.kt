@@ -1119,4 +1119,115 @@ class CoreEngineTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test fun desktopBarBottomAnchorSurvivesWrappingAndOutgoingHeightRelease() {
+        val area = 1000
+        val safe = desktopBarMaxSafeHeightPx(2f, 60f, 40f, 88)
+        assertEquals(435, safe) // 3 + 2 rows with line spacing, gap, padding and header
+        assertEquals(249, desktopBarMaxSafeHeightPx(2f, 60f, null, 0))
+        assertEquals(565, desktopBarTravelPx(area, safe))
+        // Short, wrapped, outgoing height held, released, short again.
+        for (height in listOf(180, 400, 400, 180, 180, safe)) {
+            val y = desktopBarAnchorY(0.88f, area, height, safe)
+            assertEquals(497, y)
+            assertTrue(y + height <= area)
+        }
+        assertEquals(280, desktopBarAnchorY(0.88f, area, 720, safe))
+        assertEquals(0, desktopBarTravelPx(320, safe))
+        assertEquals(0, desktopBarAnchorY(0.88f, 320, 180, safe))
+    }
+
+    @Test fun desktopBarWidthResetsOnRotationAndEveryLayoutKeyChange() {
+        val landscape = DesktopBarWidthKey(1800, "regular", 22, true, Display.BOTH, DesktopBarMotionStyle.SLIDE)
+        val widths = DesktopBarWidthState(landscape)
+        assertEquals(1500, widths.include(1500))
+        fun change(next: DesktopBarWidthKey<String>) {
+            assertTrue(widths.configure(next))
+            assertEquals(0, widths.widestPx)
+            assertEquals(300, widths.include(300))
+            assertEquals(800, widths.include(800))
+            assertFalse(widths.configure(next))
+            assertEquals(800, widths.include(200))
+        }
+        change(landscape.copy(maxBarWidthPx = 900))
+        change(widths.key.copy(dualLine = false))
+        assertTrue(widths.key.reserveSlide)
+        change(widths.key.copy(motion = DesktopBarMotionStyle.FADE))
+        assertFalse(widths.key.reserveSlide)
+        change(widths.key.copy(face = "bold"))
+        change(widths.key.copy(sizeSp = 18))
+        change(widths.key.copy(display = Display.ORIGINAL))
+    }
+
+    @Test fun desktopBarSeekResetsMotionButOnlyNewSongClearsWidth() {
+        val key = DesktopBarWidthKey(900, "regular", 22, true, Display.ORIGINAL, DesktopBarMotionStyle.GLIDE)
+        val widths = DesktopBarWidthState(key)
+        widths.include(800)
+        fun advance(resetAnimation: Boolean, resetWidth: Boolean): DesktopBarTransitionKind {
+            val restart = widths.prepare(key, resetAnimation, resetWidth)
+            return DesktopBarMotion.classify("A", "B", "B", "C", reset = restart)
+        }
+        assertEquals(DesktopBarTransitionKind.PROMOTE, advance(resetAnimation = false, resetWidth = false))
+        assertEquals(DesktopBarTransitionKind.REVEAL, advance(resetAnimation = true, resetWidth = false))
+        assertEquals(800, widths.include(300))
+        assertEquals(DesktopBarTransitionKind.REVEAL, advance(resetAnimation = true, resetWidth = true))
+        assertEquals(300, widths.include(300))
+    }
+
+    @Test fun desktopBarUnlockConsumesRemainderAndRequiresFreshDown() {
+        for (cancelled in listOf(false, true)) {
+            val gate = DesktopBarTouchGate()
+            gate.onDoubleTapUnlock()
+            gate.disarm() // locked -> unlocked render during the second tap
+            assertTrue(gate.ignoreUntilUp)
+            gate.pointerChanged(900f)
+            assertNull(gate.move(940f, 4))
+            assertFalse(gate.dragArmed)
+            assertFalse(gate.dragging)
+            assertFalse(gate.finish(cancelled))
+            assertFalse(gate.ignoreUntilUp)
+            assertNull(gate.move(100f, 4))
+            gate.down(120f)
+            assertNull(gate.move(122f, 4))
+            assertEquals(12f, requireNotNull(gate.move(132f, 4)), 0f)
+            assertTrue(gate.finish())
+            assertFalse(gate.finish())
+            gate.down(140f)
+            gate.disarm() // re-lock mid-gesture
+            assertNull(gate.move(200f, 4))
+            assertFalse(gate.finish())
+        }
+    }
+
+    @Test fun desktopBarMotionOffsetsUseTheRoundedRestingTarget() {
+        for (offset in listOf(-1.25f, -0.125f, 0f)) {
+            assertEquals(151f + offset, desktopBarCenterX(301, offset), 0f)
+            assertEquals(58f + offset, desktopBarBaseline(42.25f, 1, 15.5f, offset), 0f)
+        }
+    }
+
+    @Test fun desktopBarAnchorYAndTightWidthStayStableAcrossLineWrapping() {
+        val areaH = 2200
+        val refH = 160
+        // Normal vertical positions keep params.y strictly identical (0px jump) across 1-, 2-, and 3-line view heights.
+        val y1 = com.limbuslyric.android.overlay.desktopBarAnchorY(0.14f, areaH, 160, refH)
+        val y2 = com.limbuslyric.android.overlay.desktopBarAnchorY(0.14f, areaH, 240, refH)
+        val y3 = com.limbuslyric.android.overlay.desktopBarAnchorY(0.14f, areaH, 320, refH)
+        assertEquals(y1, y2)
+        assertEquals(y2, y3)
+
+        // Near bottom edge: still clamps cleanly so tall wrapped lyrics never overflow off screen.
+        val bottomClamped = com.limbuslyric.android.overlay.desktopBarAnchorY(0.95f, areaH, 320, refH)
+        assertEquals(areaH - 320, bottomClamped)
+
+        // Tight width is always even, bounded by maxBarWidthPx, and reserves horizontal slide headroom.
+        val wOdd = com.limbuslyric.android.overlay.desktopBarTightWidthPx(1009, 413.2f, 3f, slidePx = 0f)
+        val wSlide = com.limbuslyric.android.overlay.desktopBarTightWidthPx(1009, 413.2f, 3f, slidePx = 90f)
+        val wCap = com.limbuslyric.android.overlay.desktopBarTightWidthPx(1009, 1200f, 3f, slidePx = 90f)
+        assertEquals(0, wOdd % 2)
+        assertEquals(0, wSlide % 2)
+        assertEquals(0, wCap % 2)
+        assertTrue(wSlide > wOdd)
+        assertTrue(wCap <= 1009)
+    }
 }

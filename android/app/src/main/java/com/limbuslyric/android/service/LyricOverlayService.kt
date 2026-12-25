@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -28,6 +29,9 @@ import com.limbuslyric.android.lyrics.LyricResult
 import com.limbuslyric.android.media.PlaybackSnapshot
 import com.limbuslyric.android.overlay.Display
 import com.limbuslyric.android.overlay.DesktopBarOverlayView
+import com.limbuslyric.android.overlay.desktopBarAnchorY
+import com.limbuslyric.android.overlay.desktopBarMaxSafeHeightPx
+import com.limbuslyric.android.overlay.desktopBarTravelPx
 import com.limbuslyric.android.overlay.desktopBarPassthrough
 import com.limbuslyric.android.overlay.DynamicIslandLayout
 import com.limbuslyric.android.overlay.DynamicIslandOverlayView
@@ -50,6 +54,7 @@ class LyricOverlayService : Service() {
     private var barDoubleTapUnlock = true
     private var barFraction = 0.14f
     private var savedBarFraction = barFraction
+    private var barSongKey: String? = null
     private var barAreaHeight = 1
     private var barMaxWidthPx = 1
     private val loaded = MutableStateFlow(Loaded("", LyricResult("")))
@@ -222,12 +227,30 @@ class LyricOverlayService : Service() {
         params.width = if (locked && doubleTapUnlock) WRAP_CONTENT else barMaxWidthPx
     }
 
-    private fun travel(view: View) = (barAreaHeight - view.height).coerceAtLeast(1)
+    private fun barReferenceHeight(style: LyricStyle, view: DesktopBarOverlayView? = null): Int {
+        // After layout the view knows the exact unshrunk typeface metrics and header height.
+        view?.maxSafeHeightPx?.takeIf { it > 0 }?.let { return it }
+        // Until the first layout, reserve all lanes and the stacked controls on narrow screens.
+        val metrics = resources.displayMetrics
+        fun fontHeight(sp: Float) =
+            1.35f * TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics)
+        val size = style.desktopBarFontSp.coerceIn(14, 34).toFloat()
+        val headerDp = when {
+            style.desktopBarLocked -> 0
+            barMaxWidthPx < (360 * metrics.density).roundToInt() -> 84
+            else -> 44
+        }
+        return desktopBarMaxSafeHeightPx(
+            metrics.density, fontHeight(size),
+            if (style.desktopBarDualLine) fontHeight(maxOf(12f, size * .74f)) else null,
+            (headerDp * metrics.density).roundToInt()
+        )
+    }
 
     private fun positionBar(force: Boolean = false) {
         val view = overlay as? DesktopBarOverlayView ?: return
         val params = windowParams ?: return
-        val y = (barFraction * travel(view)).roundToInt()
+        val y = desktopBarAnchorY(barFraction, barAreaHeight, view.height, barReferenceHeight(app.style.value, view))
         if (!force && params.y == y) return
         params.y = y
         try {
@@ -240,7 +263,9 @@ class LyricOverlayService : Service() {
     private fun dragBar(delta: Float, finished: Boolean) {
         val view = overlay as? DesktopBarOverlayView ?: return
         if (barLocked) return
-        barFraction = (barFraction + delta / travel(view)).coerceIn(0.04f, 0.88f)
+        val travel = desktopBarTravelPx(barAreaHeight, barReferenceHeight(app.style.value, view))
+        if (travel == 0) return
+        barFraction = (barFraction + delta / travel).coerceIn(0.04f, 0.88f)
         positionBar()
         if (finished) app.change(app.style.value.copy(desktopBarYFraction = barFraction))
     }
@@ -385,9 +410,8 @@ class LyricOverlayService : Service() {
         } else if (overlay is DesktopBarOverlayView) {
             try {
                 measureBarArea(windowParams ?: return)
-                (overlay as DesktopBarOverlayView).setMaxBarWidthPx(barMaxWidthPx)
+                (overlay as DesktopBarOverlayView).setMaxBarWidthPx(barMaxWidthPx, configurationChanged = true)
                 positionBar(force = true)
-                overlay?.requestLayout()
             } catch (_: RuntimeException) {
                 windowFailure()
             }
@@ -402,6 +426,7 @@ class LyricOverlayService : Service() {
         val view: View = if (style.overlayMode == OverlayMode.DYNAMIC_ISLAND) {
             createIsland(params, style)
         } else if (desktop) {
+            barSongKey = null
             barLocked = style.desktopBarLocked
             barDoubleTapUnlock = style.desktopBarDoubleTapUnlock
             barFraction = style.desktopBarYFraction
@@ -409,7 +434,7 @@ class LyricOverlayService : Service() {
             params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCH_MODAL
             measureBarArea(params, barLocked, barDoubleTapUnlock)
-            params.y = (barFraction * barAreaHeight).roundToInt()
+            params.y = desktopBarAnchorY(barFraction, barAreaHeight, 0, barReferenceHeight(style))
             DesktopBarOverlayView(
                 this, app.tracker::skipPrevious, app.tracker::togglePlayPause,
                 app.tracker::skipNext, ::openPanel, ::toggleLock, { shutdown(); stopSelf() },
@@ -418,8 +443,9 @@ class LyricOverlayService : Service() {
                 setMaxBarWidthPx(barMaxWidthPx)
                 // Start GONE so hidden locked bars never intercept touches before lyrics appear.
                 visibility = View.GONE
-                addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                    if (v === this@LyricOverlayService.overlay && bottom - top != oldBottom - oldTop) positionBar()
+                // A style change can alter the safe range even if the live height is unchanged.
+                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    if (v === this@LyricOverlayService.overlay) positionBar()
                 }
             }
         } else {
@@ -474,9 +500,11 @@ class LyricOverlayService : Service() {
             if (savedBarFraction != style.desktopBarYFraction) {
                 savedBarFraction = style.desktopBarYFraction
                 barFraction = savedBarFraction
-                positionBar()
             }
-            if (barLocked == style.desktopBarLocked && barDoubleTapUnlock == style.desktopBarDoubleTapUnlock) return
+            if (barLocked == style.desktopBarLocked && barDoubleTapUnlock == style.desktopBarDoubleTapUnlock) {
+                positionBar()
+                return
+            }
             barLocked = style.desktopBarLocked
             barDoubleTapUnlock = style.desktopBarDoubleTapUnlock
             val params = windowParams ?: return
@@ -618,14 +646,20 @@ class LyricOverlayService : Service() {
                         val frame = retained?.takeIf {
                             title.isBlank() || (it.key == key && it.index in it.lines.indices)
                         } ?: Presented(key, title, artist, lines, index, pos, duration, offsetMs)
+                        val timelineChanged = frame.lines !== retained?.lines
                         retained = frame
                         if (frame.index in frame.lines.indices) {
                             // The two legacy views treat running=false as a request to clear.
                             // The locked bar has no play icon, so keep its valid line bound.
                             art?.render(frame.key, frame.lines, frame.index, true, style, face, reset = false)
                         }
-                        bar?.render(frame.title, frame.artist, style.desktopBarLocked, frame.lines,
-                            frame.index, style, face)
+                        if (bar != null) {
+                            val changedSong = frame.key != barSongKey
+                            bar.render(frame.title, frame.artist, style.desktopBarLocked, frame.lines,
+                                frame.index, style, face, resetAnimation = changedSong || timelineChanged,
+                                resetWidth = changedSong)
+                            barSongKey = frame.key
+                        }
                         if (island != null) {
                             updateCover(island, frame.key.takeIf { frame.title.isNotBlank() }.orEmpty())
                             val frozenPosition = if (key == frame.key && pos > 0L) pos else frame.position
@@ -673,7 +707,11 @@ class LyricOverlayService : Service() {
                     retained = current
                     if (reset || index != lastIndex || lastPlaying != playing || lastAppearance != appearance) {
                         art?.render(key, lines, index, true, style, face, reset)
-                        bar?.render(title, artist, true, lines, index, style, face, reset = reset)
+                        if (bar != null) {
+                            bar.render(title, artist, true, lines, index, style, face,
+                                resetAnimation = reset, resetWidth = key != barSongKey)
+                            barSongKey = key
+                        }
                         lastKey = key
                         lastSerial = serial
                         lastIndex = index

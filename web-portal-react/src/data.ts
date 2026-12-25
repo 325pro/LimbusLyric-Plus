@@ -4,7 +4,7 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.1.0'
+export const pcVersion = '2.1.1'
 export const pcBetaVersion = '1.9.4-beta1'
 export type Platform = 'pc' | 'android'
 
@@ -34,13 +34,23 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/LimbusLyric_PC_SPlayer_AI_v2.1.0.zip', size: '204.2 MB' },
-  setup: { url: '/app/LimbusLyric_PC_v2.1.0_Setup.exe', size: '39.0 MB' },
+  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v2.1.1.zip', size: '204.2 MB' },
+  setup: { url: '/app/WuxianLyric_PC_v2.1.1_Setup.exe', size: '39.0 MB' },
 }
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-25', title: '无限歌词 · 三态同开、托盘一键切换与灵动岛/桌面歌词全面重塑',
+    version: pcVersion, date: '2026-12-25', title: '三态彻底隔离、渲染稳定性修复与新品牌命名包',
+    notes: [
+      '温馨提示：近期集中推进了品牌焕新、多形态上线与实机反馈修复，版本更新比较频繁，给大家带来较多的更新提示敬请谅解！',
+      '三态彻底互不影响：艺术悬浮提词、传统桌面歌词与灵动岛不仅显示配置独立，公共主轨选源、异步译文补取与窗口刷新也完全隔离；开启桌面歌词或灵动岛双语不再影响艺术提词正文与逐字时间轴。',
+      '艺术提词渲染与仅译文残留修复：修复冻结宿主 H95F5b 层绕过模式导致的双语重叠与错位并补齐同名入口幂等保护，修复倾斜折行反向与左缘跳行，切换「仅译文」时仅清理艺术窗口历史与退场行。',
+      '译文精准配对防串译：后台补取译文新增正文 SHA-256 与规范化行/时间戳版本校验及真实词源记录，并在投递与缓存回放前二次核验，杜绝 Live/翻唱/手动改词串译；±120ms 时间戳兜底强制匹配规范化正文并核验曲目身份。',
+      '安装包与整合包文件名统一焕新为纯英文 WuxianLyric_*，原有安装标识、配置目录与自动更新通道保持不变。',
+    ],
+  },
+  {
+    version: '2.1.0', date: '2026-12-25', title: '无限歌词 · 三态同开、托盘一键切换与灵动岛/桌面歌词全面重塑',
     notes: [
       '巴士提词器正式更名为无限歌词（WuxianLyric），H96 扩展升级至 1.20.0；原有安装标识、配置目录与自动更新通道保持不变，老用户可直接原位覆盖升级。',
       '艺术悬浮提词、传统桌面歌词与灵动岛歌词支持任意 1 / 2 / 3 种形态同时开启，互不冲突；右键系统托盘即可一键开启/关闭各形态或快速解锁，且三形态各自独立设置「双语 / 仅正文 / 仅译文」。',
@@ -171,6 +181,16 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.7.1', date: '2026-12-25', title: '桌面歌词贴底零抖动、双击解锁手势隔离与切屏宽度重置',
+    notes: [
+      '温馨提示：近期集中推进了品牌焕新、新形态上线与实机反馈修复，版本更新比较频繁，给大家带来较多的更新提示敬请谅解！',
+      '彻底修复贴底大字号下长短句切换与动画收尾上下回弹：按最大折行高度固定安全行程，并统一普通绘制、打字机与升行动画的整数像素对齐，消除末帧微闪。',
+      '修复锁定后双击解锁瞬间可能误触发拖动跳位的问题：引入手势状态隔离，双击解锁后的残留滑动不再拖动或覆盖原记忆位置。',
+      '补齐横竖屏旋转、换字体、开关双行、词显模式与动效变化时的宽度棘轮重置，并拆分动画重置与宽度重置（同曲 seek 清爽重置动画同时保留本曲宽度）。',
+      '安装包文件名统一焕新为纯英文 WuxianLyric_*，应用包名与双渠道签名保持不变，支持无缝原位覆盖更新。',
+    ],
+  },
+  {
     version: '1.7.0', date: '2026-12-25', title: '无限歌词 · 挖孔屏灵动岛、独立双语与桌面歌词双击解锁',
     notes: [
       '巴士提词器正式更名为无限歌词（WuxianLyric），保留应用包名与原有双签名更新通道，老用户可从「支持」页直接原位更新。',
@@ -247,9 +267,9 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.7.0',
-  release: { url: '/app/LimbusLyric_v1.7.0_install.apk', size: '11.6 MB' },
-  legacy: { url: '/app/LimbusLyric_v1.7.0_update.apk', size: '11.6 MB' },
+  version: '1.7.1',
+  release: { url: '/app/WuxianLyric_v1.7.1_install.apk', size: '11.6 MB' },
+  legacy: { url: '/app/WuxianLyric_v1.7.1_update.apk', size: '11.6 MB' },
   changelog: androidLog,
 }
 

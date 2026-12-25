@@ -1,13 +1,13 @@
 {
-  "tag_name": "v2.0.3",
-  "version": "2.0.3",
-  "name": "巴士提词器 LimbusLyric PC v2.0.3 正式版",
+  "tag_name": "v2.1.1",
+  "version": "2.1.1",
+  "name": "无限歌词 WuxianLyric PC v2.1.1 正式版",
   "html_url": "https://aiwuxian.cc/app/",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/LimbusLyric_PC_v2.0.3_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v2.0.3_Setup.exe",
-  "installer_sha256": "302f7c4ac32c3940eb5949bab6928f5faf2069343c9e58abf6a4c01b29008631",
-  "installer_size": 40907673,
-  "body": "正式版 v2.0.3（H96 扩展 1.19.3 / AI 音乐助手 1.5.1，社区插件入口全面升级）：\n- 在「播放」首页顶部新增醒目的「巴士乐友广场」精简入口卡片：未安装时提供高亮「↓ 下载社区插件」按钮，安装后直达「✦ 打开乐友广场」与「检查更新」；\n- 将「设置」页「扩展插件 · 巴士乐友广场（可选）」卡片置顶至最上方，修复顶部导航栏社区按钮垂直裁切并将未安装文案改为「✦ 下载社区插件」；\n- 延续 v2.0.2 关闭梯子/代理失效自动直连兜底（乐友广场 v1.3.1）、自动读封面、当前播放器无缝一键收听、卡片内联评论及每版本更新公告。"
+  "installer_url": "https://aiwuxian.cc/app/WuxianLyric_PC_v2.1.1_Setup.exe",
+  "installer_name": "WuxianLyric_PC_v2.1.1_Setup.exe",
+  "installer_sha256": "9aaf0a5e19d12c5e3ea5f62ef02c7cfda1a1e958ae859747e169189afb50fdb1",
+  "installer_size": 40945016,
+  "body": "正式版 v2.1.1（H96 扩展 1.20.1 / AI 音乐助手 1.5.1 · 三态彻底隔离与稳定性修复）：\n- 温馨提示：近期版本迭代与问题修复比较频繁，给大家带来较多的更新提示敬请谅解。\n- 三态彻底互不影响：艺术悬浮提词、传统桌面歌词与灵动岛不仅显示配置独立，公共主轨选源、异步译文补取与窗口刷新也完全隔离；开启桌面歌词或灵动岛双语不再影响艺术提词正文与逐字时间轴。\n- 艺术提词渲染与仅译文残留修复：修复冻结宿主 H95F5b 层绕过模式导致的双语重叠与错位并补齐同名入口幂等保护，修复倾斜折行反向与左缘跳行，切换「仅译文」时仅清理艺术窗口历史/退场行。\n- 译文精准配对防串译：后台补取译文新增正文 SHA-256 与规范化行/时间戳版本校验及真实词源记录，并在投递与缓存回放前二次核验，杜绝 Live/翻唱/手动改词串译；±120ms 时间戳兜底强制匹配规范化正文并核验曲目身份。\n- 发布包文件名统一焕新为纯英文 WuxianLyric_*，原有安装标识、配置目录与自动更新通道保持不变。"
 }

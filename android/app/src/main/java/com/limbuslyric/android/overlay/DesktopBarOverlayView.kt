@@ -169,15 +169,128 @@ internal fun wrapDesktopBarLines(
 internal fun desktopBarPassthrough(locked: Boolean, doubleTapUnlock: Boolean): Boolean =
     locked && !doubleTapUnlock
 
+private const val MAIN_MAX_LINES = 3
+private const val SECOND_MAX_LINES = 2
+private const val LINE_SPACING = 1.14f
+
+// Use the unshrunk font metrics, including the same baseline spacing as fit().
+internal fun desktopBarMaxSafeHeightPx(
+    density: Float, mainFontHeightPx: Float, secondFontHeightPx: Float?, headerHeightPx: Int
+): Int {
+    fun block(fontHeight: Float, lines: Int) = fontHeight + (lines - 1) * (fontHeight * LINE_SPACING)
+    val second = secondFontHeightPx?.let { 6f * density + block(it, SECOND_MAX_LINES) } ?: 0f
+    return headerHeightPx + ceil(26f * density + block(mainFontHeightPx, MAIN_MAX_LINES) + second).toInt()
+}
+
+internal fun desktopBarTravelPx(areaHeightPx: Int, maxSafeHeightPx: Int): Int =
+    (areaHeightPx - maxSafeHeightPx).coerceAtLeast(0)
+
+internal fun desktopBarAnchorY(
+    barFraction: Float, areaHeightPx: Int, currentViewHeightPx: Int, maxSafeHeightPx: Int
+): Int {
+    val travel = desktopBarTravelPx(areaHeightPx, maxSafeHeightPx)
+    // Only an unexpectedly oversized view can tighten the fixed range.
+    val limit = minOf(travel, (areaHeightPx - currentViewHeightPx).coerceAtLeast(0))
+    return (barFraction * travel).roundToInt().coerceIn(0, limit)
+}
+
+internal class DesktopBarTouchGate {
+    var ignoreUntilUp = false
+        private set
+    var dragArmed = false
+        private set
+    var dragging = false
+        private set
+    private var lastY = 0f
+
+    fun disarm() {
+        dragArmed = false
+        dragging = false
+    }
+
+    fun onDoubleTapUnlock() {
+        disarm()
+        ignoreUntilUp = true
+    }
+
+    fun down(rawY: Float) {
+        if (ignoreUntilUp) return
+        lastY = rawY
+        dragArmed = true
+        dragging = false
+    }
+
+    fun pointerChanged(rawY: Float) {
+        if (dragArmed && !ignoreUntilUp) lastY = rawY
+    }
+
+    fun move(rawY: Float, slop: Int): Float? {
+        if (!dragArmed || ignoreUntilUp) return null
+        val delta = rawY - lastY
+        if (!dragging && abs(delta) <= slop) return null
+        dragging = true
+        lastY = rawY
+        return delta
+    }
+
+    fun finish(cancelled: Boolean = false): Boolean {
+        val commit = !cancelled && !ignoreUntilUp && dragArmed && dragging
+        disarm()
+        ignoreUntilUp = false
+        return commit
+    }
+}
+
+internal data class DesktopBarWidthKey<T>(
+    val maxBarWidthPx: Int, val face: T, val sizeSp: Int, val dualLine: Boolean,
+    val display: Display, val motion: DesktopBarMotionStyle
+) {
+    val reserveSlide get() = motion == DesktopBarMotionStyle.SLIDE || motion == DesktopBarMotionStyle.RANDOM
+}
+
+internal class DesktopBarWidthState<T>(initial: DesktopBarWidthKey<T>) {
+    var key = initial
+        private set
+    var widestPx = 0
+        private set
+
+    fun configure(next: DesktopBarWidthKey<T>, resetWidth: Boolean = false): Boolean {
+        if (!resetWidth && key == next) return false
+        key = next
+        widestPx = 0
+        return true
+    }
+
+    // A seek restarts the transition without losing the current song's width.
+    fun prepare(next: DesktopBarWidthKey<T>, resetAnimation: Boolean, resetWidth: Boolean): Boolean {
+        val widthChanged = configure(next, resetWidth)
+        return resetAnimation || widthChanged
+    }
+
+    fun include(targetPx: Int): Int {
+        widestPx = maxOf(widestPx, targetPx)
+        return minOf(widestPx, (key.maxBarWidthPx and -2).coerceAtLeast(1))
+    }
+}
+
+internal fun desktopBarCenterX(width: Int, offsetX: Float = 0f): Float =
+    (width / 2f).roundToInt().toFloat() + offsetX
+
+internal fun desktopBarBaseline(first: Float, line: Int, step: Float, offsetY: Float): Float =
+    (first + line * step).roundToInt().toFloat() + offsetY
+
 internal fun desktopBarTightWidthPx(
     maxBarWidthPx: Int,
     maxActiveInkWidthPx: Float,
-    density: Float
+    density: Float,
+    slidePx: Float = 0f
 ): Int {
-    val cap = maxBarWidthPx.coerceAtLeast(1)
+    if (maxBarWidthPx < 2) return 1
+    val cap = maxBarWidthPx and -2
     val minTouch = (96f * density).roundToInt()
-    val padded = ceil(maxActiveInkWidthPx.coerceAtLeast(0f) + 28f * density).toInt()
-    return padded.coerceAtLeast(minTouch).coerceAtMost(cap)
+    val padded = ceil(maxActiveInkWidthPx.coerceAtLeast(0f) + 28f * density + 2 * slidePx).toInt()
+    val target = padded.coerceAtLeast(minTouch).coerceAtMost(cap)
+    return target + (target and 1)
 }
 
 internal fun desktopBarLines(
@@ -631,14 +744,19 @@ internal class DesktopBarOverlayView(
     private var maxBarWidthPx = 0
     private val tightTouchBounds get() = locked && doubleTapUnlockEnabled
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private var lastY = 0f
-    private var dragging = false
+    private val touchGate = DesktopBarTouchGate()
+    private var pendingSongReset = false
+    private var pendingAnimationReset = false
+    val maxSafeHeightPx: Int
+        get() = lyrics.maxSafeHeightPx + if (locked) 0 else controls.measuredHeight
     private var hidingLocked = false
     private val unlockDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = locked && doubleTapUnlockEnabled
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             if (!locked || !doubleTapUnlockEnabled) return false
+            // The style change can be delivered synchronously inside unlock().
+            touchGate.onDoubleTapUnlock()
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             unlock()
             return true
@@ -679,11 +797,11 @@ internal class DesktopBarOverlayView(
         background = glass
     }
 
-    fun setMaxBarWidthPx(widthPx: Int) {
+    fun setMaxBarWidthPx(widthPx: Int, configurationChanged: Boolean = false) {
         val next = widthPx.coerceAtLeast(1)
-        if (maxBarWidthPx == next) return
+        if (!configurationChanged && maxBarWidthPx == next) return
         maxBarWidthPx = next
-        lyrics.setMaxBarWidthPx(next)
+        lyrics.setMaxBarWidthPx(next, configurationChanged)
         requestLayout()
     }
 
@@ -712,6 +830,7 @@ internal class DesktopBarOverlayView(
     }
 
     override fun onDetachedFromWindow() {
+        touchGate.finish(cancelled = true)
         animate().cancel()
         lyrics.stopAnimation()
         super.onDetachedFromWindow()
@@ -719,13 +838,13 @@ internal class DesktopBarOverlayView(
 
     fun render(
         song: String, singer: String, playing: Boolean, lines: List<LyricLine>, index: Int,
-        style: LyricStyle, face: Typeface, reset: Boolean = false
+        style: LyricStyle, face: Typeface, resetAnimation: Boolean = false, resetWidth: Boolean = false
     ) {
         val prevTight = tightTouchBounds
         doubleTapUnlockEnabled = style.desktopBarDoubleTapUnlock
         if (locked != style.desktopBarLocked) {
             locked = style.desktopBarLocked
-            dragging = false
+            touchGate.disarm()
             background = if (locked) null else glass
             controls.visibility = if (locked) GONE else VISIBLE
         }
@@ -743,6 +862,9 @@ internal class DesktopBarOverlayView(
             }
             requestLayout()
         }
+        // A new track may have no usable row until after the old bar has faded.
+        if (resetWidth) pendingSongReset = true
+        if (resetAnimation) pendingAnimationReset = true
         if (locked && (!playing || index !in lines.indices)) {
             if (visibility == VISIBLE && !hidingLocked) {
                 hidingLocked = true
@@ -781,36 +903,37 @@ internal class DesktopBarOverlayView(
         val (main, secondary) = desktopBarLines(lines, index, style, name, singer)
         val isBilingualSecond = style.desktopBarDualLine && style.desktopBarDisplay == Display.BOTH &&
             lines.getOrNull(index)?.let { it.translation.isNotBlank() && it.translation != main } == true
-        lyrics.bind(main, secondary, face, style, reset = reset, bilingualSecond = isBilingualSecond)
+        lyrics.bind(main, secondary, face, style, resetAnimation = pendingAnimationReset,
+            resetWidth = pendingSongReset, bilingualSecond = isBilingualSecond)
+        pendingSongReset = false
+        pendingAnimationReset = false
     }
 
     // Clickable children handle their own gestures. Only the remaining surface drags.
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (touchGate.ignoreUntilUp) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                unlockDetector.onTouchEvent(event)
+                touchGate.finish(cancelled = true)
+            }
+            return true
+        }
         if (locked) {
             if (!doubleTapUnlockEnabled || visibility != VISIBLE) return false
             unlockDetector.onTouchEvent(event)
             return true
         }
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                lastY = event.rawY
-                dragging = false
+        when (action) {
+            MotionEvent.ACTION_DOWN -> touchGate.down(event.rawY)
+            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) {
+                touchGate.move(event.rawY, slop)?.let { drag(it, false) }
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount > 1) return true
-                val delta = event.rawY - lastY
-                if (dragging || abs(delta) > slop) {
-                    dragging = true
-                    lastY = event.rawY
-                    drag(delta, false)
-                }
-            }
-            MotionEvent.ACTION_POINTER_UP -> {
-                if (event.pointerCount == 2) lastY = event.getY(1 - event.actionIndex) + event.rawY - event.y
+            MotionEvent.ACTION_POINTER_UP -> if (event.pointerCount == 2) {
+                touchGate.pointerChanged(event.getY(1 - event.actionIndex) + event.rawY - event.y)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (dragging) drag(0f, true)
-                dragging = false
+                if (touchGate.finish(cancelled = action == MotionEvent.ACTION_CANCEL)) drag(0f, true)
             }
         }
         return true
@@ -911,7 +1034,6 @@ internal class DesktopBarOverlayView(
         val totalGraphemes: Int
     ) {
         val isEmpty: Boolean get() = lines.isEmpty()
-        val lineCount: Int get() = lines.size
         val maxWidthPx: Float get() = lines.maxOfOrNull { it.widthPx } ?: 0f
         val blockHeightPx: Float get() = if (lines.isEmpty()) 0f else (descentPx - ascentPx) + (lines.size - 1) * lineHeightPx
 
@@ -921,7 +1043,7 @@ internal class DesktopBarOverlayView(
     }
 
     private class Lyrics(context: Context) : View(context) {
-        private val density = resources.displayMetrics.density
+        private val density get() = resources.displayMetrics.density
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             textAlign = Paint.Align.CENTER
         }
@@ -929,13 +1051,15 @@ internal class DesktopBarOverlayView(
         private var secondary = ""
         private var prevMain = ""
         private var prevSecondary = ""
-        private var sizeSp = 20
-        private var dualLine = true
+        private val widths = DesktopBarWidthState<Typeface>(
+            DesktopBarWidthKey(0, Typeface.DEFAULT, 20, true, Display.BOTH, DesktopBarMotionStyle.GLIDE)
+        )
+        private val sizeSp get() = widths.key.sizeSp
+        private val dualLine get() = widths.key.dualLine
         private var bilingualSecond = false
         private var highlightColor = 0xFFEF6B6B.toInt()
-        private var motionStyle = DesktopBarMotionStyle.GLIDE
+        private val motionStyle get() = widths.key.motion
         private var activeStyle = DesktopBarMotionStyle.GLIDE
-        private var face: Typeface = Typeface.DEFAULT
         private var upperFace: Typeface = Typeface.DEFAULT_BOLD
         private var lowerFace: Typeface = Typeface.DEFAULT
 
@@ -948,27 +1072,31 @@ internal class DesktopBarOverlayView(
         private var upperSizePx = 0f
         private var lowerSizePx = 0f
         private var availableWidth = 1f
-        private var maxBarWidthPx = 0
+        private val maxBarWidthPx get() = widths.key.maxBarWidthPx
         private var tightTouchBounds = false
-        private var measuredMainLines = 1
-        private var measuredSecondLines = 1
+        var maxSafeHeightPx = 0
+            private set
+        private val slideDistance get() = minOf(availableWidth * .28f, 64f * density).coerceAtLeast(24f * density)
 
-        fun setMaxBarWidthPx(widthPx: Int) {
+        fun setMaxBarWidthPx(widthPx: Int, configurationChanged: Boolean = false) {
             val next = widthPx.coerceAtLeast(1)
-            if (maxBarWidthPx == next) return
-            maxBarWidthPx = next
+            if (!configurationChanged && maxBarWidthPx == next) return
+            widths.configure(widths.key.copy(maxBarWidthPx = next), resetWidth = configurationChanged)
+            stopAnimation()
             requestLayout()
         }
 
         fun setTightTouchBounds(tight: Boolean) {
             if (tightTouchBounds == tight) return
             tightTouchBounds = tight
+            widths.configure(widths.key, resetWidth = true)
+            stopAnimation()
             requestLayout()
         }
 
         private fun activeMaxInkWidthPx(): Float {
             var widest = maxOf(fittedMain.maxWidthPx, if (dualLine) fittedSecond.maxWidthPx else 0f)
-            if (transition != DesktopBarTransitionKind.NONE) {
+            if (transition != DesktopBarTransitionKind.NONE && transition != DesktopBarTransitionKind.REVEAL) {
                 widest = maxOf(
                     widest,
                     fittedPrevMain.maxWidthPx,
@@ -981,7 +1109,10 @@ internal class DesktopBarOverlayView(
 
         private fun targetMeasuredWidthPx(fullBarWidthPx: Int): Int {
             if (!tightTouchBounds) return fullBarWidthPx.coerceAtLeast(1)
-            return desktopBarTightWidthPx(fullBarWidthPx, activeMaxInkWidthPx(), density)
+            val slide = if (widths.key.reserveSlide) slideDistance else 0f
+            val target = desktopBarTightWidthPx(fullBarWidthPx, activeMaxInkWidthPx(), density, slide)
+            // WindowManager resizes asynchronously. Keep the widest lyrics until the track changes.
+            return widths.include(target)
         }
 
         private var fittedMain = FittedBlock.EMPTY
@@ -1040,15 +1171,18 @@ internal class DesktopBarOverlayView(
 
         fun bind(
             first: String, second: String, font: Typeface, style: LyricStyle,
-            reset: Boolean = false, bilingualSecond: Boolean = false
+            resetAnimation: Boolean, resetWidth: Boolean, bilingualSecond: Boolean
         ) {
             val size = style.desktopBarFontSp.coerceIn(14, 34)
             val dual = style.desktopBarDualLine
             val textChanged = main != first || secondary != second
-            val styleChanged = face != font || sizeSp != size || dualLine != dual ||
-                highlightColor != style.desktopBarHighlightColor || this.bilingualSecond != bilingualSecond ||
-                motionStyle != style.desktopBarMotion
-            if (!textChanged && !styleChanged) return
+            val restart = widths.prepare(
+                DesktopBarWidthKey(maxBarWidthPx, font, size, dual, style.desktopBarDisplay, style.desktopBarMotion),
+                resetAnimation = resetAnimation, resetWidth = resetWidth
+            )
+            if (restart) stopAnimation()
+            if (!textChanged && !restart && highlightColor == style.desktopBarHighlightColor &&
+                this.bilingualSecond == bilingualSecond) return
 
             val oldMain = main
             val oldSecond = secondary
@@ -1057,29 +1191,23 @@ internal class DesktopBarOverlayView(
             val oldUpperCy = upperCenterY
             val oldLowerCy = lowerCenterY
             val oldLayoutH = currentLayoutHeightPx
-            val layoutDirty = sizeSp != size || dualLine != dual || face != font
-
-            face = font
             upperFace = Typeface.create(font, Typeface.BOLD)
             lowerFace = font
-            sizeSp = size
-            dualLine = dual
             this.bilingualSecond = bilingualSecond
             highlightColor = style.desktopBarHighlightColor
-            motionStyle = style.desktopBarMotion
             main = first
             secondary = second
             contentDescription = if (second.isEmpty()) first else "$first\n$second"
 
             if (textChanged) {
-                val kind = DesktopBarMotion.classify(oldMain, oldSecond, first, second, reset)
+                val kind = DesktopBarMotion.classify(oldMain, oldSecond, first, second, reset = restart)
                 if (kind != DesktopBarTransitionKind.NONE) {
                     prevMain = oldMain
                     prevSecondary = oldSecond
                     // Freeze outgoing geometry snapshot so outgoing lines never jump or clip mid-transition.
                     prevUpperCenterY = oldUpperCy
                     prevLowerCenterY = oldLowerCy
-                    prevLayoutHeightPx = oldLayoutH
+                    prevLayoutHeightPx = if (kind == DesktopBarTransitionKind.REVEAL) 0f else oldLayoutH
                     fittedPrevMain = oldFittedMain
                     fittedPrevSecond = oldFittedSecond
                     fittedPromoteFrom = if (kind == DesktopBarTransitionKind.PROMOTE) oldFittedSecond else FittedBlock.EMPTY
@@ -1092,18 +1220,13 @@ internal class DesktopBarOverlayView(
                 }
             }
 
-            if (width > 0 && !layoutDirty) {
+            if (width > 0 && !restart) {
                 refitCurrent()
                 recomputeCurrentGeometry()
                 val fullBarW = if (maxBarWidthPx > 0) maxBarWidthPx else width
                 val targetW = targetMeasuredWidthPx(fullBarW)
                 val targetHeight = ceil(maxOf(currentLayoutHeightPx, if (transition != DesktopBarTransitionKind.NONE) prevLayoutHeightPx else 0f)).toInt()
-                val nextMainLines = maxOf(1, fittedMain.lineCount)
-                val nextSecondLines = if (dualLine) maxOf(1, fittedSecond.lineCount) else 0
-                if (nextMainLines != measuredMainLines || nextSecondLines != measuredSecondLines ||
-                    abs(targetHeight - measuredHeight) > 1 ||
-                    (tightTouchBounds && abs(targetW - measuredWidth) > 1)
-                ) {
+                if (targetHeight != measuredHeight || (tightTouchBounds && targetW != measuredWidth)) {
                     requestLayout()
                 }
                 invalidate()
@@ -1122,8 +1245,6 @@ internal class DesktopBarOverlayView(
                 addUpdateListener { anim ->
                     progress = anim.animatedValue as Float
                     if (progress >= 1f) {
-                        val fullBarW = if (maxBarWidthPx > 0) maxBarWidthPx else width
-                        val prevTargetW = targetMeasuredWidthPx(fullBarW)
                         val needsShrinkH = prevLayoutHeightPx > currentLayoutHeightPx + 0.5f
                         transition = DesktopBarTransitionKind.NONE
                         prevMain = ""
@@ -1134,10 +1255,7 @@ internal class DesktopBarOverlayView(
                         fittedPrevMain = FittedBlock.EMPTY
                         fittedPrevSecond = FittedBlock.EMPTY
                         fittedPromoteFrom = FittedBlock.EMPTY
-                        val nextTargetW = targetMeasuredWidthPx(fullBarW)
-                        if (needsShrinkH || (tightTouchBounds && abs(nextTargetW - prevTargetW) > 1)) {
-                            requestLayout()
-                        }
+                        if (needsShrinkH) requestLayout()
                     }
                     invalidate()
                 }
@@ -1179,7 +1297,7 @@ internal class DesktopBarOverlayView(
             }
 
             val fm = paint.fontMetrics
-            val lineHeight = (fm.descent - fm.ascent) * 1.14f
+            val lineHeight = (fm.descent - fm.ascent) * LINE_SPACING
             var totalG = 0
             val subLines = wrapped.map { sub ->
                 val g = splitGraphemes(sub)
@@ -1190,17 +1308,17 @@ internal class DesktopBarOverlayView(
         }
 
         private fun refitCurrent() {
-            fittedMain = fit(main, upperFace, upperSizePx, availableWidth, maxLines = 3)
-            fittedSecond = if (dualLine) fit(secondary, lowerFace, lowerSizePx, availableWidth, maxLines = 2) else FittedBlock.EMPTY
+            fittedMain = fit(main, upperFace, upperSizePx, availableWidth, maxLines = MAIN_MAX_LINES)
+            fittedSecond = if (dualLine) fit(secondary, lowerFace, lowerSizePx, availableWidth, maxLines = SECOND_MAX_LINES) else FittedBlock.EMPTY
         }
 
         private fun refitAll() {
             refitCurrent()
             if (transition == DesktopBarTransitionKind.NONE || fittedPrevMain.isEmpty) {
-                fittedPrevMain = fit(prevMain, upperFace, upperSizePx, availableWidth, maxLines = 3)
+                fittedPrevMain = fit(prevMain, upperFace, upperSizePx, availableWidth, maxLines = MAIN_MAX_LINES)
             }
             if (transition == DesktopBarTransitionKind.NONE || fittedPrevSecond.isEmpty) {
-                fittedPrevSecond = if (dualLine) fit(prevSecondary, lowerFace, lowerSizePx, availableWidth, maxLines = 2) else FittedBlock.EMPTY
+                fittedPrevSecond = if (dualLine) fit(prevSecondary, lowerFace, lowerSizePx, availableWidth, maxLines = SECOND_MAX_LINES) else FittedBlock.EMPTY
             }
         }
 
@@ -1213,7 +1331,7 @@ internal class DesktopBarOverlayView(
             val topPad = 12 * density
             upperCenterY = topPad + mainH * 0.5f
             var bottom = topPad + mainH
-            measuredMainLines = maxOf(1, fittedMain.lineCount)
+            var secondFontHeight: Float? = null
 
             if (dualLine) {
                 paint.typeface = lowerFace
@@ -1223,12 +1341,12 @@ internal class DesktopBarOverlayView(
                 val gap = 6 * density
                 lowerCenterY = bottom + gap + secH * 0.5f
                 bottom = bottom + gap + secH
-                measuredSecondLines = maxOf(1, fittedSecond.lineCount)
+                secondFontHeight = defaultLowerH
             } else {
                 lowerCenterY = bottom
-                measuredSecondLines = 0
             }
             currentLayoutHeightPx = bottom + 14 * density
+            maxSafeHeightPx = desktopBarMaxSafeHeightPx(density, defaultUpperH, secondFontHeight, 0)
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1264,11 +1382,12 @@ internal class DesktopBarOverlayView(
             fillColor: Int,
             alpha: Float,
             scale: Float,
-            offsetX: Float = 0f
+            offsetX: Float = 0f,
+            offsetY: Float = 0f
         ) {
             if (fitted.isEmpty || alpha <= 0.01f) return
             val clampedAlpha = alpha.coerceIn(0f, 1f)
-            val cx = width / 2f + offsetX
+            val cx = desktopBarCenterX(width, offsetX)
             val layerNeeded = clampedAlpha < 0.995f
             val saveCount = if (layerNeeded) {
                 canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (clampedAlpha * 255f).roundToInt())
@@ -1276,7 +1395,7 @@ internal class DesktopBarOverlayView(
                 canvas.save()
             }
             if (abs(scale - 1f) > 0.001f) {
-                canvas.scale(scale, scale, cx, centerY)
+                canvas.scale(scale, scale, cx, centerY + offsetY)
             }
             paint.typeface = tf
             paint.textSize = fitted.textSizePx
@@ -1286,7 +1405,7 @@ internal class DesktopBarOverlayView(
             val shadowAlpha = (0xCA * clampedAlpha).roundToInt().coerceIn(0, 255)
             for (i in fitted.lines.indices) {
                 val subText = fitted.lines[i].text
-                val y = firstBaseline + i * fitted.lineHeightPx
+                val y = desktopBarBaseline(firstBaseline, i, fitted.lineHeightPx, offsetY)
                 paint.style = Paint.Style.STROKE
                 paint.strokeJoin = Paint.Join.ROUND
                 paint.strokeWidth = strokeW
@@ -1308,9 +1427,16 @@ internal class DesktopBarOverlayView(
             centerY: Float,
             fillColor: Int,
             alpha: Float,
-            revealFraction: Float
+            revealFraction: Float,
+            offsetX: Float,
+            offsetY: Float
         ) {
             if (fitted.totalGraphemes <= 0 || alpha <= 0.01f || revealFraction <= 0.001f) return
+            if (revealFraction >= 1f) {
+                drawGlyphLine(canvas, fitted, tf, centerY, fillColor, alpha, 1f, offsetX, offsetY)
+                return
+            }
+            val cx = desktopBarCenterX(width, offsetX)
             val clampedAlpha = alpha.coerceIn(0f, 1f)
             val total = fitted.totalGraphemes
             val exact = revealFraction.coerceIn(0f, 1f) * total
@@ -1347,14 +1473,14 @@ internal class DesktopBarOverlayView(
 
             try {
                 var remainingFull = fullCount
-                var caretX = width / 2f
-                var caretY = firstBaseline
+                var caretX = cx
+                var caretY = desktopBarBaseline(firstBaseline, 0, fitted.lineHeightPx, offsetY)
                 var caretActive = false
                 for (i in fitted.lines.indices) {
                     val sub = fitted.lines[i]
                     val subCount = sub.graphemes.size
-                    val startX = width / 2f - sub.widthPx / 2f
-                    val y = firstBaseline + i * fitted.lineHeightPx
+                    val startX = cx - sub.widthPx / 2f
+                    val y = desktopBarBaseline(firstBaseline, i, fitted.lineHeightPx, offsetY)
                     when {
                         remainingFull >= subCount -> {
                             drawSlice(sub.text, startX, y, clampedAlpha)
@@ -1415,178 +1541,61 @@ internal class DesktopBarOverlayView(
             val outUpperY = if (prevUpperCenterY > 0f) prevUpperCenterY else upperCenterY
             val outLowerY = if (prevLowerCenterY > 0f) prevLowerCenterY else lowerCenterY
             val travel = if (dualLine && lowerCenterY > upperCenterY) (lowerCenterY - upperCenterY) else (upperSizePx * 1.1f).coerceAtLeast(20f * density)
-            val slidePx = minOf(availableWidth * 0.28f, 64f * density).coerceAtLeast(24f * density)
+            // At the screen cap reduce the motion instead of clipping the outer glyphs.
+            val slidePx = if (tightTouchBounds && activeStyle == DesktopBarMotionStyle.SLIDE)
+                slideDistance.coerceAtMost(((width - activeMaxInkWidthPx()) / 2 - 12f * density).coerceAtLeast(0f))
+            else slideDistance
             val s = DesktopBarMotion.sample(transition, progress, travel, activeStyle, slidePx)
 
-            when (activeStyle) {
-                DesktopBarMotionStyle.TYPEWRITER -> {
-                    drawGlyphLine(
-                        canvas, fittedPrevMain, upperFace,
-                        outUpperY + s.outMainOffset, highlightColor,
-                        s.outMainAlpha, s.outMainScale
-                    )
-                    if (dualLine) {
-                        drawGlyphLine(
-                            canvas, fittedPrevSecond, lowerFace,
-                            outLowerY + s.outSecondOffset, secColor,
-                            s.outSecondAlpha, s.outSecondScale
-                        )
-                    }
-                    drawTypewriterLine(
-                        canvas, fittedMain, upperFace,
-                        upperCenterY + s.inMainOffset, highlightColor,
-                        s.inMainAlpha, s.inMainRevealFraction
-                    )
-                    if (dualLine) {
-                        drawGlyphLine(
-                            canvas, fittedSecond, lowerFace,
-                            lowerCenterY + s.inSecondOffset, secColor,
-                            s.inSecondAlpha, s.inSecondScale
-                        )
-                    }
-                }
-                DesktopBarMotionStyle.SLIDE, DesktopBarMotionStyle.FADE -> {
-                    drawGlyphLine(
-                        canvas, fittedPrevMain, upperFace,
-                        outUpperY + s.outMainOffset, highlightColor,
-                        s.outMainAlpha, s.outMainScale,
-                        offsetX = s.outMainOffsetX
-                    )
-                    if (dualLine) {
-                        drawGlyphLine(
-                            canvas, fittedPrevSecond, lowerFace,
-                            outLowerY + s.outSecondOffset, secColor,
-                            s.outSecondAlpha, s.outSecondScale,
-                            offsetX = s.outSecondOffsetX
-                        )
-                    }
-                    drawGlyphLine(
-                        canvas, fittedMain, upperFace,
-                        upperCenterY + s.inMainOffset, highlightColor,
-                        s.inMainAlpha, s.inMainScale,
-                        offsetX = s.inMainOffsetX
-                    )
-                    if (dualLine) {
-                        drawGlyphLine(
-                            canvas, fittedSecond, lowerFace,
-                            lowerCenterY + s.inSecondOffset, secColor,
-                            s.inSecondAlpha, s.inSecondScale,
-                            offsetX = s.inSecondOffsetX
-                        )
-                    }
-                }
-                DesktopBarMotionStyle.GLIDE, DesktopBarMotionStyle.BOUNCE, DesktopBarMotionStyle.RANDOM -> {
-                    when (transition) {
-                        DesktopBarTransitionKind.PROMOTE -> {
-                            drawGlyphLine(
-                                canvas, fittedPrevMain, upperFace,
-                                outUpperY + s.outMainOffset, highlightColor,
-                                s.outMainAlpha, s.outMainScale,
-                                offsetX = s.outMainOffsetX
-                            )
-                            val p = s.inMainProgress
-                            val promoStartY = outLowerY
-                            val promoY = promoStartY + (upperCenterY - promoStartY) * p
-                            val promoColor = DesktopBarMotion.blendColor(
-                                secColor, highlightColor, DesktopBarMotion.easeOutCubic(p.coerceIn(0f, 1f))
-                            )
-                            // If wrapping changed between secondary and main sizes, crossfade smoothly to avoid t=0 reflow snap.
-                            val reflowed = !fittedPromoteFrom.isEmpty &&
-                                fittedPromoteFrom.lines.map { it.text } != fittedMain.lines.map { it.text }
-                            if (reflowed) {
-                                val fadeP = DesktopBarMotion.easeInOutSine(p.coerceIn(0f, 1f))
-                                val fromScale = if (fittedPromoteFrom.textSizePx > 0f) {
-                                    1f + (fittedMain.textSizePx / fittedPromoteFrom.textSizePx - 1f) * p
-                                } else 1f
-                                val toBaseRatio = if (fittedMain.textSizePx > 0f && fittedPromoteFrom.textSizePx > 0f) {
-                                    (fittedPromoteFrom.textSizePx / fittedMain.textSizePx).coerceIn(0.6f, 1f)
-                                } else 0.74f
-                                val toScale = (toBaseRatio + (1f - toBaseRatio) * p).coerceAtLeast(0.5f)
-                                drawGlyphLine(
-                                    canvas, fittedPromoteFrom, lowerFace,
-                                    promoY, promoColor,
-                                    s.inMainAlpha * (1f - fadeP), fromScale.coerceAtLeast(0.5f),
-                                    offsetX = s.inMainOffsetX
-                                )
-                                drawGlyphLine(
-                                    canvas, fittedMain, upperFace,
-                                    promoY, promoColor,
-                                    s.inMainAlpha * fadeP, toScale,
-                                    offsetX = s.inMainOffsetX
-                                )
-                            } else {
-                                val baseRatio = if (fittedMain.textSizePx > 0f && fittedPromoteFrom.textSizePx > 0f) {
-                                    (fittedPromoteFrom.textSizePx / fittedMain.textSizePx).coerceIn(0.6f, 1f)
-                                } else if (upperSizePx > 0f) {
-                                    (lowerSizePx / upperSizePx).coerceIn(0.6f, 1f)
-                                } else 0.74f
-                                val promoScale = (baseRatio + (1f - baseRatio) * p).coerceAtLeast(0.5f)
-                                drawGlyphLine(
-                                    canvas, fittedMain, upperFace,
-                                    promoY, promoColor,
-                                    s.inMainAlpha, promoScale,
-                                    offsetX = s.inMainOffsetX
-                                )
-                            }
-                            if (dualLine) {
-                                drawGlyphLine(
-                                    canvas, fittedSecond, lowerFace,
-                                    lowerCenterY + s.inSecondOffset, secColor,
-                                    s.inSecondAlpha, s.inSecondScale,
-                                    offsetX = s.inSecondOffsetX
-                                )
-                            }
-                        }
-                        DesktopBarTransitionKind.CROSS_SLIDE -> {
-                            drawGlyphLine(
-                                canvas, fittedPrevMain, upperFace,
-                                outUpperY + s.outMainOffset, highlightColor,
-                                s.outMainAlpha, s.outMainScale,
-                                offsetX = s.outMainOffsetX
-                            )
-                            if (dualLine) {
-                                drawGlyphLine(
-                                    canvas, fittedPrevSecond, lowerFace,
-                                    outLowerY + s.outSecondOffset, secColor,
-                                    s.outSecondAlpha, s.outSecondScale,
-                                    offsetX = s.outSecondOffsetX
-                                )
-                            }
-                            drawGlyphLine(
-                                canvas, fittedMain, upperFace,
-                                upperCenterY + s.inMainOffset, highlightColor,
-                                s.inMainAlpha, s.inMainScale,
-                                offsetX = s.inMainOffsetX
-                            )
-                            if (dualLine) {
-                                drawGlyphLine(
-                                    canvas, fittedSecond, lowerFace,
-                                    lowerCenterY + s.inSecondOffset, secColor,
-                                    s.inSecondAlpha, s.inSecondScale,
-                                    offsetX = s.inSecondOffsetX
-                                )
-                            }
-                        }
-                        DesktopBarTransitionKind.REVEAL -> {
-                            drawGlyphLine(
-                                canvas, fittedMain, upperFace,
-                                upperCenterY + s.inMainOffset, highlightColor,
-                                s.inMainAlpha, s.inMainScale,
-                                offsetX = s.inMainOffsetX
-                            )
-                            if (dualLine) {
-                                drawGlyphLine(
-                                    canvas, fittedSecond, lowerFace,
-                                    lowerCenterY + s.inSecondOffset, secColor,
-                                    s.inSecondAlpha, s.inSecondScale,
-                                    offsetX = s.inSecondOffsetX
-                                )
-                            }
-                        }
-                        DesktopBarTransitionKind.NONE -> Unit
-                    }
-                }
+            // Pass each layer's resting center separately from its animated displacement.
+            val promote = transition == DesktopBarTransitionKind.PROMOTE &&
+                (activeStyle == DesktopBarMotionStyle.GLIDE || activeStyle == DesktopBarMotionStyle.BOUNCE ||
+                    activeStyle == DesktopBarMotionStyle.RANDOM)
+            drawGlyphLine(canvas, fittedPrevMain, upperFace, outUpperY, highlightColor,
+                s.outMainAlpha, s.outMainScale, s.outMainOffsetX, s.outMainOffset)
+            if (dualLine && !promote) {
+                drawGlyphLine(canvas, fittedPrevSecond, lowerFace, outLowerY, secColor,
+                    s.outSecondAlpha, s.outSecondScale, s.outSecondOffsetX, s.outSecondOffset)
             }
+            when {
+                activeStyle == DesktopBarMotionStyle.TYPEWRITER -> drawTypewriterLine(
+                    canvas, fittedMain, upperFace, upperCenterY, highlightColor,
+                    s.inMainAlpha, s.inMainRevealFraction, s.inMainOffsetX, s.inMainOffset
+                )
+                promote -> drawPromotion(canvas, s, outLowerY, secColor)
+                else -> drawGlyphLine(canvas, fittedMain, upperFace, upperCenterY, highlightColor,
+                    s.inMainAlpha, s.inMainScale, s.inMainOffsetX, s.inMainOffset)
+            }
+            if (dualLine) {
+                drawGlyphLine(canvas, fittedSecond, lowerFace, lowerCenterY, secColor,
+                    s.inSecondAlpha, s.inSecondScale, s.inSecondOffsetX, s.inSecondOffset)
+            }
+        }
+
+        private fun drawPromotion(canvas: Canvas, s: DesktopBarMotionSample, fromY: Float, secColor: Int) {
+            val p = s.inMainProgress
+            val travel = upperCenterY - fromY
+            val color = DesktopBarMotion.blendColor(
+                secColor, highlightColor, DesktopBarMotion.easeOutCubic(p.coerceIn(0f, 1f))
+            )
+            val from = fittedPromoteFrom
+            val reflowed = !from.isEmpty && from.lines.map { it.text } != fittedMain.lines.map { it.text }
+            val fade = if (reflowed) DesktopBarMotion.easeInOutSine(p.coerceIn(0f, 1f)) else 1f
+            if (reflowed) {
+                val scale = if (from.textSizePx > 0f) {
+                    1f + (fittedMain.textSizePx / from.textSizePx - 1f) * p
+                } else 1f
+                drawGlyphLine(canvas, from, lowerFace, fromY, color, s.inMainAlpha * (1f - fade),
+                    scale.coerceAtLeast(0.5f), s.inMainOffsetX, travel * p)
+            }
+            val ratio = when {
+                fittedMain.textSizePx > 0f && from.textSizePx > 0f -> from.textSizePx / fittedMain.textSizePx
+                upperSizePx > 0f -> lowerSizePx / upperSizePx
+                else -> 0.74f
+            }.coerceIn(0.6f, 1f)
+            val scale = (ratio + (1f - ratio) * p).coerceAtLeast(0.5f)
+            drawGlyphLine(canvas, fittedMain, upperFace, upperCenterY, color, s.inMainAlpha * fade,
+                scale, s.inMainOffsetX, travel * (p - 1f))
         }
     }
 }

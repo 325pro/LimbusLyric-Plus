@@ -2345,9 +2345,8 @@ class _AutoHeightSpinBox(QSpinBox):
 
 class ModeCard(QFrame):
     changed = pyqtSignal(dict)
-    art_lyric_changed = pyqtSignal(str)
 
-    def __init__(self, cfg, height_provider=None, art_mode_getter=None):
+    def __init__(self, cfg, height_provider=None, art_layout_controls=()):
         super().__init__()
         self.setObjectName('settingsCard')
         self.setProperty('extOverlayModes', True)
@@ -2356,7 +2355,6 @@ class ModeCard(QFrame):
         self.page_headers = {}
         self._cfg = dict(cfg)
         self._height_provider = height_provider
-        self._art_mode_getter = art_mode_getter
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(12, 9, 12, 9)
         self.box.setSpacing(6)
@@ -2391,17 +2389,29 @@ class ModeCard(QFrame):
 
         art = self._page('teleprompter', '✦ 艺术悬浮提词设置')
         row = self._row(art)
-        self.art_lyric_combo = QComboBox()
-        for label, value in (('仅正文', 'original'), ('双语', 'bilingual')):
-            self.art_lyric_combo.addItem(label, value)
-        self.art_lyric_combo.activated[int].connect(
-            lambda i: self.art_lyric_changed.emit(self.art_lyric_combo.itemData(i)))
-        row.addWidget(QLabel('词显'))
-        row.addWidget(self.art_lyric_combo)
+        self._combo(row, 'art_lyric_mode', '词显',
+                    [('双语', 'bilingual'), ('仅正文', 'original'), ('仅译文', 'translation')])
+        self.art_lyric_combo = self.fields['art_lyric_mode']
         art_tip = QLabel('独立控制艺术提词，不影响桌面歌词与灵动岛')
         art_tip.setStyleSheet('color:rgba(218,220,235,155);font-size:11px;background:transparent;border:none;')
         row.addWidget(art_tip)
         row.addStretch()
+        self.art_layout = None
+        if len(art_layout_controls) == 3 and all(isinstance(w, QWidget) for w in art_layout_controls):
+            # Reparent the live proxies so the host retains its scale/gap persistence.
+            scale, percent, gap = art_layout_controls
+            self.art_layout = QWidget()
+            art.addWidget(self.art_layout)
+            row = QHBoxLayout(self.art_layout)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(QLabel('翻译相对字号'))
+            row.addWidget(scale)
+            row.addWidget(percent)
+            row.addWidget(QLabel('双语间距'))
+            row.addWidget(gap)
+            row.addStretch()
+            for control in art_layout_controls:
+                control.show()
 
         bar = self._page('desktop_bar', '▤ 传统桌面歌词设置')
         row = self._row(bar)
@@ -2522,19 +2532,6 @@ class ModeCard(QFrame):
             box.addWidget(lbl)
         return box
 
-    def sync_art_mode(self, mode):
-        mode = 'bilingual' if mode == 'bilingual' else 'original'
-        combo = getattr(self, 'art_lyric_combo', None)
-        if combo is None:
-            return
-        blocked = combo.blockSignals(True)
-        try:
-            idx = combo.findData(mode)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-        finally:
-            combo.blockSignals(blocked)
-
     @staticmethod
     def _row(box):
         row = QHBoxLayout()
@@ -2616,8 +2613,5 @@ class ModeCard(QFrame):
                     field.setCurrentIndex(idx)
             finally:
                 field.blockSignals(blocked)
-        if callable(self._art_mode_getter):
-            try:
-                self.sync_art_mode(self._art_mode_getter())
-            except Exception:
-                pass
+        if self.art_layout is not None:
+            self.art_layout.setEnabled(cfg['art_lyric_mode'] == 'bilingual')

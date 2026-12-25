@@ -41,6 +41,34 @@ internal data class VersionAnnouncement(
 )
 
 private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapOf(
+    "1.7.1" to VersionAnnouncement(
+        version = "1.7.1",
+        badge = "v1.7.1 稳定性修复公告",
+        title = "无限歌词 v1.7.1 · 桌面歌词零抖动与手势隔离",
+        subtitle = "近期版本迭代与修复较为频繁，给大家带来较多的更新提示敬请谅解。本次专项根治桌面歌词贴底跳动与双击解锁误拖动问题。",
+        highlights = listOf(
+            AnnouncementHighlight(
+                tag = "贴底零抖动",
+                title = "长短句切换与动画收尾彻底稳如磐石",
+                detail = "按最大折行高度固定安全行程，长短句交替与动画结束不再上下回弹；统一静止与动效末帧整数像素对齐，消除收尾微闪。"
+            ),
+            AnnouncementHighlight(
+                tag = "手势隔离",
+                title = "锁定后双击解锁绝不误拖动",
+                detail = "新增触摸状态隔离机制，双击解锁后的手指残留滑动不再误触拖动或覆盖原记忆位置。"
+            ),
+            AnnouncementHighlight(
+                tag = "切屏与跳转",
+                title = "横竖屏宽度重置与同曲 Seek 体验优化",
+                detail = "旋转屏幕、换字体、开关双行或切换动效时及时重置触摸宽度；同曲拖动进度条清爽重置动效同时保留本曲宽度。"
+            ),
+            AnnouncementHighlight(
+                tag = "更新致歉",
+                title = "近期版本更新比较频繁，敬请谅解",
+                detail = "近期连续推出品牌焕新、新形态与实机反馈修复，给大家带来较多的更新提醒还请包涵，感谢每一位反馈体验的朋友。"
+            )
+        )
+    ),
     "1.7.0" to VersionAnnouncement(
         version = "1.7.0",
         badge = "v1.7.0 更新公告",

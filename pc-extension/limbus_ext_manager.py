@@ -56,6 +56,7 @@ imported tracks that started without any lyric and therefore never filled
 import base64
 import copy
 import functools
+import hashlib
 import hmac
 import inspect
 import io
@@ -75,7 +76,7 @@ import uuid
 import weakref
 
 EXT_TAG = 'H96EXT'
-EXT_VERSION = '1.20.0'
+EXT_VERSION = '1.20.1'
 
 _G = {}
 _LOCK = threading.RLock()
@@ -2561,6 +2562,13 @@ def _make_search(original_search):
                     provider_track_id=None, provider_duration_ms=0,
                     prefer_precise=True, provider_locked=False,
                     require_translation_pair=False):
+        # Compact surfaces fetch sidecars separately. Never let them reselect the main track.
+        panel = _get_ext_panel()
+        modes = getattr(panel, '_ext_overlay_modes', None) if panel is not None else None
+        if modes is not None and not getattr(modes, 'closed', False):
+            trans_only = False
+        if not trans_only and _art_needs_translation(panel):
+            require_translation_pair = True
         result = _ext_search_impl(
             song_name, artist, source=source, trans_only=trans_only,
             provider_track_id=provider_track_id,
@@ -14842,25 +14850,25 @@ def _l1_put(key, lyric, duration):
 def _panel_search_context(panel):
     """Snapshot the same options as the host on the panel thread."""
     source = '网易云'
-    trans_only = False
     try:
         combo = getattr(panel, 'source_combo', None)
         if combo is not None and combo.currentText():
             source = combo.currentText()
     except Exception:
         pass
-    try:
-        check = getattr(panel, 'trans_check', None)
-        if check is not None:
-            trans_only = bool(check.isChecked())
-    except Exception:
-        pass
+    trans_only = False
+    if getattr(panel, '_ext_overlay_modes', None) is None:
+        try:
+            check = getattr(panel, 'trans_check', None)
+            if check is not None:
+                trans_only = bool(check.isChecked())
+        except Exception:
+            pass
     try:
         precise = bool(panel.precise_tracking_check.isChecked())
     except Exception:
         precise = True
-    require_pair = not trans_only and _any_surface_needs_translation(panel)
-    return source, trans_only, precise, require_pair
+    return source, trans_only, precise, (not trans_only and _art_needs_translation(panel))
 
 
 PREFETCH_ENABLED = True
@@ -19074,6 +19082,28 @@ def _bilingual_wrap_extra(length, height, screen_width):
     return (math.ceil(length / screen_width) - 1) * max(height * 1.15, height + 8.0)
 
 
+def _art_bilingual_allowed(window):
+    modes = getattr(window, '_ext_overlay_modes', None)
+    if modes is not None and not getattr(modes, 'closed', False):
+        return bool(modes.source_enabled() and modes.cfg.get('art_lyric_mode') == 'bilingual')
+    return str(getattr(window, '_h95f5_bilingual_mode', 'original') or 'original').strip().lower() == 'bilingual'
+
+
+def _guard_art_reconcile(g):
+    original = g.get('_h95f5_reconcile_active_group')
+    if not callable(original) or getattr(original, '_ext_reconcile_guard', None) is original:
+        return
+
+    @functools.wraps(original)
+    def reconcile(window, *args, **kwargs):
+        if not _art_bilingual_allowed(window):
+            return False
+        return original(window, *args, **kwargs)
+
+    reconcile._ext_reconcile_guard = reconcile
+    g['_h95f5_reconcile_active_group'] = reconcile
+
+
 def _patch_bilingual_dedup(module_globals):
     g = module_globals
 
@@ -19093,62 +19123,93 @@ def _patch_bilingual_dedup(module_globals):
             cls.__init__ = rebind_on_init(cls.__init__)
             cls._ext_bilingual_init_patched = True
 
-    # Guard the legacy painters independently of the replaceable lookup functions.
-    active = g.get('_h95f6_draw_active_translation')
-    if callable(active) and getattr(active, '_ext_bilingual_dedup', False) is not True:
-        @functools.wraps(active)
-        def draw_active(window, *args, **kwargs):
-            if getattr(window, '_h95f10f9_suppress_legacy_translation', False):
-                return False
-            return active(window, *args, **kwargs)
+    def suppressed(window):
+        return (not _art_bilingual_allowed(window)
+                or getattr(window, '_h95f10f9_suppress_legacy_translation', False))
 
-        draw_active._ext_bilingual_dedup = True
-        g['_h95f6_draw_active_translation'] = draw_active
-
-    secondary = g.get('_h95f5_draw_secondary_text')
-    if callable(secondary) and getattr(secondary, '_ext_bilingual_dedup', False) is not True:
-        @functools.wraps(secondary)
+    def guard_secondary(original):
+        # H95F5 passes painter= by keyword. Keep that calling convention intact.
+        @functools.wraps(original)
         def draw_secondary(painter, *args, **kwargs):
             device = getattr(painter, 'device', None)
-            if callable(device) and getattr(device(), '_h95f10f9_suppress_legacy_translation', False):
+            if suppressed(device() if callable(device) else painter):
                 return False
-            return secondary(painter, *args, **kwargs)
+            return original(painter, *args, **kwargs)
+        return draw_secondary
 
-        draw_secondary._ext_bilingual_dedup = True
-        g['_h95f5_draw_secondary_text'] = draw_secondary
+    def guard_active(original):
+        @functools.wraps(original)
+        def draw_active(window, *args, **kwargs):
+            if suppressed(window):
+                return False
+            return original(window, *args, **kwargs)
+        return draw_active
 
     def guarded_lookup(original):
         @functools.wraps(original)
         def lookup(window, index=None):
-            if getattr(window, '_h95f10f9_suppress_legacy_translation', False):
+            if suppressed(window):
                 return ''
             trans = original(window, index)
-            if not trans or getattr(window, '_h95f5_bilingual_mode', 'bilingual') != 'bilingual':
-                return trans
-            try:
-                current = getattr(window, 'displayed_line_index', -1)
-                idx = int(current if index is None else index)
-                lines = (getattr(window, '_h95_unified_track', None) or {}).get('lines') or []
-                if 0 <= idx < len(lines):
-                    main = lines[idx].get('text')
-                elif index is None or idx == current:
-                    main = getattr(window, 'full_text', '')
-                else:
-                    return trans
-                if _bilingual_duplicate(str(main or ''), str(trans)):
+            if not trans:
+                return ''
+            current = _as_int(getattr(window, 'displayed_line_index', -1), -1)
+            idx = current if index is None else _as_int(index, -1)
+            if idx == current and _bilingual_duplicate(str(getattr(window, 'full_text', '') or ''), str(trans)):
+                return ''
+            track = getattr(window, '_h95_unified_track', None)
+            lines = track.get('lines') if isinstance(track, dict) else None
+            if isinstance(lines, (list, tuple)) and 0 <= idx < len(lines) and isinstance(lines[idx], dict):
+                if _bilingual_duplicate(str(lines[idx].get('text') or ''), str(trans)):
                     return ''
-            except (AttributeError, TypeError, ValueError, IndexError):
-                pass
             return trans
-
-        lookup._ext_bilingual_dedup = True
         return lookup
 
-    # The mature active paint path also calls the saved lookup directly.
-    for name in ('_h95f5_translation_for_line', '_H95F10F9_TRANSLATION_LOOKUP_PRE'):
-        original = g.get(name)
-        if callable(original) and getattr(original, '_ext_bilingual_dedup', False) is not True:
-            g[name] = guarded_lookup(original)
+    def guard_timeline(original):
+        @functools.wraps(original)
+        def timeline(window, *args, **kwargs):
+            return original(window, *args, **kwargs) if _art_bilingual_allowed(window) else []
+        return timeline
+
+    def guard_history(original):
+        @functools.wraps(original)
+        def history(window, *args, **kwargs):
+            row = original(window, *args, **kwargs)
+            if row is not None:
+                trans = getattr(row, '_h95f5_translation', '')
+                if not _art_bilingual_allowed(window) or (trans and _bilingual_duplicate(
+                        str(getattr(row, 'text', '') or ''), str(trans))):
+                    row._h95f5_translation = ''
+            return row
+        return history
+
+    # H95F5b replaces globals and may also install a new class method. A copied
+    # functools.wraps attribute is not proof that the outer callable is protected.
+    def bind(name, factory, cls=None):
+        original = g.get(name) if cls is None else getattr(cls, name, None)
+        if not callable(original) or getattr(original, '_ext_art_guard', None) is original:
+            return
+        guarded = factory(original)
+        guarded._ext_art_guard = guarded
+        if cls is None:
+            g[name] = guarded
+        else:
+            setattr(cls, name, guarded)
+
+    for name in ('_h95f5_translation_for_line', '_h95f5b_translation_for_line',
+                 '_H95F10F9_TRANSLATION_LOOKUP_PRE'):
+        bind(name, guarded_lookup)
+    for name in ('_h95f6_draw_active_translation', '_h95f7_draw_active_translation',
+                 '_h95f10f17_draw_active_translation_cache_only'):
+        bind(name, guard_active)
+    bind('_h95f5_draw_secondary_text', guard_secondary)
+    for name in ('_h95f10f7_translation_timeline', '_h95f5b_translation_timeline'):
+        bind(name, guard_timeline)
+    for name in ('_h95f5_make_history_line', '_h95f5b_make_history_line'):
+        bind(name, guard_history)
+    if isinstance(g.get('LyricWindow'), type):
+        bind('_make_history_line', guard_history, g['LyricWindow'])
+    _guard_art_reconcile(g)
 
     align = g.get('_h95f5_align_translation_lines')
     if callable(align) and getattr(align, '_ext_bilingual_dedup', False) is not True:
@@ -20536,9 +20597,23 @@ def _screen_guard_correct_active(window):
         random_scales = char_scales_for_window(window, char_cfg)
         scales = [max(float(scales[i]) if i < len(scales) else 1.0, float(scale))
                   for i, scale in enumerate(random_scales)]
+    if getattr(window, 'audio_emphasis_enabled', False):
+        max_pct = max(0.0, float(getattr(window, 'audio_emphasis_max_scale_pct', 0) or 0))
+        abs_max = float(g.get('AUDIO_EMPHASIS_ABSOLUTE_MAX_SCALE', 3.0) or 3.0)
+        audio_peak = min(abs_max, 1.0 + max_pct / 100.0)
+        if audio_peak > 1.001:
+            scales = [max(float(scales[i]) if i < len(scales) else 1.0, audio_peak)
+                      for i in range(len(text))]
     spacing = float(getattr(window, 'spacing', 0.0))
     offsets = g.get('_audio_emphasis_cursor_offsets')
     cursors = offsets(advances, scales, spacing) if callable(offsets) else None
+    if cursors and getattr(window, 'audio_emphasis_enabled', False):
+        # Bound reserved leftward expansion to 35% of viewport width so ultra-long lines
+        # still keep character 0 comfortably on the left side at scale=1.0.
+        max_left = max(0.0, (safe[2] - safe[0]) * 0.35)
+        if cursors[0] < -max_left:
+            shift = -max_left - cursors[0]
+            cursors = [pos + shift for pos in cursors]
     stroke = float(getattr(window, 'stroke_width', 0.0) or 0.0) if getattr(window, 'outline_enabled', True) else 0.0
     glow = float(getattr(window, 'glow_size', 0.0) or 0.0) if getattr(window, 'glow', False) else 0.0
     glow_pad = g.get('_soft_glow_pad')
@@ -20773,17 +20848,21 @@ def _patch_screen_guard_and_spacing(module_globals):
                 cycle = 0
                 if right > vis_r and left >= vis_l:
                     cycle = 1 + math.floor((right - vis_r) / wrap_span)
-                elif left < vis_l and right <= vis_r:
-                    cycle = -(1 + math.floor((vis_l - left) / wrap_span))
+                elif right <= vis_l:
+                    # A scaled glyph grazing the left edge still belongs to this lane.
+                    cycle = -(1 + math.floor((vis_l - right) / wrap_span))
                 dx = -cycle * wrap_span
                 dx += _screen_guard_axis_shift(left + dx, right + dx, vis_l, vis_r)
                 lane = max(height * 1.15, height + 8.0)
-                dy = abs(cycle) * lane * (1.0 if mapped.center().y() < (vis_t + vis_b) * 0.5 else -1.0)
+                QPointF, QRectF = g['QPointF'], g['QRectF']
+                # Decide wrap direction from the row's anchor Y so an angled sentence crossing
+                # screen center never flips lane_dir mid-line and folds back onto row 0.
+                row_y = tr.map(QPointF(0.0, 0.0)).y()
+                dy = abs(cycle) * lane * (1.0 if row_y < (vis_t + vis_b) * 0.5 else -1.0)
                 dy += _screen_guard_axis_shift(top + dy, bottom + dy, vis_t, vis_b)
                 inverse, valid = tr.inverted()
                 if not valid:
                     return 0.0, 0.0, 0
-                QPointF, QRectF = g['QPointF'], g['QRectF']
                 anchor = local_rect.center()
                 point = tr.map(anchor)
                 target = inverse.map(QPointF(point.x() + dx, point.y() + dy))
@@ -20820,12 +20899,15 @@ def _patch_screen_guard_and_spacing(module_globals):
     if callable(reconcile_pre):
         @functools.wraps(reconcile_pre)
         def reconcile_with_guard(window):
+            if not _art_bilingual_allowed(window):
+                return False
             moved = reconcile_pre(window)
             try:
                 return _screen_guard_correct_active(window) or moved
             except Exception:
                 return moved
 
+        reconcile_with_guard._ext_reconcile_guard = reconcile_with_guard
         g['_h95f5_reconcile_active_group'] = reconcile_with_guard
 
     def needs_wrap(window):
@@ -21605,38 +21687,83 @@ def _normalize_enabled_modes(raw_enabled, fallback_mode):
     return [fallback]
 
 
+_SURFACE_LYRIC_KEYS = {'teleprompter': 'art_lyric_mode', 'desktop_bar': 'bar_lyric_mode',
+                       'dynamic_island': 'island_lyric_mode'}
+_ART_LAYOUT_CONTROLS = ('h95f6_translation_scale', 'h95f6_translation_scale_label', 'h95f6_translation_gap')
+
+
+def _art_needs_translation(panel):
+    """Only the enabled art surface can request a paired main track implicitly."""
+    modes = getattr(panel, '_ext_overlay_modes', None)
+    if modes is None or getattr(modes, 'closed', False):
+        return _art_bilingual_allowed(panel)
+    cfg = modes.cfg
+    enabled = cfg.get('enabled_modes', [cfg.get('mode', 'teleprompter')])
+    return 'teleprompter' in enabled and cfg.get('art_lyric_mode') in ('bilingual', 'translation')
+
+
 def _any_surface_needs_translation(panel):
-    art_bilingual = getattr(panel, '_h95f5_bilingual_mode', 'original') == 'bilingual'
     modes = getattr(panel, '_ext_overlay_modes', None)
     if modes is None:
-        return art_bilingual
-    cfg = modes.cfg if isinstance(getattr(modes, 'cfg', None), dict) else overlay_mode_cfg()
+        return _art_bilingual_allowed(panel)
+    cfg = getattr(modes, 'cfg', None)
+    if not isinstance(cfg, dict):
+        cfg = overlay_mode_cfg()
     enabled = cfg.get('enabled_modes') or [cfg.get('mode', 'teleprompter')]
-    if 'teleprompter' in enabled and art_bilingual:
-        return True
-    if 'desktop_bar' in enabled and cfg.get('bar_lyric_mode', 'bilingual') in ('bilingual', 'translation'):
-        return True
-    if 'dynamic_island' in enabled and cfg.get('island_lyric_mode', 'bilingual') in ('bilingual', 'translation'):
-        return True
-    return False
+    return any(name in enabled and cfg.get(key) in ('bilingual', 'translation')
+               for name, key in _SURFACE_LYRIC_KEYS.items())
 
 
-def _track_line_translation(track, idx, expected_text):
-    if not expected_text or not isinstance(track, dict):
+def _timeline_text(timeline, index):
+    row = timeline[index] if 0 <= index < len(timeline) else None
+    return str(row[1] or '') if isinstance(row, (tuple, list)) and len(row) > 1 else ''
+
+
+@functools.lru_cache(maxsize=2048)
+def _translation_line_key(text):
+    # Preserve symbols, combining marks and numbers. Only formatting may differ.
+    value = unicodedata.normalize('NFKC', _splayer_strip_enh_tags(text)).casefold()
+    return ''.join(c for c in value if not c.isspace() and not unicodedata.category(c).startswith('P'))
+
+
+def _track_line_translation(track, idx, expected_text, start_ms=None):
+    """Read provider data directly. H95F5b can insert or remove rows before this one."""
+    if not expected_text or idx < 0 or not isinstance(track, dict):
         return ''
     lines = track.get('lines')
-    if not isinstance(lines, list) or not (0 <= idx < len(lines)):
+    if not isinstance(lines, (list, tuple)) or not lines:
         return ''
-    row = lines[idx]
-    if not isinstance(row, dict):
-        return ''
-    original = str(row.get('text') or '').strip()
-    if original and original != expected_text.strip():
-        return ''
+    row = lines[idx] if idx < len(lines) else None
+    expected = expected_text.strip()
+    expected_key = _translation_line_key(expected)
+
+    def timestamp(item):
+        return _as_int(item.get('start_ms', item.get('time_ms')), None)
+
+    def matches(item):
+        text = str(item.get('text') or '').strip()
+        return not text or text == expected or (bool(expected_key) and _translation_line_key(text) == expected_key)
+
+    at = timestamp(row) if isinstance(row, dict) else None
+    if (not isinstance(row, dict) or not matches(row)
+            or (start_ms is not None and at is not None and abs(at - start_ms) > 120)):
+        if start_ms is None:
+            return ''
+        best = None
+        row = None
+        for i, candidate in enumerate(lines):
+            if not isinstance(candidate, dict):
+                continue
+            at = timestamp(candidate)
+            if at is None or abs(at - start_ms) > 120 or not matches(candidate):
+                continue
+            rank = (not str(candidate.get('text') or '').strip(), abs(at - start_ms), abs(i - idx))
+            if best is None or rank < best:
+                best, row = rank, candidate
+        if row is None:
+            return ''
     translated = str(row.get('translation') or '').strip()
-    if not translated:
-        return ''
-    if re.sub(r'\s+', '', translated).casefold() == re.sub(r'\s+', '', expected_text).casefold():
+    if not translated or re.sub(r'\s+', '', translated).casefold() == re.sub(r'\s+', '', expected).casefold():
         return ''
     return translated
 
@@ -21669,6 +21796,9 @@ def _overlay_mode_options(raw):
     hover_mode = raw.get('island_hover_mode')
     if hover_mode not in ('auto_hide', 'expand', 'none'):
         hover_mode = 'none' if ('island_hover_mode' not in raw and raw.get('island_hover_expand') is False) else 'auto_hide'
+    art_lyric_mode = raw.get('art_lyric_mode')
+    if art_lyric_mode not in ('bilingual', 'original', 'translation'):
+        art_lyric_mode = 'original'
     bar_lyric_mode = raw.get('bar_lyric_mode')
     if bar_lyric_mode not in ('bilingual', 'original', 'translation'):
         bar_lyric_mode = 'bilingual'
@@ -21680,6 +21810,7 @@ def _overlay_mode_options(raw):
     return {
         'mode': mode,
         'enabled_modes': enabled_modes,
+        'art_lyric_mode': art_lyric_mode,
         'bar_locked': flag('bar_locked'), 'bar_dual_line': flag('bar_dual_line', True),
         'bar_lyric_mode': bar_lyric_mode,
         'bar_font_pt': number('bar_font_pt', 24, 14, 48), 'bar_width': number('bar_width', 780, 360, 1600),
@@ -21855,14 +21986,63 @@ def _overlay_same_track(panel, live_title, live_artist, loaded_song, loaded_arti
     return True
 
 
+def _retire_language_controls(panel, host):
+    def retire(widget):
+        if widget is not None:
+            widget.setProperty('h75SearchIgnore', True)
+            widget.hide()
+            widget.setEnabled(False)
+
+    for name in ('trans_check', 'h95f6_bilingual_check'):
+        check = getattr(panel, name, None)
+        if check is not None:
+            blocked = check.blockSignals(True)
+            try:
+                check.setChecked(False)
+                check.setCheckable(False)
+            finally:
+                check.blockSignals(blocked)
+            retire(check)
+    for name in ('h95f6_language_status', 'h95f6_language_wrap', 'h95f5_translation_status'):
+        retire(getattr(panel, name, None))
+    combo = getattr(panel, 'h95f5_bilingual_combo', None)
+    if combo is not None:
+        retire(combo)
+        find = host.get('_h95f7_find_layout_path')
+        card = getattr(panel, 'h95f5_card', None)
+        hit = find(card.layout(), combo) if card is not None and callable(find) else None
+        if hit and isinstance(hit[0], _qt()['QtWidgets'].QHBoxLayout):
+            row = hit[0]
+            for i in range(row.count()):
+                retire(row.itemAt(i).widget())
+
+
 class _OverlayModes:
-    def __init__(self, panel, host, views, raw_source_show=None):
+    def __init__(self, panel, host, views, raw_source_show=None, raw_source_hide=None):
         self.panel = panel
         self.host = host
         self.views = views
         self.source = panel.lyric_window
         self._raw_source_show = raw_source_show
-        self.cfg = overlay_mode_cfg()
+        self._raw_source_hide = raw_source_hide
+        raw = _load_raw_settings().get('overlay_mode') or {}
+        self.cfg = _overlay_mode_options(raw)
+        if not isinstance(raw, dict) or 'art_lyric_mode' not in raw:
+            check = getattr(panel, 'trans_check', None)
+            legacy = getattr(panel, '_ext_legacy_translation', False) or (check is not None and check.isChecked())
+            art = 'translation' if legacy else (
+                'bilingual' if getattr(panel, '_h95f5_bilingual_mode', '') == 'bilingual' else 'original')
+            self.cfg['art_lyric_mode'] = art
+            try:
+                self.cfg = save_overlay_mode_cfg(art_lyric_mode=art)
+            except Exception as exc:
+                log('艺术提词语言配置迁移失败', exc=exc)
+        self._art_projection = None
+        self._art_projection_index = -1
+        self._rebuilding_art = False
+        self._idle_probe = False
+        self._original_count = 0
+        _retire_language_controls(panel, host)
         self.surfaces = {}
         self.tray_actions = {}
         self.card = self.unlock = None
@@ -21881,7 +22061,7 @@ class _OverlayModes:
         self.heartbeat.setInterval(500)
         self.heartbeat.timeout.connect(_safe_slot(self._heartbeat))
         self.source._ext_overlay_modes = panel._ext_overlay_modes = self
-        self.apply(self.cfg)
+        self.apply(self.cfg, initial=True)
         try:
             self._controls()
             self._sync_controls()
@@ -21907,43 +22087,191 @@ class _OverlayModes:
     def suppresses_source(self):
         return bool(self.surfaces) and not self.source_enabled()
 
-    def _art_lyric_mode(self):
-        return 'bilingual' if getattr(self.panel, '_h95f5_bilingual_mode', 'original') == 'bilingual' else 'original'
+    def _sync_language(self):
+        # Qt proxies are mirrors only. In particular 'translation' is NOT a host search mode.
+        panel, w = self.panel, self.source
+        bilingual = _art_bilingual_allowed(w)
+        mode = 'bilingual' if bilingual else 'original'
+        panel._h95f5_bilingual_mode = panel._h95f5_applied_mode = w._h95f5_bilingual_mode = mode
+        combo = getattr(panel, 'h95f5_bilingual_combo', None)
+        if combo is not None:
+            blocked = combo.blockSignals(True)
+            try:
+                combo.setCurrentIndex(combo.findData(mode))
+            finally:
+                combo.blockSignals(blocked)
+        for name in _ART_LAYOUT_CONTROLS:
+            control = getattr(panel, name, None)
+            if control is not None:
+                control.setEnabled(bilingual)
 
-    def _set_art_lyric_mode(self, mode):
-        mode = 'bilingual' if mode == 'bilingual' else 'original'
-        setter = self.host.get('_h95f6_set_bilingual')
-        combo = getattr(self.panel, 'h95f5_bilingual_combo', None)
-        if callable(setter):
-            setter(self.panel, mode == 'bilingual', True)
-        elif combo is not None and hasattr(combo, 'findData'):
-            idx = combo.findData(mode)
-            if idx >= 0 and combo.currentIndex() != idx:
-                combo.setCurrentIndex(idx)
-            else:
-                self.panel._h95f5_bilingual_mode = mode
-                self.source._h95f5_bilingual_mode = mode
-                if hasattr(self.source, 'update'):
-                    self.source.update()
-        else:
-            self.panel._h95f5_bilingual_mode = mode
-            self.source._h95f5_bilingual_mode = mode
-            if hasattr(self.source, 'update'):
-                self.source.update()
-        if self.card is not None and hasattr(self.card, 'sync_art_mode'):
-            self.card.sync_art_mode(self._art_lyric_mode())
-        self._ensure_translation_fetch()
+    def _current_translation_track(self, track):
+        identity = str(track.get('identity') or '').strip()
+        if not identity:
+            return True
+        current = getattr(self.panel, '_loaded_track_key', '')
+        if not current:
+            identify = self.host.get('_h95f5_panel_identity_key')
+            if callable(identify):
+                current, song, _ = identify(self.panel)
+                if not song:
+                    current = ''
+            elif getattr(self.panel, '_loaded_song', '') and callable(getattr(self.panel, '_track_identity', None)):
+                current, _ = _current_track_identity(self.panel)
+        if not current:
+            current = (getattr(self.source, '_loaded_track_key', '')
+                       or getattr(self.source, '_h95f5_translation_identity', ''))
+        return not current or identity == str(current).strip()
 
-    def _on_host_art_lyric_changed(self, *_args):
-        if self.card is not None and hasattr(self.card, 'sync_art_mode'):
-            self.card.sync_art_mode(self._art_lyric_mode())
-        self._ensure_translation_fetch()
+    def _translation(self, index, original):
+        if not original or index < 0:
+            return ''
+        timeline = getattr(self.source, 'lyric_timeline', None) or ()
+        row = timeline[index] if index < len(timeline) else None
+        start = _as_int(row[0], None) if isinstance(row, (list, tuple)) and row else None
+        has_track = False
+        for owner in (self.source, self.panel):
+            track = getattr(owner, '_h95_unified_track', None)
+            if isinstance(track, dict):
+                has_track = True
+                if not self._current_translation_track(track):
+                    continue
+                text = _track_line_translation(track, index, original, start)
+                if text:
+                    return text
+        # Minimal test hosts have no provider track. Never change the art renderer's mode.
+        if not has_track and '_h95f5_panel_identity_key' not in self.host:
+            lookup = self.host.get('_h95f5_translation_for_line')
+            if callable(lookup):
+                try:
+                    text = str(lookup(self.source, index) or '').strip()
+                    if text and text.casefold() != original.casefold():
+                        return text
+                except Exception:
+                    pass
+        return ''
+
+    def _is_art_translated_row(self, window, line_index=None):
+        if (self.closed or window is not self.source or not self._art_projection
+                or not self.source_enabled() or self.cfg['art_lyric_mode'] != 'translation'):
+            return False
+        index = getattr(window, 'displayed_line_index', -1)
+        return (index == self._art_projection_index and (line_index is None or line_index == index)
+                and getattr(window, 'full_text', '') == self._art_projection)
+
+    def _set_art_text(self, index, original, translated):
+        w = self.source
+        self._art_projection = translated or None
+        self._art_projection_index = index if translated else -1
+        w.full_text = target = translated or original
+        w._h51_line_style_token = w._active_glyph_cache_key = None
+        w._h95f10f10_render_plan = w._h95f10f10_translation_layout_cache = None
+        w._active_glyph_cache_paths = []
+        w._active_glyph_cache_advances = []
+        w._active_glyph_cache_bounds = []
+        w._active_glyph_cache_elements = 0
+        w._placement_metric_cache = {}
+        w._flow_fade_ranges = []
+        w._flow_motion_ranges = []
+        w._flow_fade_start = w._flow_fade_end = w.partial_char_index = -1
+        w._flow_fade_alpha = w.partial_char_alpha = 1.
+        w._precision_handoff_visible_floor = None
+        w._audio_emphasis_latched_scales = [1.] * len(target)
+        w._audio_emphasis_target_scales = [1.] * len(target)
+        w._audio_emphasis_candidate_index = w._audio_emphasis_last_latched_index = -1
+
+    def _project_art_before_layout(self):
+        if self._rebuilding_art or self.closed:
+            return
+        w = self.source
+        index = _as_int(getattr(w, 'displayed_line_index', -1), -1)
+        original = _timeline_text(getattr(w, 'lyric_timeline', None) or (), index)
+        if not original or getattr(w, 'full_text', '') != original:
+            return
+        self._art_projection = None
+        self._art_projection_index = -1
+        if self.source_enabled() and self.cfg['art_lyric_mode'] == 'translation':
+            translated = self._translation(index, original)
+            if translated:
+                self._original_count = 0
+                self._set_art_text(index, original, translated)
+
+    def _refresh_art(self, force=False, restore=False):
+        """Rebuild only on a mid-line mode change, handoff or late translation."""
+        w = self.source
+        if self._rebuilding_art or (not force and not restore and self._is_art_translated_row(w)):
+            return
+        index = _as_int(getattr(w, 'displayed_line_index', -1), -1)
+        timeline = getattr(w, 'lyric_timeline', None) or ()
+        original = _timeline_text(timeline, index)
+        current = getattr(w, 'full_text', '')
+        if force:
+            w._h95f10f7_translation_timeline_cache = None
+            w._h95f10f10_render_plan = w._h95f10f10_translation_layout_cache = None
+            if not _art_bilingual_allowed(w):
+                for key in ('history_lines', 'fading_lines'):
+                    for row in getattr(w, key, None) or ():
+                        if getattr(row, '_h95f5_translation', ''):
+                            row._h95f5_translation = ''
+        # Do not resurrect a retired line, manual text, idle gap or new song intro.
+        if not original or not current or (current != original and (
+                index != self._art_projection_index or current != self._art_projection)):
+            self._art_projection = None
+            self._art_projection_index = -1
+            if force:
+                w.update()
+            return
+        translated = ''
+        if not restore and self.source_enabled() and self.cfg['art_lyric_mode'] == 'translation':
+            translated = self._translation(index, original)
+        target = translated or original
+        if current != target:
+            if current == original:
+                self._original_count = _as_int(getattr(w, 'char_index', 0))
+            reflow = (getattr(w, '_ext_screen_force_wrap', False)
+                      or abs(len(current) - len(target)) >= max(3, min(len(current), len(target)) * .3))
+            self._rebuilding_art = True
+            try:
+                self._set_art_text(index, original, translated)
+                prepare = self.host.get('_h51_prepare_line_typography')
+                if callable(prepare):
+                    prepare(w)
+                init = getattr(w, 'init_char_shakes', None)
+                if callable(init):
+                    init()
+                inject_char_scales(w)
+                calc = getattr(w, '_calc_char_speed', None)
+                if callable(calc):
+                    w._active_char_speed = calc(index, target)
+                reveal = getattr(w, '_apply_visual_reveal_state', None)
+                pos = getattr(w, '_last_position_ms', None)
+                if callable(reveal) and pos is not None:
+                    reveal(index, pos, getattr(w, '_active_char_speed', 180))
+                else:
+                    w.char_index = min(len(target), max(0, self._original_count))
+                place = getattr(w, '_place_randomly_safe', None)
+                if reflow and callable(place):
+                    place()
+                else:
+                    _screen_guard_correct_active(w)
+            finally:
+                self._rebuilding_art = False
+        elif not translated:
+            self._art_projection = None
+            self._art_projection_index = -1
+        if current != target or force:
+            reconcile = self.host.get('_h95f5_reconcile_active_group')
+            if _art_bilingual_allowed(w) and callable(reconcile):
+                reconcile(w)
+            w.update()
 
     def _track_has_translations(self):
         for owner in (self.source, self.panel):
             track = getattr(owner, '_h95_unified_track', None)
-            lines = track.get('lines') if isinstance(track, dict) else None
-            if isinstance(lines, list) and any(
+            if not isinstance(track, dict) or not self._current_translation_track(track):
+                continue
+            lines = track.get('lines')
+            if isinstance(lines, (list, tuple)) and any(
                 isinstance(r, dict) and str(r.get('translation') or '').strip()
                 for r in lines
             ):
@@ -21978,20 +22306,11 @@ class _OverlayModes:
             self.card = self.views.ModeCard(
                 self.cfg,
                 height_provider=self._live_surface_height,
-                art_mode_getter=self._art_lyric_mode,
+                art_layout_controls=tuple(getattr(self.panel, k, None) for k in _ART_LAYOUT_CONTROLS),
             )
             self.card.changed.connect(_safe_slot(self.change))
-            self.card.art_lyric_changed.connect(_safe_slot(self._set_art_lyric_mode))
             layout.insertWidget(index, self.card)
             self.panel._ext_overlay_mode_card = self.card
-        if not getattr(self, '_art_signals_bound', False):
-            self._art_signals_bound = True
-            combo = getattr(self.panel, 'h95f5_bilingual_combo', None)
-            if combo is not None and hasattr(combo, 'currentIndexChanged'):
-                combo.currentIndexChanged.connect(_safe_slot(self._on_host_art_lyric_changed))
-            chk = getattr(self.panel, 'h95f6_bilingual_check', None)
-            if chk is not None and hasattr(chk, 'toggled'):
-                chk.toggled.connect(_safe_slot(self._on_host_art_lyric_changed))
         menu = getattr(self.panel, 'tray_menu', None)
         tray = getattr(self.panel, 'tray_icon', None)
         if tray is not None and callable(getattr(tray, 'setToolTip', None)):
@@ -22141,8 +22460,6 @@ class _OverlayModes:
     def _sync_controls(self):
         if self.card is not None:
             self.card.sync(self.cfg)
-            if hasattr(self.card, 'sync_art_mode'):
-                self.card.sync_art_mode(self._art_lyric_mode())
         self._sync_tray_menu()
 
     def _hide_surface(self, view):
@@ -22154,13 +22471,25 @@ class _OverlayModes:
             _pause_remove_topmost(view)
             view.hide()
 
-    def apply(self, cfg):
+    def apply(self, cfg, initial=False):
         if self.closed:
             return
-        old_enabled = set(self.cfg.get('enabled_modes') or [self.cfg.get('mode', 'teleprompter')])
+        old = {} if initial else self.cfg
+        old_enabled = set(old.get('enabled_modes') or ([old['mode']] if old else []))
         new_enabled = set(cfg.get('enabled_modes') or [cfg.get('mode', 'teleprompter')])
-        switching = old_enabled != new_enabled or cfg['mode'] != self.cfg['mode']
+        toggled = old_enabled ^ new_enabled
+        changed = {key for key in cfg if cfg[key] != old.get(key)}
         self.cfg = cfg
+        if (not initial and 'art_lyric_mode' in changed
+                and 'translation' in (old.get('art_lyric_mode'), cfg['art_lyric_mode'])):
+            # Projected text is baked into the primary glyphs of these art snapshots.
+            for key in ('history_lines', 'fading_lines'):
+                rows = getattr(self.source, key, None)
+                if rows is not None:
+                    rows.clear()
+        if initial or 'teleprompter' in toggled or 'art_lyric_mode' in changed:
+            self._sync_language()
+            self._refresh_art(force=not initial or cfg['art_lyric_mode'] == 'translation')
         self._sync_controls()
 
         # Destroy compact surfaces that were unchecked.
@@ -22172,14 +22501,22 @@ class _OverlayModes:
                 view.deleteLater()
 
         # Hide art source ONLY when teleprompter is not enabled and at least one compact surface is active.
-        if 'teleprompter' not in new_enabled and self.source.isVisible():
+        if (initial or 'teleprompter' in toggled) and not self.source_enabled() and self.source.isVisible():
             _pause_remove_topmost(self.source)
-            self.source.hide()
+            if self._raw_source_hide is not None:
+                self._raw_source_hide(self.source)
+            else:
+                self.source.hide()
 
+        targets = new_enabled - old_enabled
+        if initial and self.source.isVisible():
+            targets.discard('teleprompter')
         point = self.panel.frameGeometry().center() if hasattr(self.panel, 'frameGeometry') else None
-        for name in ('desktop_bar', 'dynamic_island'):
+        for name, prefix in (('desktop_bar', 'bar_'), ('dynamic_island', 'island_')):
             if name in new_enabled:
                 view = self.surfaces.get(name)
+                if view is not None and not any(key.startswith(prefix) for key in changed):
+                    continue
                 if view is None:
                     cls = self.views.DesktopBarWindow if name == 'desktop_bar' else self.views.DynamicIslandWindow
                     view = cls()
@@ -22193,13 +22530,16 @@ class _OverlayModes:
                     view._ext_pause_guard = getattr(self.panel, '_ext_pause_guard', None)
                     self.surfaces[name] = view
                 view.configure(cfg, point)
+                self.last_keys.pop(name, None)
+                targets.add(name)
 
-        if switching:
+        if toggled:
             self.wanted = bool(getattr(self.panel, '_is_started', False))
-        self.last_keys.clear()
-        self._ensure_translation_fetch()
-        if self.wanted and (switching or self.surfaces):
-            self.show()
+        if any(name in new_enabled and (name in toggled or key in changed)
+               and cfg[key] in ('translation', 'bilingual') for name, key in _SURFACE_LYRIC_KEYS.items()):
+            self._ensure_translation_fetch()
+        if self.wanted and targets:
+            self.show(targets=targets)
         self._sync_heartbeat()
 
     def _sync_heartbeat(self):
@@ -22296,7 +22636,7 @@ class _OverlayModes:
         if self.closed or not self.wanted or self.empty_pause_hidden or window is None:
             return
         self.next_meta = 0.
-        self.frame(force=True)
+        self.frame(force=True, targets={'dynamic_island'})
         window.setAttribute(_qt()['Qt'].WA_ShowWithoutActivating, True)
         if not window.isVisible():
             window.show()
@@ -22354,7 +22694,7 @@ class _OverlayModes:
                 _SPLAYER_TOPMOST_COOLDOWN.pop(int(window.winId()), None)
                 topmost(window, reason)
 
-    def show(self, reason='overlay-mode'):
+    def show(self, reason='overlay-mode', targets=None):
         if self.closed or getattr(self.panel, '_quitting', False):
             return
         self.wanted = True
@@ -22364,11 +22704,11 @@ class _OverlayModes:
         capture = getattr(self.panel, '_ext_screenshot_guard', None)
         if capture is not None and capture.defer_show():
             return
-        if self.surfaces:
+        if self.surfaces and (targets is None or targets.intersection(self.surfaces)):
             self.next_meta = 0.
-            self.frame(force=True)
+            self.frame(force=True, targets=targets)
         # Show art teleprompter FIRST so compact surfaces stack above the full-screen transparent window.
-        if self.source_enabled():
+        if self.source_enabled() and (targets is None or 'teleprompter' in targets):
             if not self.source.isVisible():
                 raw_show = getattr(self, '_raw_source_show', None)
                 if callable(raw_show):
@@ -22386,7 +22726,7 @@ class _OverlayModes:
                     topmost(self.source, reason)
         for name in ('desktop_bar', 'dynamic_island'):
             view = self.surfaces.get(name)
-            if view is not None:
+            if view is not None and (targets is None or name in targets):
                 self._present_window(view, reason, capture)
         self._sync_tray_menu()
 
@@ -22416,24 +22756,29 @@ class _OverlayModes:
             if view.isVisible():
                 view.set_fade(alpha)
 
-    def frame(self, force=False):
+    def frame(self, force=False, targets=None):
         try:
-            self._sample(force)
+            if (not self.closed and targets is None and self.source_enabled()
+                    and (self._art_projection or self.cfg['art_lyric_mode'] == 'translation')):
+                self._refresh_art()
+            self._sample(force, targets)
         except Exception as exc:
             if not getattr(self, '_sample_failed', False):
                 self._sample_failed = True
                 log('紧凑歌词快照读取失败', exc=exc)
 
-    def _sample(self, force):
+    def _sample(self, force, targets=None):
         if not self.surfaces or self.closed or not self.wanted:
             return
-        active = [(name, view) for name, view in self.surfaces.items() if force or view.isVisible()]
+        active = [(name, view) for name, view in self.surfaces.items()
+                  if (targets is None or name in targets) and (force or view.isVisible())]
         if not active:
             return
         now = time.monotonic()
         if not force and now - self.last_sample < .015:
             return
-        self.last_sample = now
+        if targets is None:
+            self.last_sample = now
         w = self.source
         if now >= self.next_meta:
             self._read_meta()
@@ -22456,25 +22801,16 @@ class _OverlayModes:
         artist = live_artist if (stale_track or live_artist) else loaded_artist
         timeline = () if stale_track else (getattr(w, 'lyric_timeline', None) or ())
         index = -1 if stale_track else _as_int(getattr(w, 'displayed_line_index', -1), -1)
-        text = '' if stale_track else str(getattr(w, 'full_text', '') or '')
-        next_line = ''
-        if not stale_track and 0 <= index + 1 < len(timeline):
-            row = timeline[index + 1]
-            if isinstance(row, (tuple, list)) and len(row) > 1:
-                next_line = str(row[1] or '')
-        lookup = self.host.get('_h95f5_translation_for_line')
+        if 0 <= index < len(timeline):
+            text = _timeline_text(timeline, index)
+        else:
+            text = '' if stale_track else str(getattr(w, 'full_text', '') or '')
+        next_line = _timeline_text(timeline, index + 1)
         raw_trans = ''
         next_raw_trans = ''
-        if not stale_track:
-            track = getattr(w, '_h95_unified_track', None) or getattr(self.panel, '_h95_unified_track', None)
-            if isinstance(track, dict):
-                raw_trans = _track_line_translation(track, index, text)
-                next_raw_trans = _track_line_translation(track, index + 1, next_line)
-            if text and not raw_trans and callable(lookup) and getattr(w, '_h95f5_bilingual_mode', 'bilingual') == 'bilingual':
-                try:
-                    raw_trans = str(lookup(w, index) or '').strip()
-                except Exception:
-                    pass
+        if not stale_track and any(self.cfg[_SURFACE_LYRIC_KEYS[name]] != 'original' for name, _ in active):
+            raw_trans = self._translation(index, text)
+            next_raw_trans = self._translation(index + 1, next_line)
         ambient = getattr(self.panel, 'h79_hero_ambient', None)
         cover = getattr(ambient, '_h87_cover', None)
         if stale_track and cover is not None:
@@ -22500,7 +22836,8 @@ class _OverlayModes:
         else:
             status = self.playback or meta_status
         playing = status not in ('paused', 'stopped')
-        count = 0 if stale_track else min(len(text), max(0, _as_int(getattr(w, 'char_index', 0))))
+        raw_count = self._original_count if self._art_projection else getattr(w, 'char_index', 0)
+        count = 0 if stale_track else min(len(text), max(0, _as_int(raw_count)))
         base_progress = 1. if stale_track else (count / len(text) if text else 1.)
         precise = False
         timed_progress = None
@@ -22519,7 +22856,7 @@ class _OverlayModes:
         stroke_w = max(1, min(6, _as_int(getattr(w, 'stroke_width', 3), 3)))
         for name, view in active:
             island = name == 'dynamic_island'
-            lm = self.cfg.get('island_lyric_mode' if island else 'bar_lyric_mode', 'bilingual')
+            lm = self.cfg[_SURFACE_LYRIC_KEYS[name]]
             if lm == 'original':
                 shown_text = text or title
                 translation = ''
@@ -22554,6 +22891,136 @@ class _OverlayModes:
             self.last_keys[name] = key
 
 
+def _surface_main_text(panel):
+    editor = getattr(panel, 'text_input', None)
+    return str(editor.toPlainText() or '') if editor is not None else ''
+
+
+def _surface_main_digest(main):
+    return hashlib.sha256(main.encode('utf-8')).hexdigest()
+
+
+def _same_translation_main(main, found):
+    """Allow alternate word clocks only when every line and its start still agree."""
+    def signature(value):
+        text = str(value or '').lstrip('\ufeff')
+        # The LRC reader skips metadata, including offsets and recording credits.
+        metadata = {}
+        for key, raw in re.findall(r'(?im)^[ \t]*\[(ti|ar|al|offset)\s*:\s*([^\]\r\n]*)\]', text):
+            key = key.lower()
+            if key == 'offset':
+                metadata[key] = int(raw.strip())
+            else:
+                metadata[key] = _translation_line_key(raw)
+        offset = metadata.pop('offset', 0)
+        rows = []
+        for ms, _, body in _splayer_lrc_entries(text):
+            if ms is None:
+                return None
+            normalized = _translation_line_key(body)
+            rows.append((ms + offset, normalized or body.strip()))
+        return (metadata, rows) if rows else None
+
+    try:
+        reference = signature(main)
+        return reference is not None and reference == signature(found)
+    except (ValueError, OverflowError):
+        return False
+
+
+def _schedule_surface_translation(panel, host, force=False):
+    """Reuse the host's identity and delivery checks, never its trans-only search worker."""
+    identity, song, artist = host['_h95f5_panel_identity_key'](panel)
+    bridge = getattr(panel, '_h95f5_translation_bridge', None)
+    if not identity or not song or bridge is None:
+        return False
+    engine = host['LyricSearchEngine']
+    meta = getattr(panel, '_active_lyric_provider_meta', None) or {}
+    source = meta.get('lyric_payload_source') or getattr(panel, '_loaded_source', '')
+    if source not in ('网易云', 'QQ音乐', '酷狗'):
+        source = '网易云'
+    duration = _as_int(getattr(panel.lyric_window, 'song_duration', 0))
+    if not duration:
+        try:
+            duration = _as_int(panel.media_sync.snapshot_clock().get('duration_ms'))
+        except Exception:
+            duration = 0
+    main = _surface_main_text(panel)
+    if not main.strip():
+        return False  # The host skips hash validation for an empty main.
+    main_digest = _surface_main_digest(main)
+    paired = engine._cached_bilingual_pair_translation(song, artist, source, duration, main)
+    generation = _as_int(getattr(panel, '_h95f5_translation_generation', 0))
+    ticket = (identity, generation, source, main_digest)
+    if not force:
+        if (getattr(panel, '_ext_pair_ticket', None) == ticket
+                and getattr(panel, '_h95f5_translation_inflight', '') == identity):
+            return True
+        cached = host.get('_h95f5_apply_cached_translation')
+        entry = (getattr(panel, '_h95f5_translation_cache', None) or {}).get(identity) or {}
+        if (entry.get('_ext_main_digest') == main_digest and (not paired or paired == entry.get('lyric'))
+                and callable(cached) and cached(panel)):
+            return True
+    generation += 1
+    panel._h95f5_translation_generation = generation
+    panel._ext_pair_ticket = (identity, generation, source, main_digest)
+    panel._h95f5_translation_inflight = identity
+    precise = _panel_search_context(panel)[2]
+
+    def deliver(lyric, matched_source, error=''):
+        bridge.result.emit(dict(generation=generation, identity=identity, song=song, artist=artist,
+                                source=matched_source, duration=duration, lyric=lyric or '', error=error,
+                                _ext_main_digest=main_digest))
+
+    if paired:
+        deliver(paired, source)
+        return True
+
+    def worker():
+        def cancelled():
+            return panel._h95f5_translation_generation != generation or getattr(panel, '_quitting', False)
+
+        lyric = error = ''
+        matched_source = source
+        try:
+            engine._set_cancel_check(cancelled)
+            # A persisted main LRC may predate the pair cache. Only take the sidecar
+            # from the validated pair; never assign the returned main to text_input.
+            # A main-only L1 hit or a provider-locked mixed probe cannot populate the pair cache.
+            search = host.get('_EXT_ORIGINAL_SEARCH') or engine.search
+            found, ms = search(song, artist, source=source, trans_only=False,
+                               provider_duration_ms=duration, prefer_precise=precise,
+                               require_translation_pair=True)
+            def lookup(reference):
+                for provider in dict.fromkeys((source, '网易云', 'QQ音乐', '酷狗')):
+                    if cancelled():
+                        break
+                    translation = engine._cached_bilingual_pair_translation(
+                        song, artist, provider, duration or ms, reference)
+                    if translation:
+                        return translation, provider
+                return '', source
+
+            # Exhaust exact matches across providers before considering a different encoding.
+            lyric, matched_source = lookup(main)
+            if (not lyric and not cancelled() and found and found != main
+                    and _same_translation_main(main, found)):
+                lyric, matched_source = lookup(found)
+        except Exception as exc:
+            error = str(exc)
+            log('双轨歌词补取失败', exc=exc)
+        finally:
+            engine._set_cancel_check(None)
+        if not cancelled():
+            try:
+                deliver(lyric, matched_source, error)
+            except RuntimeError:
+                pass  # The Qt bridge was destroyed while the provider was responding.
+
+    threading.Thread(target=worker, name=f'LimbusLyric-Pair-{generation}', daemon=True).start()
+    return True
+
+
 def _patch_overlay_modes(module_globals):
     panel_cls = module_globals.get('ControlPanel')
     window_cls = module_globals.get('LyricWindow')
@@ -22570,11 +23037,88 @@ def _patch_overlay_modes(module_globals):
     show, hide, shown = window_cls.show, window_cls.hide, window_cls.showEvent
     stop = getattr(panel_cls, 'stop', None)
 
+    # The frozen build reads load_all_config() directly in __init__. Capture the old
+    # setting before the checkbox can disable precision or request a replacement track.
+    loading = threading.local()
+
+    def cleaned_config(data):
+        if not isinstance(data, dict):
+            return data
+        settings = data.get('settings', data)
+        if not isinstance(settings, dict) or not (settings.get('trans_only') or settings.get('translation_only')):
+            return data
+        loading.translation = True
+        clean = dict(settings, trans_only=False, translation_only=False)
+        return dict(data, settings=clean) if 'settings' in data else clean
+
+    def config_reader(read):
+        @functools.wraps(read)
+        def load(*args, **kwargs):
+            return cleaned_config(read(*args, **kwargs))
+        return load
+
+    for key in ('load_all_config', 'load_config'):
+        reader = module_globals.get(key)
+        if callable(reader):
+            module_globals[key] = config_reader(reader)
+
+    def sync_language(panel, *_args):
+        modes = getattr(panel, '_ext_overlay_modes', None)
+        if modes is not None:
+            _retire_language_controls(panel, module_globals)
+            modes._sync_language()
+
+    def translation_only_changed(panel, state):
+        check = getattr(panel, 'trans_check', None)
+        if check is not None and check.isChecked():
+            if getattr(panel, '_ext_overlay_modes', None) is None:
+                loading.translation = True
+            blocked = check.blockSignals(True)
+            try:
+                check.setChecked(False)
+            finally:
+                check.blockSignals(blocked)
+        sync_language(panel)
+
+    panel_cls._on_translation_only_changed = translation_only_changed
+    for key in ('_h95f6_sync_language_controls', '_h95f7_sync_language_controls'):
+        if key in module_globals:
+            module_globals[key] = sync_language
+
+    apply_settings = module_globals.get('_h95f5_apply_panel_settings')
+    if callable(apply_settings):
+        @functools.wraps(apply_settings)
+        def apply_layout(panel, *args, **kwargs):
+            # Scale/region changes still use the frozen settings writer, but its
+            # hidden combo must never override the per-surface selection.
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes._sync_language()
+            return apply_settings(panel, *args, **kwargs)
+        module_globals['_h95f5_apply_panel_settings'] = apply_layout
+
+    def guard_config(method):
+        @functools.wraps(method)
+        def guarded(panel, *args, **kwargs):
+            args = tuple(cleaned_config(arg) for arg in args)
+            kwargs = {key: cleaned_config(value) for key, value in kwargs.items()}
+            result = method(panel, *args, **kwargs)
+            sync_language(panel)
+            return cleaned_config(result)
+        return guarded
+
+    for key in ('load_config', '_load_config', '_apply_config', '_on_lyric_source_changed'):
+        method = getattr(panel_cls, key, None)
+        if callable(method):
+            setattr(panel_cls, key, guard_config(method))
+
     @functools.wraps(init)
     def panel_init(panel, *args, **kwargs):
+        loading.translation = False
         init(panel, *args, **kwargs)
+        panel._ext_legacy_translation = loading.translation
         try:
-            modes = _OverlayModes(panel, module_globals, views, raw_source_show=show)
+            modes = _OverlayModes(panel, module_globals, views, raw_source_show=show, raw_source_hide=hide)
             panel.destroyed.connect(_safe_slot(modes.shutdown))
             # Manual text without a timeline uses only the host's character timer.
             timer = getattr(panel.lyric_window, 'char_timer', None)
@@ -22582,6 +23126,65 @@ def _patch_overlay_modes(module_globals):
                 timer.timeout.connect(_safe_slot(modes.manual_frame))
         except Exception as exc:
             log('歌词呈现形态初始化失败', exc=exc)
+
+    def refresh_after(method, upgrading):
+        @functools.wraps(method)
+        def refresh(window, *args, **kwargs):
+            modes = getattr(window, '_ext_overlay_modes', None)
+            if modes is None or modes.closed:
+                return method(window, *args, **kwargs)
+            # The precision handoff compares the visible text with the new timeline.
+            if upgrading and modes._art_projection:
+                modes._refresh_art(restore=True)
+            try:
+                return method(window, *args, **kwargs)
+            finally:
+                modes.frame(force=upgrading)
+        return refresh
+
+    for key in ('check_lyric_time', 'start_lyric', 'upgrade_lyric_timeline_preserve_visual'):
+        method = getattr(window_cls, key, None)
+        if callable(method):
+            setattr(window_cls, key, refresh_after(method, key == 'upgrade_lyric_timeline_preserve_visual'))
+
+    shakes = getattr(window_cls, 'init_char_shakes', None)
+    if callable(shakes):
+        @functools.wraps(shakes)
+        def init_shakes(window, *args, **kwargs):
+            modes = getattr(window, '_ext_overlay_modes', None)
+            if modes is not None:
+                modes._project_art_before_layout()
+            return shakes(window, *args, **kwargs)
+        window_cls.init_char_shakes = init_shakes
+
+    def original_events(method):
+        @functools.wraps(method)
+        def events(window, line_index, *args, **kwargs):
+            modes = getattr(window, '_ext_overlay_modes', None)
+            if modes is not None and not modes._idle_probe and modes._is_art_translated_row(window, line_index):
+                return None
+            return method(window, line_index, *args, **kwargs)
+        return events
+
+    for key in ('_precise_reveal_events', '_rhythm_fallback_events'):
+        method = getattr(window_cls, key, None)
+        if callable(method):
+            setattr(window_cls, key, original_events(method))
+
+    deadline = getattr(window_cls, '_provider_idle_release_deadline', None)
+    if callable(deadline):
+        @functools.wraps(deadline)
+        def idle_deadline(window, *args, **kwargs):
+            modes = getattr(window, '_ext_overlay_modes', None)
+            if modes is None:
+                return deadline(window, *args, **kwargs)
+            previous = modes._idle_probe
+            modes._idle_probe = True
+            try:
+                return deadline(window, *args, **kwargs)
+            finally:
+                modes._idle_probe = previous
+        window_cls._provider_idle_release_deadline = idle_deadline
 
     @functools.wraps(show)
     def show_window(window, *args, **kwargs):
@@ -22646,6 +23249,8 @@ def _patch_overlay_modes(module_globals):
         def schedule_translation_fetch(panel, force=False):
             if not _any_surface_needs_translation(panel):
                 return False
+            if '_h95f5_panel_identity_key' in module_globals and 'LyricSearchEngine' in module_globals:
+                return _schedule_surface_translation(panel, module_globals, force)
             old_mode = getattr(panel, '_h95f5_bilingual_mode', 'original')
             if old_mode == 'bilingual':
                 return orig_fetch(panel, force=force)
@@ -22655,18 +23260,63 @@ def _patch_overlay_modes(module_globals):
             finally:
                 panel._h95f5_bilingual_mode = old_mode
         module_globals['_h95f5_schedule_translation_fetch'] = schedule_translation_fetch
-    orig_trans_result = module_globals.get('_h95f5_translation_result')
-    if callable(orig_trans_result):
-        @functools.wraps(orig_trans_result)
-        def translation_result_wrap(panel, payload):
-            ok = orig_trans_result(panel, payload)
-            if ok:
-                modes = getattr(panel, '_ext_overlay_modes', None)
-                if modes is not None and modes.surfaces:
-                    modes.last_keys.clear()
-                    modes.frame(force=True)
+    _guard_art_reconcile(module_globals)
+
+    def wrap_delivery(deliver, *, cached):
+        @functools.wraps(deliver)
+        def translation_result_wrap(panel, *args, **kwargs):
+            payload = args[0] if args else kwargs.get('payload')
+            digest = payload.get('_ext_main_digest') if isinstance(payload, dict) else None
+            if digest is not None and digest != _surface_main_digest(_surface_main_text(panel)):
+                # Do not clear a newer request for the same song.
+                if (payload.get('generation') == getattr(panel, '_h95f5_translation_generation', None)
+                        and payload.get('identity') == getattr(panel, '_h95f5_translation_inflight', None)):
+                    panel._h95f5_translation_inflight = ''
+                    panel._ext_pair_ticket = None
+                return False
+            modes = getattr(panel, '_ext_overlay_modes', None)
+            if modes is None or modes.closed:
+                return deliver(panel, *args, **kwargs)
+            # The frozen host can also replay its identity-only cache directly on track load.
+            if cached and callable(module_globals.get('_h95f5_panel_identity_key')):
+                identity, _, _ = module_globals['_h95f5_panel_identity_key'](panel)
+                entry = (getattr(panel, '_h95f5_translation_cache', None) or {}).get(identity)
+                if entry and entry.get('_ext_main_digest') != _surface_main_digest(_surface_main_text(panel)):
+                    return False
+            w = modes.source
+            if _art_bilingual_allowed(w):
+                w._h95f10f7_translation_timeline_cache = None
+                ok = deliver(panel, *args, **kwargs)
+            else:
+                # H95F5 calls window.update() unconditionally after writing both tracks.
+                # Suppress just that synchronous repaint, preserving the Qt class method.
+                missing = object()
+                previous = vars(w).get('update', missing)
+                w.update = lambda *a, **kw: None
+                try:
+                    ok = deliver(panel, *args, **kwargs)
+                finally:
+                    if previous is missing:
+                        del w.update
+                    else:
+                        w.update = previous
+            if ok and not modes.closed:
+                if digest is not None:
+                    entry = (getattr(panel, '_h95f5_translation_cache', None) or {}).get(payload.get('identity'))
+                    if isinstance(entry, dict):
+                        entry['_ext_main_digest'] = digest
+                if modes.source_enabled() and modes.cfg['art_lyric_mode'] == 'translation':
+                    modes._refresh_art(force=True)
+                targets = {name for name in modes.surfaces
+                           if modes.cfg[_SURFACE_LYRIC_KEYS[name]] in ('translation', 'bilingual')}
+                if targets:
+                    modes.frame(force=True, targets=targets)
             return ok
-        module_globals['_h95f5_translation_result'] = translation_result_wrap
+        return translation_result_wrap
+
+    for key in ('_h95f5_translation_result', '_h95f5_apply_cached_translation'):
+        if callable(module_globals.get(key)):
+            module_globals[key] = wrap_delivery(module_globals[key], cached=key == '_h95f5_apply_cached_translation')
     record_loaded = getattr(panel_cls, '_record_loaded_track', None)
     if callable(record_loaded):
         @functools.wraps(record_loaded)
@@ -23181,9 +23831,7 @@ def _patch_pause_overlay_release(module_globals):
             if guard is not None:
                 guard.after_frame(window)
             if modes is not None and modes.surfaces:
-                if name == 'check_lyric_time':
-                    modes.frame()
-                elif window.fading_lines and (getattr(window, '_stale_hidden', False) or
+                if name == 'update_fading' and window.fading_lines and (getattr(window, '_stale_hidden', False) or
                                               getattr(window, '_track_card_hidden', False)):
                     modes.fade_frame(window.fading_lines[-1])
             return result
@@ -23587,17 +24235,17 @@ def _patch_screenshot_auto_hide(module_globals):
     return True
 
 
-PROJECT_RELEASE_VERSION = '2.1.0'
+PROJECT_RELEASE_VERSION = '2.1.1'
 PROJECT_RELEASE_ANNOUNCEMENT = dict(
     version=PROJECT_RELEASE_VERSION,
-    badge=f'v{PROJECT_RELEASE_VERSION} 重大更新公告',
-    title='无限歌词（原巴士提词器）',
-    subtitle='WuxianLyric · 三态歌词自由同开、托盘一键切换与全面动效重塑。原有配置与更新通道保持不变。',
+    badge=f'v{PROJECT_RELEASE_VERSION} 稳定性与体验修复公告',
+    title='无限歌词 v2.1.1 · 三态彻底隔离与渲染稳定性修复',
+    subtitle='近期版本迭代与细节修复较为频繁，给大家带来较多的更新提示敬请谅解。本次重点彻底隔离三种歌词形态，修复艺术提词渲染与双语匹配细节。',
     highlights=[
-        ('✦ 三态同开 & 托盘右键快捷开关', '艺术悬浮提词、传统桌面歌词与灵动岛歌词支持任意组合同时开启，右键系统托盘即可一键开关任意形态或快速解锁；每种形态都可独立设置「双语 / 仅正文 / 仅译文」。'),
-        ('● 顶部灵动岛歌词全面精修', '支持自由调节宽高（300–1600 px 宽、自定义高度）、字号与 4 套丝滑转场，支持默认鼠标移入自动隐藏避让、逐字流光扫色与专辑封面淡入切换。'),
-        ('▤ 传统桌面歌词重塑与智能换行', '居中缩放调宽不漂移、支持自定义高度与毛玻璃/柔光/纯字底板，超长歌词智能平衡换行零省略号，彻底根治切歌滞留与偶发退出。'),
-        ('⏸ 自定义暂停隐藏与无焦点唤醒', '在「同步与输出」可设 0–300 秒暂停超时（选 0 秒即暂停即隐），淡出自动释放全屏置顶、恢复播放不抢焦点，三态均支持截屏自动关词。'),
+        ('✦ 三态彻底互不影响', '艺术提词、传统桌面歌词与灵动岛不仅配置独立，主歌词选源、异步译文补取与窗口刷新也完全隔离；开启桌面歌词或灵动岛双语不再影响艺术提词正文与逐字时间轴。'),
+        ('🎨 艺术提词渲染与仅译文修复', '彻底修复冻结宿主 H95F5b 层绕过模式导致的双语重叠与错位，修复倾斜折行反向与左缘跳行，并清理切换「仅译文」后的历史行语言残留。'),
+        ('🔒 译文精准配对防串译', '后台补取译文新增正文 SHA-256 与规范化行/时间戳版本校验，杜绝 Live/翻唱或手动改词串译，修复 ±120ms 时间戳兜底误配。'),
+        ('🙏 近期更新较频繁，敬请谅解', '近期集中推进了品牌焕新、三态同开与大量实机反馈修复，版本更新比较频繁，给大家带来打扰敬请谅解；欢迎随时点击「提交反馈」交流建议。'),
     ],
 )
 PROJECT_COMMUNITY_MANIFEST_URL = 'https://aiwuxian.cc/app/plugins/community_manifest.json'

@@ -102,9 +102,13 @@ export function Notice() {
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
       <section className="glass card pc release-notice" id="latest-release">
         <h2><Megaphone />无限歌词（原巴士提词器）· 重大更新公告</h2>
-        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.20.0）与 Android v{androidFallback.version} 正式版均已上线</span>
+        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.20.1）与 Android v{androidFallback.version} 正式版均已上线</span>
+        <div className="advisory">
+          <CircleAlert />
+          <p><strong>更新致歉说明</strong>　近期集中完成了品牌焕新、多形态上线与实机反馈修复，更新版本比较频繁，给大家带来较多的更新提示敬请谅解！</p>
+        </div>
         <ul className="feature-list">
-          <li><Smartphone /><span>Android v{androidFallback.version}：新增挖孔屏灵动岛（自定义宽高、4 套丝滑动效与逐字防抖扫色）、经典桌面歌词长句零省略换行与锁定后双击解锁、三形态独立双语控制及 0–300 秒暂停自动隐藏。</span></li>
+          <li><Smartphone /><span>Android v{androidFallback.version}：根治桌面歌词贴底长短句回弹与动画末帧微闪，新增双击解锁手势隔离防误拖动，补齐横竖屏宽度重置与同曲 seek 体验优化，安装包名统一焕新为 WuxianLyric_*。</span></li>
           {latestPc.notes.map((note, i) => (
             <li key={i}><Check /><span>{note}</span></li>
           ))}
