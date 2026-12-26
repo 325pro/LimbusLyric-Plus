@@ -1,0 +1,486 @@
+name: Build & Test WuxianLyric Desktop
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'pc-extension/plugins/**'
+      - '.github/workflows/build-desktop.yml'
+  workflow_dispatch:
+    inputs:
+      strict_qt_abi:
+        description: 'Enforce strict Qt6 minor ABI match in the Fedora 41 native Wayland LayerShellQt6 bridge check'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  # Pin PySide6 across test & release jobs to avoid uncontrolled Qt ABI drift (P1-07)
+  PYSIDE6_VERSION: '6.8.3'
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'desktop/pyproject.toml'
+
+      - name: Install headless Qt6 system libraries (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
+
+      - name: Install Python dependencies (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e ".[dev]"
+
+      - name: Install Python dependencies (Windows + GSMTC media backend)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e ".[dev,windows]"
+
+      - name: Verify Windows GSMTC media backend import
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          python -c "from wuxian_lyric.platform.windows_media import _HAS_GSMTC; assert _HAS_GSMTC, 'Windows GSMTC media backend (winsdk/winrt) failed to import!'; print('Windows GSMTC media backend OK')"
+
+      - name: Syntax check all desktop Python modules
+        working-directory: desktop
+        run: |
+          python -m compileall -q wuxian_lyric
+
+      - name: Run pytest suite
+        working-directory: desktop
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "import pathlib, subprocess, sys; t = pathlib.Path('tests'); sys.exit(subprocess.call([sys.executable, '-m', 'pytest', '-v']) if t.is_dir() and any(t.rglob('test_*.py')) else 0)"
+
+  verify-linux-layershell-bridge:
+    name: Verify Native Wayland LayerShellQt6 Bridge (Fedora 41 / Qt 6.8)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:41
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install genuine Qt6 + LayerShellQt6 (>= 6.0) build dependencies
+        run: |
+          dnf install -y \
+            cmake gcc-c++ pkgconf-pkg-config binutils \
+            wayland-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtwayland-devel \
+            layer-shell-qt-devel \
+            python3 python3-pip
+
+      - name: Install pinned PySide6 runtime to verify exact Qt6 ABI match
+        run: |
+          python3 -m pip install --break-system-packages "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}"
+
+      - name: Compile & verify libwuxian_layershell.so against Qt6 LayerShellQt (>= 6.0)
+        env:
+          STRICT_ABI: ${{ (github.event_name != 'workflow_dispatch' || inputs.strict_qt_abi) && 'ON' || 'OFF' }}
+        run: |
+          QT_VER="$(python3 -c 'from PySide6.QtCore import qVersion; print(qVersion())')"
+          echo "Runtime PySide6 Qt version: ${QT_VER} (WUXIAN_STRICT_QT_ABI=${STRICT_ABI})"
+          cmake -S desktop/native/wayland_layershell \
+            -B build/layershell_f41 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWUXIAN_EXPECTED_QT_VERSION="${QT_VER}" \
+            -DWUXIAN_STRICT_QT_ABI="${STRICT_ABI}"
+          cmake --build build/layershell_f41 --parallel "$(nproc)"
+          SO_FILE="$(find build/layershell_f41 -maxdepth 2 -name 'libwuxian_layershell.so*' -type f | head -n 1)"
+          test -f "${SO_FILE}"
+          echo "Built native bridge: ${SO_FILE}"
+          # Confirm zero Qt5 linkage and verify exported C ABI symbols
+          if ldd "${SO_FILE}" | grep -iE 'libQt5|LayerShellQtInterface\.so\.5'; then
+            echo "ERROR: Native bridge unexpectedly linked against Qt5!" >&2
+            exit 1
+          fi
+          nm -D "${SO_FILE}" | grep -q 'wuxian_ls_protocol_active'
+          nm -D "${SO_FILE}" | grep -q 'wuxian_ls_set_margins'
+          nm -D "${SO_FILE}" | grep -q 'wuxian_ls_qt_version'
+          echo "Verified Qt6 LayerShellQt bridge ABI symbols and zero Qt5 linkage!"
+
+  build-linux-appimage:
+    # NOTE (P0-R1): Ubuntu 22.04 ships glibc 2.35 (broad distro compatibility) with Qt 6.2.4
+    # and ONLY Qt5 liblayershellqtinterface5 — NOT Qt6 LayerShellQt >= 6.0.
+    # Therefore this job intentionally builds the universal X11/standard-Wayland fallback
+    # AppImage (REQUIRE_LAYERSHELL=0) and NEVER installs Qt5 liblayershellqtinterface-dev.
+    # Native Qt6 LayerShellQt6 compilation & strict Qt 6.8 ABI verification run in
+    # `verify-linux-layershell-bridge` (Fedora 41).
+    name: Build Linux Universal AppImage (Ubuntu 22.04 Baseline)
+    needs: [test, verify-linux-layershell-bridge]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install AppImage build & runtime system libraries (Ubuntu 22.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libfuse2 file desktop-file-utils curl
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'desktop/pyproject.toml'
+
+      - name: Install pinned build & runtime Python packages
+        working-directory: desktop
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e .
+
+      - name: Build Linux AppImage (pinned appimagetool + SHA-256, universal fallback baseline)
+        env:
+          DOWNLOAD_APPIMAGETOOL: '1'
+          REQUIRE_LAYERSHELL: '0'
+        run: |
+          chmod +x desktop/packaging/linux/build_appimage.sh
+          bash desktop/packaging/linux/build_appimage.sh
+
+      - name: Verify SPlayer JS plugins & artwork assets bundled inside AppImage
+        run: |
+          APPIMG="$(ls desktop/dist/WuxianLyric-v*-x86_64.AppImage | head -n 1)"
+          test -f "${APPIMG}"
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "${VERIFY_DIR}"' EXIT
+          (cd "${VERIFY_DIR}" && APPIMAGE_EXTRACT_AND_RUN=1 "${GITHUB_WORKSPACE}/${APPIMG}" --appimage-extract >/dev/null)
+          find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-lyric-bridge.js' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-ai-assistant.js' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/default_cover.jpg' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/app_logo_256.png' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/xiaofen.ico' -size +0c | grep -q .
+          test -s "${VERIFY_DIR}/squashfs-root/wuxianlyric.png"
+          echo "Verified SPlayer JS plugins, original artwork assets, and AppImage icon inside ${APPIMG}"
+
+      - name: Upload Linux Universal AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WuxianLyric-Linux-x86_64-AppImage
+          path: |
+            desktop/dist/WuxianLyric-v*-x86_64.AppImage
+            desktop/dist/WuxianLyric-v*-x86_64.AppImage.sha256
+          if-no-files-found: error
+
+  build-linux-wayland-appimage:
+    # Native Wayland (zwlr_layer_shell_v1) AppImage built on Fedora 41 with Qt 6.8 + LayerShellQt6 >= 6.0.
+    # Bundles libwuxian_layershell.so, libLayerShellQtInterface.so.6, and Qt6 wayland-shell-integration/liblayer-shell.so.
+    name: Build Linux Native Wayland AppImage (Fedora 41 / Qt 6.8)
+    needs: [test, verify-linux-layershell-bridge]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:41
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt6, LayerShellQt6, Wayland & AppImage build dependencies
+        run: |
+          dnf install -y \
+            cmake gcc-c++ pkgconf-pkg-config binutils findutils \
+            wayland-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtwayland-devel \
+            layer-shell-qt-devel \
+            python3 python3-pip \
+            file desktop-file-utils curl fuse-libs
+
+      - name: Install pinned build & runtime Python packages
+        working-directory: desktop
+        run: |
+          python3 -m pip install --break-system-packages --upgrade pip
+          python3 -m pip install --break-system-packages pyinstaller "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e .
+
+      - name: Build Linux Native Wayland AppImage (REQUIRE_LAYERSHELL=1)
+        env:
+          DOWNLOAD_APPIMAGETOOL: '1'
+          REQUIRE_LAYERSHELL: '1'
+          APPIMAGE_VARIANT: 'wayland'
+          WUXIAN_STRICT_QT_ABI: ${{ (github.event_name != 'workflow_dispatch' || inputs.strict_qt_abi) && 'ON' || 'OFF' }}
+        run: |
+          chmod +x desktop/packaging/linux/build_appimage.sh
+          bash desktop/packaging/linux/build_appimage.sh
+
+      - name: Verify native Wayland bridge, LayerShellQt6, plugins & assets inside AppImage
+        run: |
+          APPIMG="$(ls desktop/dist/WuxianLyric-v*-wayland-x86_64.AppImage | head -n 1)"
+          test -f "${APPIMG}"
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "${VERIFY_DIR}"' EXIT
+          (cd "${VERIFY_DIR}" && APPIMAGE_EXTRACT_AND_RUN=1 "${GITHUB_WORKSPACE}/${APPIMG}" --appimage-extract >/dev/null)
+          test -s "${VERIFY_DIR}/squashfs-root/usr/lib/libwuxian_layershell.so"
+          test -s "${VERIFY_DIR}/squashfs-root/usr/lib/libLayerShellQtInterface.so.6"
+          test -s "${VERIFY_DIR}/squashfs-root/usr/lib/qt6/plugins/wayland-shell-integration/liblayer-shell.so"
+          if ldd "${VERIFY_DIR}/squashfs-root/usr/lib/libwuxian_layershell.so" | grep -iE 'libQt5|LayerShellQtInterface\.so\.5'; then
+            echo "ERROR: Bundled libwuxian_layershell.so linked against Qt5!" >&2
+            exit 1
+          fi
+          find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-lyric-bridge.js' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-ai-assistant.js' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/default_cover.jpg' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/app_logo_256.png' -size +0c | grep -q .
+          find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/xiaofen.ico' -size +0c | grep -q .
+          test -s "${VERIFY_DIR}/squashfs-root/wuxianlyric.png"
+          # Record the real host/binary minimum glibc version (e.g. 2.40 on Fedora 41) so older glibc
+          # distros (e.g. Ubuntu 24.04 glibc 2.39) safely stay on the universal AppImage.
+          python3 - "${VERIFY_DIR}/squashfs-root" > desktop/dist/wayland_min_glibc.txt <<'PY'
+          import pathlib, platform, re, subprocess, sys
+
+          root = pathlib.Path(sys.argv[1])
+          max_ver = (2, 40)
+          libc_name, libc_ver = platform.libc_ver()
+          if "glibc" in (libc_name or "").lower():
+              nums = tuple(int(x) for x in re.findall(r"\d+", libc_ver)[:2])
+              if len(nums) == 2:
+                  max_ver = nums
+          for rel in (
+              "usr/lib/libwuxian_layershell.so",
+              "usr/lib/libLayerShellQtInterface.so.6",
+              "usr/lib/qt6/plugins/wayland-shell-integration/liblayer-shell.so",
+          ):
+              target = root / rel
+              if target.is_file():
+                  out = subprocess.check_output(["readelf", "-V", str(target)], text=True, errors="ignore")
+                  for m in re.finditer(r"GLIBC_(\d+)\.(\d+)", out):
+                      v = (int(m.group(1)), int(m.group(2)))
+                      if v > max_ver:
+                          max_ver = v
+          print(f"{max_ver[0]}.{max_ver[1]}")
+          PY
+          echo "Verified native Wayland AppImage components (min_glibc=$(cat desktop/dist/wayland_min_glibc.txt)) inside ${APPIMG}"
+
+      - name: Upload Linux Native Wayland AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WuxianLyric-Linux-Wayland-x86_64-AppImage
+          path: |
+            desktop/dist/WuxianLyric-v*-wayland-x86_64.AppImage
+            desktop/dist/WuxianLyric-v*-wayland-x86_64.AppImage.sha256
+            desktop/dist/wayland_min_glibc.txt
+          if-no-files-found: error
+
+  generate-linux-manifest:
+    name: Generate Unified Linux Update Manifest (linux_version.json)
+    needs: [build-linux-appimage, build-linux-wayland-appimage]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Universal Linux AppImage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: WuxianLyric-Linux-x86_64-AppImage
+          path: linux-artifacts
+
+      - name: Download Native Wayland Linux AppImage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: WuxianLyric-Linux-Wayland-x86_64-AppImage
+          path: linux-artifacts
+
+      - name: Generate unified linux_version.json (Universal + Native Wayland)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re
+
+          art_dir = pathlib.Path("linux-artifacts")
+          all_appimages = sorted(art_dir.glob("WuxianLyric-v*.AppImage"))
+          wayland_imgs = [p for p in all_appimages if p.name.endswith("-wayland-x86_64.AppImage")]
+          univ_imgs = [p for p in all_appimages if p.name.endswith("-x86_64.AppImage") and not p.name.endswith("-wayland-x86_64.AppImage")]
+          assert univ_imgs, f"Universal AppImage missing in {art_dir}: {all_appimages}"
+          assert wayland_imgs, f"Wayland AppImage missing in {art_dir}: {all_appimages}"
+
+          univ = univ_imgs[0]
+          wl = wayland_imgs[0]
+
+          ver_text = pathlib.Path("desktop/wuxian_lyric/version.py").read_text(encoding="utf-8")
+          m = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', ver_text, re.M)
+          version = m.group(1) if m else "3.0.0"
+
+          def file_sha256(path: pathlib.Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(256 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest().lower()
+
+          base = f"https://github.com/325pro/LimbusLyric-Plus/releases/download/v{version}"
+          univ_sha, univ_size = file_sha256(univ), univ.stat().st_size
+          wl_sha, wl_size = file_sha256(wl), wl.stat().st_size
+          univ_url = f"{base}/{univ.name}"
+          wl_url = f"{base}/{wl.name}"
+
+          glibc_file = art_dir / "wayland_min_glibc.txt"
+          wl_min_glibc = glibc_file.read_text(encoding="utf-8").strip() if glibc_file.is_file() else "2.40"
+          if not re.fullmatch(r"\d+\.\d+", wl_min_glibc):
+              wl_min_glibc = "2.40"
+
+          manifest = {
+              "tag_name": f"v{version}",
+              "version": version,
+              "name": f"无限歌词 WuxianLyric Linux v{version}",
+              "html_url": "https://aiwuxian.cc/app/",
+              "github_url": f"https://github.com/325pro/LimbusLyric-Plus/releases/tag/v{version}",
+              "download_url": univ_url,
+              "filename": univ.name,
+              "sha256": univ_sha,
+              "size": univ_size,
+              "appimage_url": univ_url,
+              "appimage_name": univ.name,
+              "appimage_sha256": univ_sha,
+              "appimage_size": univ_size,
+              "wayland_download_url": wl_url,
+              "wayland_filename": wl.name,
+              "wayland_sha256": wl_sha,
+              "wayland_size": wl_size,
+              "wayland_min_glibc": wl_min_glibc,
+              "body": f"WuxianLyric v{version} Linux 正式构建（同时包含通用 X11/Wayland 降级版与原生 Wayland layer-shell 版，CI 自动生成统一清单）。",
+          }
+          out = art_dir / "linux_version.json"
+          out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(f"Generated unified {out}:")
+          print(f"  Universal : {univ.name} ({univ_size} bytes, sha256={univ_sha})")
+          print(f"  Wayland   : {wl.name} ({wl_size} bytes, sha256={wl_sha})")
+          PY
+
+      - name: Upload unified Linux manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WuxianLyric-Linux-Manifest
+          path: linux-artifacts/linux_version.json
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Bundle & Setup Installer
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'desktop/pyproject.toml'
+
+      - name: Install pinned build & runtime Python packages (+ Windows GSMTC media)
+        working-directory: desktop
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pillow "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e ".[windows]"
+
+      - name: Verify Windows GSMTC media backend import
+        working-directory: desktop
+        run: |
+          python -c "from wuxian_lyric.platform.windows_media import _HAS_GSMTC; assert _HAS_GSMTC, 'Windows GSMTC media backend unavailable!'; print('GSMTC media backend verified')"
+
+      - name: Build Windows portable ZIP, Inno Setup EXE, and pc_version.json draft
+        run: |
+          python desktop/packaging/windows/build_windows.py --zip --installer --manifest-out desktop/dist/pc_version.json
+
+      - name: Verify SPlayer JS plugins, artwork assets & manifest in Windows release artifacts
+        run: |
+          @'
+          import hashlib, json, pathlib, zipfile
+          dist = pathlib.Path("desktop/dist")
+          zips = sorted(dist.glob("WuxianLyric-v*-win64-portable.zip"))
+          exes = sorted(dist.glob("WuxianLyric-v*-win64-Setup.exe"))
+          assert zips and exes, f"Missing expected Windows artifacts: zips={zips}, exes={exes}"
+          with zipfile.ZipFile(zips[0], "r") as zf:
+              names = set(zf.namelist())
+          for js in ("limbus-lyric-bridge.js", "limbus-ai-assistant.js"):
+              assert any(n.endswith(f"/splayer_plugin/{js}") for n in names), f"Missing {js} in {zips[0].name}"
+          for art in ("default_cover.jpg", "app_logo_256.png", "xiaofen.ico"):
+              assert any(n.endswith(f"/wuxian_lyric/assets/{art}") for n in names), f"Missing {art} in {zips[0].name}"
+          manifest = json.loads((dist / "pc_version.json").read_text(encoding="utf-8"))
+          exe = exes[0]
+          assert manifest["filename"] == exe.name
+          assert manifest["size"] == exe.stat().st_size
+          assert manifest["sha256"] == hashlib.sha256(exe.read_bytes()).hexdigest().lower()
+          print("Verified Windows SPlayer plugins, artwork assets, Setup EXE, portable ZIP, and pc_version.json OK")
+          '@ | python -
+
+      - name: Upload Windows bundle, Setup EXE & manifest draft artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WuxianLyric-Windows-x64
+          path: |
+            desktop/dist/WuxianLyric-v*-win64-portable.zip
+            desktop/dist/WuxianLyric-v*-win64-portable.zip.sha256
+            desktop/dist/WuxianLyric-v*-win64-Setup.exe
+            desktop/dist/WuxianLyric-v*-win64-Setup.exe.sha256
+            desktop/dist/pc_version.json
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release Assets
+    needs: [build-linux-appimage, build-linux-wayland-appimage, generate-linux-manifest, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Attach assets & manifest drafts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          files: |
+            release-assets/*.AppImage
+            release-assets/*.zip
+            release-assets/*.exe
+            release-assets/*.sha256
+            release-assets/*.json

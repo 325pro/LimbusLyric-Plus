@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wuxian-lyric"
+version = "3.0.0"
+description = "无限歌词 WuxianLyric — 跨平台（Linux + Windows）三形态全屏艺术字 / 经典桌面歌词 / 灵动岛歌词提词器"
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+requires-python = ">=3.10"
+authors = [
+    {name = "325pro"},
+]
+dependencies = [
+    "PySide6-Essentials>=6.6.0",
+    "requests>=2.31.0",
+    "jeepney>=0.8.0; sys_platform == 'linux'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+windows = [
+    "winrt-runtime>=2.0.0; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=2.0.0; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=2.0.0; sys_platform == 'win32'",
+    "winrt-Windows.Media.Control>=2.0.0; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=2.0.0; sys_platform == 'win32'",
+]
+linux-audio = [
+    "pulsectl>=24.11.0; sys_platform == 'linux'",
+]
+
+[project.gui-scripts]
+wuxian-lyric = "wuxian_lyric.app:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["wuxian_lyric*"]
+
+[tool.setuptools.package-data]
+wuxian_lyric = ["assets/*.png", "assets/*.jpg", "assets/*.ico"]

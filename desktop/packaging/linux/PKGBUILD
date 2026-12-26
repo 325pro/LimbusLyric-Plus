@@ -1,0 +1,82 @@
+# Maintainer: 325pro <https://github.com/325pro/LimbusLyric-Plus>
+pkgname=wuxianlyric-bin
+pkgver=3.0.0
+pkgrel=1
+pkgdesc="无限歌词 WuxianLyric — 跨平台三形态全屏艺术字 / 经典桌面歌词 / 灵动岛提词器 (AppImage)"
+arch=('x86_64')
+url="https://github.com/325pro/LimbusLyric-Plus"
+license=('GPL-3.0-or-later')
+depends=(
+    'fuse2'
+    'zlib'
+    'hicolor-icon-theme'
+    'dbus'
+)
+optdepends=(
+    'layer-shell-qt: Native Wayland topmost click-through overlays on KDE / Hyprland / Sway'
+    'pipewire-pulse: Real-time audio climax boost meter'
+    'pulseaudio: Alternative real-time audio climax boost meter'
+)
+provides=('wuxianlyric')
+conflicts=('wuxianlyric' 'wuxianlyric-git')
+options=('!strip' '!debug')
+
+_appimage="WuxianLyric-v${pkgver}-x86_64.AppImage"
+source=("${_appimage}::https://github.com/325pro/LimbusLyric-Plus/releases/download/v${pkgver}/${_appimage}")
+noextract=("${_appimage}")
+
+# ==============================================================================
+# RELEASE CHECKLIST — MUST REPLACE 'SKIP' WITH REAL SHA-256 BEFORE AUR UPLOAD!
+#
+# 1. Download the official release checksum from GitHub Releases (or linux_version.json):
+#      curl -fsSLO "https://github.com/325pro/LimbusLyric-Plus/releases/download/v${pkgver}/${_appimage}.sha256"
+# 2. Populate sha256sums with the verified 64-hex digest and regenerate .SRCINFO:
+#      REAL_SHA="$(awk '{print $1}' "${_appimage}.sha256")"
+#      sed -i "s/^sha256sums=('SKIP')$/sha256sums=('${REAL_SHA}')/" PKGBUILD
+#      # (or run `updpkgsums` after verifying `sha256sum -c "${_appimage}.sha256"`)
+#      makepkg --printsrcinfo > .SRCINFO
+# 3. Pre-push AUR verification hook (blocks publishing if 'SKIP' remains):
+#      grep -qE "^sha256sums=\('[0-9a-f]{64}'\)$" PKGBUILD || {
+#          echo "ERROR: sha256sums must contain a pinned 64-hex SHA-256 before AUR upload!" >&2
+#          exit 1
+#      }
+# ==============================================================================
+sha256sums=('SKIP')
+
+prepare() {
+    if [[ "${sha256sums[0]}" == "SKIP" ]]; then
+        warning "PKGBUILD still uses sha256sums=('SKIP'); replace with the official release SHA-256 before publishing to AUR!"
+    fi
+    chmod +x "${srcdir}/${_appimage}"
+    rm -rf "${srcdir}/squashfs-root"
+    APPIMAGE_EXTRACT_AND_RUN=1 "${srcdir}/${_appimage}" --appimage-extract wuxianlyric.desktop >/dev/null 2>&1 || true
+    APPIMAGE_EXTRACT_AND_RUN=1 "${srcdir}/${_appimage}" --appimage-extract wuxianlyric.png >/dev/null 2>&1 || true
+    APPIMAGE_EXTRACT_AND_RUN=1 "${srcdir}/${_appimage}" --appimage-extract wuxianlyric.svg >/dev/null 2>&1 || true
+}
+
+package() {
+    install -Dm755 "${srcdir}/${_appimage}" "${pkgdir}/opt/wuxianlyric/WuxianLyric.AppImage"
+
+    install -dm755 "${pkgdir}/usr/bin"
+    cat > "${pkgdir}/usr/bin/wuxian-lyric" <<'EOF'
+#!/usr/bin/env bash
+exec /opt/wuxianlyric/WuxianLyric.AppImage "$@"
+EOF
+    chmod 755 "${pkgdir}/usr/bin/wuxian-lyric"
+
+    if [[ -f "${srcdir}/squashfs-root/wuxianlyric.desktop" ]]; then
+        sed -E 's|^Exec=.*|Exec=/usr/bin/wuxian-lyric %U|' \
+            "${srcdir}/squashfs-root/wuxianlyric.desktop" \
+            > "${srcdir}/wuxianlyric.desktop"
+        install -Dm644 "${srcdir}/wuxianlyric.desktop" \
+            "${pkgdir}/usr/share/applications/wuxianlyric.desktop"
+    fi
+
+    if [[ -f "${srcdir}/squashfs-root/wuxianlyric.png" ]]; then
+        install -Dm644 "${srcdir}/squashfs-root/wuxianlyric.png" \
+            "${pkgdir}/usr/share/icons/hicolor/256x256/apps/wuxianlyric.png"
+    elif [[ -f "${srcdir}/squashfs-root/wuxianlyric.svg" ]]; then
+        install -Dm644 "${srcdir}/squashfs-root/wuxianlyric.svg" \
+            "${pkgdir}/usr/share/icons/hicolor/scalable/apps/wuxianlyric.svg"
+    fi
+}

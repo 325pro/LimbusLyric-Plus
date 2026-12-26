@@ -1,0 +1,1102 @@
+"""Strict 3-mode OverlayManager coordinator for WuxianLyric v3.0.0 (PySide6).
+
+Coordinates all 3 independent overlay surfaces simultaneously:
+- ``TeleprompterWindow`` (full-screen 3D artistic teleprompter + Display Area)
+- ``DesktopBarWindow`` (classic draggable/lockable lyric bar)
+- ``DynamicIslandWindow`` (top pill capsule with hover auto-hide / expand)
+
+Core invariants:
+- Strict 3-mode isolation: any combination of 0, 1, 2, or all 3 modes may be
+  enabled simultaneously; toggling or changing bilingual mode on one NEVER
+  mutates or clears the others (except switching teleprompter to ``translation``
+  clears ONLY teleprompter's history).
+- Platform integration via ``OverlayWindowHelper`` (click-through, topmost,
+  Wayland layer-shell, and screenshot capture exclusion).
+- Global pause auto-hide (smoothly hides / releases topmost when ``paused_hidden``
+  and wakes without stealing focus on resume) and screenshot auto-hide temporary
+  suppression.
+"""
+
+from __future__ import annotations
+
+import copy
+import sys
+from typing import Any
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
+
+from ..config import ConfigManager
+from ..logging_util import get_logger
+from ..models import (
+    ALL_OVERLAY_MODES,
+    ActiveLyricFrame,
+    DisplayAreaConfig,
+    OverlayModeId,
+    ThemePalette,
+)
+from ..platform.base import OverlayWindowHelper
+from .desktop_bar_window import DesktopBarWindow, compute_centered_bar_x
+from .dynamic_island_window import DynamicIslandWindow
+from .teleprompter_window import DEFAULT_PALETTE, TeleprompterWindow
+
+_SCREENSHOT_POLL_MS = 250
+
+
+class OverlayManager(QObject):
+    """Coordinates TeleprompterWindow, DesktopBarWindow, and DynamicIslandWindow."""
+
+    prev_requested = Signal()
+    play_pause_requested = Signal()
+    next_requested = Signal()
+    open_panel_requested = Signal()
+    mode_changed = Signal(str, bool)
+    bar_lock_changed = Signal(bool)
+    bar_position_changed = Signal(int, int)
+    settings_applied = Signal()
+
+    def __init__(
+        self,
+        config: ConfigManager,
+        overlay_helper: OverlayWindowHelper,
+        palette: ThemePalette | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._overlay_helper = overlay_helper
+        self._palette: ThemePalette = palette or DEFAULT_PALETTE
+        self._logger = get_logger()
+
+        self._closed: bool = False
+        self._teleprompter: TeleprompterWindow | None = None
+        self._desktop_bar: DesktopBarWindow | None = None
+        self._dynamic_island: DynamicIslandWindow | None = None
+
+        self._enabled_modes: set[OverlayModeId] = set()
+        self._last_bilingual: dict[OverlayModeId, str] = {}
+        self._last_frames: dict[OverlayModeId, ActiveLyricFrame] = {}
+        self._last_applied_mode_cfg: dict[OverlayModeId, tuple[Any, ...]] = {}
+        self._tp_runtime_override: dict[str, Any] = {}
+        self._playback_cleared: bool = False
+        self._manually_faded_out: bool = False
+
+        # Desktop bar centered-resize state
+        self._last_bar_width: int | None = None
+        self._last_bar_x: int | None = None
+
+        # Pause auto-hide & screenshot suppression state
+        self._pause_hide_enabled: bool = True
+        self._paused_hidden: bool = False
+        self._mode_paused_hidden: dict[OverlayModeId, bool] = {
+            "teleprompter": False,
+            "desktop_bar": False,
+            "dynamic_island": False,
+        }
+        self._screenshot_auto_hide_enabled: bool = True
+        self._manual_screenshot_suppressed: bool = False
+        self._auto_screenshot_suppressed: bool = False
+
+        # Background poll timer for OS screenshot tool detection
+        self._screenshot_poll_timer = QTimer(self)
+        self._screenshot_poll_timer.setInterval(_SCREENSHOT_POLL_MS)
+        self._screenshot_poll_timer.timeout.connect(self._poll_screenshot_tool)
+
+        self.apply_settings()
+
+    # ------------------------------------------------------------------
+    # Read-only properties
+    # ------------------------------------------------------------------
+
+    @property
+    def teleprompter(self) -> TeleprompterWindow | None:
+        return self._teleprompter
+
+    @property
+    def desktop_bar(self) -> DesktopBarWindow | None:
+        return self._desktop_bar
+
+    @property
+    def dynamic_island(self) -> DynamicIslandWindow | None:
+        return self._dynamic_island
+
+    @property
+    def enabled_modes(self) -> frozenset[OverlayModeId]:
+        return frozenset(self._enabled_modes)
+
+    @property
+    def is_bar_locked(self) -> bool:
+        return bool(self._config.get("overlays", "desktop_bar", "locked", default=False))
+
+    @property
+    def is_paused_hidden(self) -> bool:
+        return self._paused_hidden
+
+    @property
+    def is_screenshot_suppressed(self) -> bool:
+        return self._manual_screenshot_suppressed or self._auto_screenshot_suppressed
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def set_palette(self, palette: ThemePalette) -> None:
+        """Update active theme palette and push to active overlay surfaces."""
+        self._palette = palette
+        self.apply_settings(palette=palette)
+
+    def _effective_art_font_family(self, overlays: dict[str, Any]) -> str:
+        """Resolve the currently active artistic font family (runtime override > global teleprompter)."""
+        if self._tp_runtime_override:
+            ov_fam = str(self._tp_runtime_override.get("font_family") or "").strip()
+            if ov_fam:
+                return ov_fam
+        tp_raw = overlays.get("teleprompter", {}) or {}
+        return str(tp_raw.get("font_family") or "").strip()
+
+    def _resolve_tp_override_payload(
+        self,
+        tp_cfg: dict[str, Any],
+    ) -> tuple[dict[str, Any], ThemePalette]:
+        """Merge non-persistent Teleprompter runtime overrides without mutating global palette/config."""
+        tp_effective = copy.deepcopy(tp_cfg)
+        tp_palette = self._palette
+        if self._tp_runtime_override:
+            ov = copy.deepcopy(self._tp_runtime_override)
+            raw_pal = ov.pop("palette", None)
+            if isinstance(raw_pal, ThemePalette):
+                tp_palette = raw_pal
+            tp_effective.update(ov)
+            if "tilt_max_deg" in ov and ("angle_min" not in ov and "angle_max" not in ov):
+                try:
+                    tmd = max(0.0, min(90.0, abs(float(ov["tilt_max_deg"]))))
+                    tp_effective["angle_min"] = -tmd
+                    tp_effective["angle_max"] = tmd
+                except (TypeError, ValueError):
+                    pass
+            elif ("angle_min" in ov or "angle_max" in ov) and "tilt_max_deg" not in ov:
+                try:
+                    a_min = float(tp_effective.get("angle_min", -30.0))
+                    a_max = float(tp_effective.get("angle_max", 30.0))
+                    tp_effective["tilt_max_deg"] = max(abs(a_min), abs(a_max))
+                except (TypeError, ValueError):
+                    pass
+        return tp_effective, tp_palette
+
+    def set_teleprompter_runtime_override(self, override: dict[str, Any] | None) -> None:
+        """Apply a non-persistent runtime visual override ONLY to TeleprompterWindow.
+
+        Supports optional ``"palette": ThemePalette`` alongside ``text_color``,
+        ``glow_color``, ``font_family``, etc. Used for Single-Song DIY, Cover-Color
+        Follow, and Random-Per-Song without mutating saved global ``config.json``
+        or disturbing Desktop Bar / Dynamic Island.
+        """
+        if self._closed:
+            return
+        new_ov = copy.deepcopy(override) if isinstance(override, dict) and override else {}
+        if new_ov == self._tp_runtime_override:
+            return
+        self._tp_runtime_override = new_ov
+        self.apply_settings(changed_mode="teleprompter")
+
+    def list_available_screens(self) -> list[tuple[str, str]]:
+        """Return monitor selector entries ``[(id, label), ...]`` for multi-monitor settings."""
+        entries: list[tuple[str, str]] = [("__primary__", "跟随主屏幕")]
+        screens = list(QGuiApplication.screens() or [])
+        primary = QGuiApplication.primaryScreen()
+        for idx, scr in enumerate(screens):
+            if scr is None:
+                continue
+            name = str(scr.name() or f"Screen-{idx + 1}")
+            g = scr.geometry()
+            tag = " · 主屏" if scr is primary else ""
+            entries.append((name, f"{name} ({g.width()}×{g.height()}{tag})"))
+        return entries
+
+    def get_screen_calibration_info(self) -> dict[str, Any]:
+        """Refresh Teleprompter screen geometry and return detailed active monitor metrics."""
+        if self._teleprompter is not None and not self._closed:
+            self._teleprompter.refresh_screen_geometry()
+            if self._teleprompter.isVisible():
+                self._teleprompter.update()
+
+        target_name = str(
+            self._config.get("overlays", "teleprompter", "target_screen", default="__primary__")
+            or "__primary__"
+        ).strip()
+        screens = [s for s in (QGuiApplication.screens() or []) if s is not None]
+        primary = QGuiApplication.primaryScreen()
+        chosen = None
+        if target_name and target_name != "__primary__":
+            chosen = next((s for s in screens if s.name() == target_name), None)
+        if chosen is None:
+            chosen = (
+                self._teleprompter.screen()
+                if (self._teleprompter is not None and self._teleprompter.screen() is not None)
+                else primary
+            )
+        if chosen is None and screens:
+            chosen = screens[0]
+
+        if chosen is None:
+            return {
+                "screen_name": "",
+                "geometry": (0, 0, 1920, 1080),
+                "available_geometry": (0, 0, 1920, 1080),
+                "width": 1920,
+                "height": 1080,
+                "available_width": 1920,
+                "available_height": 1080,
+                "dpr": 1.0,
+                "scale_pct": 100,
+                "hz": 60.0,
+                "screen_count": 0,
+            }
+
+        g = chosen.geometry()
+        ag = chosen.availableGeometry()
+        dpr = float(chosen.devicePixelRatio() or 1.0)
+        hz = float(chosen.refreshRate() or 60.0)
+        return {
+            "screen_name": str(chosen.name() or ""),
+            "geometry": (int(g.x()), int(g.y()), int(g.width()), int(g.height())),
+            "available_geometry": (int(ag.x()), int(ag.y()), int(ag.width()), int(ag.height())),
+            "width": int(g.width()),
+            "height": int(g.height()),
+            "available_width": int(ag.width()),
+            "available_height": int(ag.height()),
+            "dpr": dpr,
+            "scale_pct": int(round(dpr * 100.0)),
+            "hz": hz,
+            "screen_count": len(screens),
+        }
+
+    def apply_settings(
+        self,
+        palette: ThemePalette | None = None,
+        changed_mode: OverlayModeId | str | None = None,
+    ) -> None:
+        """Synchronize overlay windows with ConfigManager under strict per-mode isolation.
+
+        When ``changed_mode`` names a single overlay mode (and global theme/pause/
+        screenshot settings did not change), only that mode is evaluated. Even when
+        ``changed_mode`` is omitted, per-mode applied config snapshots guarantee that
+        changing one mode's settings never calls ``apply_config()`` on untouched modes.
+        """
+        if self._closed:
+            return
+        prev_palette = self._palette
+        if palette is not None:
+            self._palette = palette
+        palette_changed = self._palette != prev_palette
+
+        snap = self._config.snapshot()
+        general = snap.get("general", {}) or {}
+        overlays = snap.get("overlays", {}) or {}
+
+        prev_screenshot_hide = self._screenshot_auto_hide_enabled
+        self._pause_hide_enabled = bool(general.get("pause_hide_enabled", True))
+        self._screenshot_auto_hide_enabled = bool(general.get("screenshot_auto_hide", True))
+        screenshot_setting_changed = self._screenshot_auto_hide_enabled != prev_screenshot_hide
+
+        pause_unhid = False
+        if not self._pause_hide_enabled and (
+            self._paused_hidden or any(self._mode_paused_hidden.values())
+        ):
+            self._paused_hidden = False
+            for mode_id in ALL_OVERLAY_MODES:
+                self._mode_paused_hidden[mode_id] = False
+            pause_unhid = True
+
+        scoped_mode: OverlayModeId | None = (
+            changed_mode if changed_mode in ALL_OVERLAY_MODES else None  # type: ignore[assignment]
+        )
+        if (
+            scoped_mode is not None
+            and not palette_changed
+            and not pause_unhid
+            and not screenshot_setting_changed
+        ):
+            modes_list: list[OverlayModeId] = [scoped_mode]
+            if scoped_mode == "teleprompter":
+                # Only propagate art-font updates to Bar/Island when the user explicitly opted into follow_art_font.
+                if bool((overlays.get("desktop_bar") or {}).get("follow_art_font", False)):
+                    modes_list.append("desktop_bar")
+                if bool((overlays.get("dynamic_island") or {}).get("follow_art_font", False)):
+                    modes_list.append("dynamic_island")
+            target_modes: tuple[OverlayModeId, ...] = tuple(modes_list)
+        else:
+            target_modes = ALL_OVERLAY_MODES
+
+        art_font_family = self._effective_art_font_family(overlays)
+
+        # 1. Teleprompter (strictly isolated)
+        if "teleprompter" in target_modes:
+            tp_cfg = copy.deepcopy(overlays.get("teleprompter", {}) or {})
+            tp_enabled = bool(tp_cfg.get("enabled", False))
+            was_tp_enabled = "teleprompter" in self._enabled_modes
+            prev_tp_bi = self._last_bilingual.get("teleprompter")
+            new_tp_bi = str(tp_cfg.get("bilingual_mode", "bilingual"))
+
+            if tp_enabled:
+                self._enabled_modes.add("teleprompter")
+                tp_effective, tp_palette = self._resolve_tp_override_payload(tp_cfg)
+                tp_snapshot = (tp_effective, tp_palette)
+                tp_needs_apply = (
+                    self._teleprompter is None
+                    or not was_tp_enabled
+                    or self._last_applied_mode_cfg.get("teleprompter") != tp_snapshot
+                )
+                if tp_needs_apply:
+                    tp = self._ensure_teleprompter()
+                    tp_payload = copy.deepcopy(tp_effective)
+                    tp_payload["enabled"] = True
+                    tp_payload["exclude_from_capture"] = self._screenshot_auto_hide_enabled
+                    tp.set_mode_enabled(True)
+                    tp.apply_config(tp_payload, tp_palette)
+                    self._last_applied_mode_cfg["teleprompter"] = tp_snapshot
+
+                    tp_bi_changed = prev_tp_bi is not None and prev_tp_bi != new_tp_bi
+                    if tp_bi_changed:
+                        # Any bilingual mode switch clears ONLY teleprompter's history & stale frame
+                        tp.clear_lyrics()
+                        self._last_frames.pop("teleprompter", None)
+
+                    self._apply_capture_exclusion(tp)
+                    should_show_tp = (
+                        not self._playback_cleared
+                        and not self._manually_faded_out
+                        and not self.is_screenshot_suppressed
+                        and not self._is_mode_paused_hidden("teleprompter")
+                    )
+                    if should_show_tp:
+                        tp.set_overlay_visible(True)
+                        cached = self._last_frames.get("teleprompter")
+                        if (
+                            cached is not None
+                            and not cached.paused_hidden
+                            and cached.bilingual_mode == new_tp_bi
+                            and not tp_bi_changed
+                        ):
+                            tp.update_frame(cached)
+                    else:
+                        if self.is_screenshot_suppressed or not tp.is_fading_out:
+                            tp.set_overlay_visible(False)
+                elif self._teleprompter is not None:
+                    if screenshot_setting_changed:
+                        self._teleprompter.set_exclude_from_capture(self._screenshot_auto_hide_enabled)
+                        self._apply_capture_exclusion(self._teleprompter)
+                    if pause_unhid:
+                        should_show_tp = (
+                            not self._playback_cleared
+                            and not self.is_screenshot_suppressed
+                            and not self._is_mode_paused_hidden("teleprompter")
+                        )
+                        if should_show_tp:
+                            self._teleprompter.set_overlay_visible(True)
+                            cached = self._last_frames.get("teleprompter")
+                            if (
+                                cached is not None
+                                and not cached.paused_hidden
+                                and cached.bilingual_mode == new_tp_bi
+                            ):
+                                self._teleprompter.update_frame(cached)
+                self._last_bilingual["teleprompter"] = new_tp_bi
+            else:
+                self._enabled_modes.discard("teleprompter")
+                self._last_applied_mode_cfg.pop("teleprompter", None)
+                self._last_bilingual["teleprompter"] = new_tp_bi
+                if self._teleprompter is not None:
+                    self._teleprompter.set_mode_enabled(False)
+                    if was_tp_enabled or (
+                        self._teleprompter.isVisible() and not self._teleprompter._guide_only_preview
+                    ):
+                        self._teleprompter.set_overlay_visible(False)
+
+        # 2. Classic Desktop Bar (strictly isolated)
+        if "desktop_bar" in target_modes:
+            bar_cfg = copy.deepcopy(overlays.get("desktop_bar", {}) or {})
+            bar_cfg["font_family"] = art_font_family if bool(bar_cfg.get("follow_art_font", False)) else ""
+            bar_enabled = bool(bar_cfg.get("enabled", False))
+            was_bar_enabled = "desktop_bar" in self._enabled_modes
+            prev_bar_bi = self._last_bilingual.get("desktop_bar")
+            new_bar_bi = str(bar_cfg.get("bilingual_mode", "bilingual"))
+
+            # Centered DesktopBar width resizing: keep horizontal center anchored when width changes
+            bar_width = int(bar_cfg.get("width", 780) or 780)
+            bar_x = bar_cfg.get("x")
+            bar_y = bar_cfg.get("y")
+            if (
+                self._last_bar_width is not None
+                and bar_width != self._last_bar_width
+                and bar_x is not None
+                and bar_x == self._last_bar_x
+            ):
+                centered_x = compute_centered_bar_x(
+                    int(bar_x),
+                    self._last_bar_width,
+                    bar_width,
+                    int(bar_y) if bar_y is not None else None,
+                )
+                bar_cfg["x"] = centered_x
+                bar_x = centered_x
+                self._config.set("overlays", "desktop_bar", "x", centered_x, save=True)
+            self._last_bar_width = bar_width
+            self._last_bar_x = bar_x
+
+            if bar_enabled:
+                self._enabled_modes.add("desktop_bar")
+                bar_snapshot = (bar_cfg, self._palette)
+                bar_needs_apply = (
+                    self._desktop_bar is None
+                    or not was_bar_enabled
+                    or self._last_applied_mode_cfg.get("desktop_bar") != bar_snapshot
+                )
+                if bar_needs_apply:
+                    bar = self._ensure_desktop_bar()
+                    was_visible = bar.isVisible()
+                    bar.apply_config(copy.deepcopy(bar_cfg), self._palette)
+                    self._last_applied_mode_cfg["desktop_bar"] = bar_snapshot
+
+                    bar_bi_changed = prev_bar_bi is not None and prev_bar_bi != new_bar_bi
+                    if bar_bi_changed:
+                        self._last_frames.pop("desktop_bar", None)
+
+                    bar_click_through = bar.effective_click_through
+                    self._configure_surface_window(
+                        bar,
+                        click_through=bar_click_through,
+                        anchor_top=False,
+                        namespace="wuxian-desktop-bar",
+                    )
+                    should_show_bar = (
+                        not self._playback_cleared
+                        and not self._manually_faded_out
+                        and not self.is_screenshot_suppressed
+                        and not self._is_mode_paused_hidden("desktop_bar")
+                    )
+                    if should_show_bar:
+                        self._show_surface_window(
+                            bar,
+                            click_through=bar_click_through,
+                            anchor_top=False,
+                            namespace="wuxian-desktop-bar",
+                            already_configured=True,
+                            was_visible=was_visible,
+                        )
+                        cached = self._last_frames.get("desktop_bar")
+                        if (
+                            cached is not None
+                            and not bar_bi_changed
+                            and cached.bilingual_mode == new_bar_bi
+                        ):
+                            bar.update_frame(cached)
+                    else:
+                        if self.is_screenshot_suppressed or not bar.is_fading_out:
+                            bar.set_overlay_visible(False)
+                elif self._desktop_bar is not None:
+                    if screenshot_setting_changed:
+                        self._apply_capture_exclusion(self._desktop_bar)
+                    if pause_unhid:
+                        should_show_bar = (
+                            not self._playback_cleared
+                            and not self.is_screenshot_suppressed
+                            and not self._is_mode_paused_hidden("desktop_bar")
+                        )
+                        if should_show_bar:
+                            self._show_surface_window(
+                                self._desktop_bar,
+                                click_through=self._desktop_bar.effective_click_through,
+                                anchor_top=False,
+                                namespace="wuxian-desktop-bar",
+                            )
+                            cached = self._last_frames.get("desktop_bar")
+                            if cached is not None and cached.bilingual_mode == new_bar_bi:
+                                self._desktop_bar.update_frame(cached)
+                self._last_bilingual["desktop_bar"] = new_bar_bi
+            else:
+                self._enabled_modes.discard("desktop_bar")
+                self._last_applied_mode_cfg.pop("desktop_bar", None)
+                self._last_bilingual["desktop_bar"] = new_bar_bi
+                if self._desktop_bar is not None and (was_bar_enabled or self._desktop_bar.isVisible()):
+                    self._desktop_bar.set_overlay_visible(False)
+
+        # 3. Dynamic Island (strictly isolated)
+        if "dynamic_island" in target_modes:
+            isl_cfg = copy.deepcopy(overlays.get("dynamic_island", {}) or {})
+            isl_cfg["font_family"] = art_font_family if bool(isl_cfg.get("follow_art_font", False)) else ""
+            isl_enabled = bool(isl_cfg.get("enabled", False))
+            was_isl_enabled = "dynamic_island" in self._enabled_modes
+            prev_isl_bi = self._last_bilingual.get("dynamic_island")
+            new_isl_bi = str(isl_cfg.get("bilingual_mode", "bilingual"))
+
+            if isl_enabled:
+                self._enabled_modes.add("dynamic_island")
+                isl_snapshot = (isl_cfg, self._palette)
+                isl_needs_apply = (
+                    self._dynamic_island is None
+                    or not was_isl_enabled
+                    or self._last_applied_mode_cfg.get("dynamic_island") != isl_snapshot
+                )
+                if isl_needs_apply:
+                    island = self._ensure_dynamic_island()
+                    was_visible = island.isVisible()
+                    island.apply_config(copy.deepcopy(isl_cfg), self._palette)
+                    self._last_applied_mode_cfg["dynamic_island"] = isl_snapshot
+
+                    isl_bi_changed = prev_isl_bi is not None and prev_isl_bi != new_isl_bi
+                    if isl_bi_changed:
+                        self._last_frames.pop("dynamic_island", None)
+
+                    isl_click_through = bool(isl_cfg.get("locked", False)) or str(
+                        isl_cfg.get("hover_mode", "auto_hide")
+                    ) != "expand"
+                    self._configure_surface_window(
+                        island,
+                        click_through=isl_click_through,
+                        anchor_top=True,
+                        namespace="wuxian-dynamic-island",
+                    )
+                    should_show_isl = (
+                        not self._playback_cleared
+                        and not self._manually_faded_out
+                        and not self.is_screenshot_suppressed
+                        and not self._is_mode_paused_hidden("dynamic_island")
+                    )
+                    if should_show_isl:
+                        if not island.hover_hidden:
+                            self._show_surface_window(
+                                island,
+                                click_through=isl_click_through,
+                                anchor_top=True,
+                                namespace="wuxian-dynamic-island",
+                                already_configured=True,
+                                was_visible=was_visible,
+                            )
+                        cached = self._last_frames.get("dynamic_island")
+                        if (
+                            cached is not None
+                            and not isl_bi_changed
+                            and cached.bilingual_mode == new_isl_bi
+                        ):
+                            island.update_frame(cached)
+                    else:
+                        if self.is_screenshot_suppressed or not island.is_fading_out:
+                            island.set_overlay_visible(False)
+                elif self._dynamic_island is not None:
+                    if screenshot_setting_changed:
+                        self._apply_capture_exclusion(self._dynamic_island)
+                    if pause_unhid:
+                        should_show_isl = (
+                            not self._playback_cleared
+                            and not self.is_screenshot_suppressed
+                            and not self._is_mode_paused_hidden("dynamic_island")
+                        )
+                        if should_show_isl and not self._dynamic_island.hover_hidden:
+                            isl_ct = self._dynamic_island.locked or self._dynamic_island.hover_mode != "expand"
+                            self._show_surface_window(
+                                self._dynamic_island,
+                                click_through=isl_ct,
+                                anchor_top=True,
+                                namespace="wuxian-dynamic-island",
+                            )
+                            cached = self._last_frames.get("dynamic_island")
+                            if cached is not None and cached.bilingual_mode == new_isl_bi:
+                                self._dynamic_island.update_frame(cached)
+                self._last_bilingual["dynamic_island"] = new_isl_bi
+            else:
+                self._enabled_modes.discard("dynamic_island")
+                self._last_applied_mode_cfg.pop("dynamic_island", None)
+                self._last_bilingual["dynamic_island"] = new_isl_bi
+                if self._dynamic_island is not None and (was_isl_enabled or self._dynamic_island.isVisible()):
+                    self._dynamic_island.set_overlay_visible(False)
+
+        self._sync_screenshot_poll_timer()
+        self._ensure_overlay_z_order()
+        self.settings_applied.emit()
+
+    def dispatch_frames(self, frames: dict[OverlayModeId, ActiveLyricFrame]) -> None:
+        """Deliver per-mode immutable frames to every enabled overlay simultaneously."""
+        if self._closed or not frames:
+            return
+
+        valid_received = False
+        for mode_id, frame in frames.items():
+            if mode_id not in ALL_OVERLAY_MODES:
+                continue
+            valid_received = True
+            self._last_frames[mode_id] = frame
+            effective_paused = bool(frame.paused_hidden) and self._pause_hide_enabled
+            self._mode_paused_hidden[mode_id] = effective_paused
+
+        if not valid_received:
+            return
+        self._playback_cleared = False
+        self._manually_faded_out = False
+
+        if self._enabled_modes:
+            self._paused_hidden = all(
+                self._mode_paused_hidden.get(m, False) for m in self._enabled_modes
+            )
+        else:
+            self._paused_hidden = False
+
+        suppressed = self.is_screenshot_suppressed
+
+        # Teleprompter
+        if "teleprompter" in self._enabled_modes and "teleprompter" in frames:
+            tp = self._ensure_teleprompter()
+            frame = frames["teleprompter"]
+            if suppressed:
+                tp.set_overlay_visible(False)
+            elif self._mode_paused_hidden["teleprompter"]:
+                tp.graceful_fade_out(hide_when_done=True)
+            else:
+                if not tp.isVisible() or tp.is_fading_out:
+                    tp.set_overlay_visible(True)
+                    self._apply_capture_exclusion(tp)
+                    self._ensure_overlay_z_order()
+                tp.update_frame(frame)
+
+        # Classic Desktop Bar
+        if "desktop_bar" in self._enabled_modes and "desktop_bar" in frames:
+            bar = self._ensure_desktop_bar()
+            frame = frames["desktop_bar"]
+            if suppressed:
+                bar.set_overlay_visible(False)
+            elif self._mode_paused_hidden["desktop_bar"]:
+                bar.graceful_fade_out(hide_when_done=True)
+            else:
+                bar.update_frame(frame)
+                if not bar.isVisible() or bar.is_fading_out:
+                    self._show_surface_window(
+                        bar,
+                        click_through=bar.effective_click_through,
+                        anchor_top=False,
+                        namespace="wuxian-desktop-bar",
+                    )
+
+        # Dynamic Island
+        if "dynamic_island" in self._enabled_modes and "dynamic_island" in frames:
+            island = self._ensure_dynamic_island()
+            frame = frames["dynamic_island"]
+            if suppressed:
+                island.set_overlay_visible(False)
+            elif self._mode_paused_hidden["dynamic_island"]:
+                island.graceful_fade_out(hide_when_done=True)
+            else:
+                island.update_frame(frame)
+                # Respect hover_hidden when user cursor is parked over the top capsule
+                if (not island.isVisible() or island.is_fading_out) and not island.hover_hidden:
+                    isl_ct = island.locked or island.hover_mode != "expand"
+                    self._show_surface_window(
+                        island,
+                        click_through=isl_ct,
+                        anchor_top=True,
+                        namespace="wuxian-dynamic-island",
+                    )
+
+    def clear_playback(self, *, graceful: bool = True) -> None:
+        """Clear cached frames, reset playback/pause-hide state, and fade out or hide overlays cleanly.
+
+        When ``graceful=True`` (default), visible overlays smoothly execute their
+        exit fade-out before clearing and hiding; when ``graceful=False`` or
+        screenshot-suppressed, all overlays clear and hide immediately.
+        Prevents vanished media players from leaving stuck lyrics on screen and
+        prevents screenshot-resume or hover-restore from resurrecting vanished tracks.
+        """
+        if self._closed:
+            return
+        self._playback_cleared = True
+        self._last_frames.clear()
+        self._paused_hidden = False
+        for mode_id in ALL_OVERLAY_MODES:
+            self._mode_paused_hidden[mode_id] = False
+
+        use_graceful = bool(graceful) and not self.is_screenshot_suppressed
+        for surface in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+            if surface is None:
+                continue
+            if use_graceful and surface.isVisible() and hasattr(surface, "graceful_fade_out"):
+                try:
+                    surface.graceful_fade_out(hide_when_done=True)
+                    continue
+                except Exception:
+                    pass
+            try:
+                surface.clear_lyrics()
+            except Exception:
+                pass
+            try:
+                surface.set_overlay_visible(False)
+            except Exception:
+                pass
+
+    def graceful_fade_out_all(self) -> None:
+        """Gracefully fade out all visible overlay surfaces (e.g. manual output pause) without altering enabled modes."""
+        if self._closed:
+            return
+        self._manually_faded_out = True
+        suppressed = self.is_screenshot_suppressed
+        for surface in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+            if surface is None:
+                continue
+            if not suppressed and surface.isVisible() and hasattr(surface, "graceful_fade_out"):
+                try:
+                    surface.graceful_fade_out(hide_when_done=True)
+                    continue
+                except Exception:
+                    pass
+            try:
+                surface.set_overlay_visible(False)
+            except Exception:
+                pass
+
+    def toggle_mode(self, mode_id: OverlayModeId, enabled: bool | None = None) -> bool:
+        """Toggle or set a single overlay mode without altering any other mode."""
+        if mode_id not in ALL_OVERLAY_MODES:
+            raise ValueError(f"Unknown overlay mode: {mode_id!r}")
+        current = bool(self._config.get("overlays", mode_id, "enabled", default=False))
+        target = (not current) if enabled is None else bool(enabled)
+        self._config.set("overlays", mode_id, "enabled", target, save=True)
+        self.apply_settings(changed_mode=mode_id)
+        self.mode_changed.emit(mode_id, target)
+        return target
+
+    def toggle_bar_lock(self, locked: bool | None = None) -> bool:
+        """Toggle or set DesktopBar lock state with drag-safe unlock."""
+        current = bool(self._config.get("overlays", "desktop_bar", "locked", default=False))
+        target = (not current) if locked is None else bool(locked)
+        self._config.set("overlays", "desktop_bar", "locked", target, save=True)
+        if self._desktop_bar is not None and not target:
+            # Ensure tray/shortcut unlock never triggers an accidental drag
+            self._desktop_bar.unlock_without_drag()
+        self.apply_settings(changed_mode="desktop_bar")
+        self.bar_lock_changed.emit(target)
+        return target
+
+    def preview_display_area(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
+        """Display the live Danmaku Display Area preview guide box on TeleprompterWindow."""
+        if self._closed:
+            return
+        tp_just_created = self._teleprompter is None
+        tp = self._ensure_teleprompter()
+        tp_enabled = "teleprompter" in self._enabled_modes
+        tp_cfg = copy.deepcopy(self._config.get("overlays", "teleprompter", default={}) or {})
+        tp_effective, tp_palette = self._resolve_tp_override_payload(tp_cfg)
+        tp_payload = copy.deepcopy(tp_effective)
+        tp_payload["enabled"] = tp_enabled
+        tp_payload["exclude_from_capture"] = self._screenshot_auto_hide_enabled
+        tp_snapshot = (tp_effective, tp_palette)
+
+        if tp_just_created or not tp_enabled or self._last_applied_mode_cfg.get("teleprompter") != tp_snapshot:
+            tp.set_mode_enabled(tp_enabled)
+            tp.apply_config(tp_payload, tp_palette)
+            if tp_enabled:
+                self._last_applied_mode_cfg["teleprompter"] = tp_snapshot
+        else:
+            tp.set_mode_enabled(tp_enabled)
+
+        self._apply_capture_exclusion(tp)
+        if not self.is_screenshot_suppressed:
+            tp.set_area_preview(area, duration_ms=max(600, int(duration_ms)))
+
+    def set_screenshot_suppressed(self, suppressed: bool) -> None:
+        """Temporarily suppress or restore all active overlays during screenshot capture."""
+        suppressed = bool(suppressed)
+        if self._manual_screenshot_suppressed == suppressed:
+            return
+        self._manual_screenshot_suppressed = suppressed
+        self._sync_visibility_for_suppression()
+
+    def shutdown(self) -> None:
+        """Gracefully stop timers and dispose all overlay windows."""
+        if self._closed:
+            return
+        self._closed = True
+        self._screenshot_poll_timer.stop()
+
+        for surface in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+            if surface is None:
+                continue
+            try:
+                surface.set_overlay_visible(False)
+            except Exception:
+                pass
+            try:
+                surface.close()
+                surface.deleteLater()
+            except Exception:
+                pass
+
+        self._teleprompter = None
+        self._desktop_bar = None
+        self._dynamic_island = None
+        self._enabled_modes.clear()
+        self._last_frames.clear()
+        self._last_applied_mode_cfg.clear()
+        self._tp_runtime_override.clear()
+        self._playback_cleared = False
+        self._manually_faded_out = False
+
+    # ------------------------------------------------------------------
+    # Internal window lifecycle & platform helper wiring
+    # ------------------------------------------------------------------
+
+    def _ensure_teleprompter(self) -> TeleprompterWindow:
+        if self._teleprompter is None:
+            self._teleprompter = TeleprompterWindow(self._overlay_helper)
+        return self._teleprompter
+
+    def _ensure_desktop_bar(self) -> DesktopBarWindow:
+        if self._desktop_bar is None:
+            bar = DesktopBarWindow(self._overlay_helper)
+            bar.prev_requested.connect(self.prev_requested.emit)
+            bar.play_pause_requested.connect(self.play_pause_requested.emit)
+            bar.next_requested.connect(self.next_requested.emit)
+            bar.open_panel_requested.connect(self.open_panel_requested.emit)
+            bar.lock_toggled.connect(self._on_bar_lock_toggled)
+            bar.position_changed.connect(self._on_bar_position_changed)
+            self._desktop_bar = bar
+        return self._desktop_bar
+
+    def _ensure_dynamic_island(self) -> DynamicIslandWindow:
+        if self._dynamic_island is None:
+            island = DynamicIslandWindow(self._overlay_helper)
+            island.prev_requested.connect(self.prev_requested.emit)
+            island.play_pause_requested.connect(self.play_pause_requested.emit)
+            island.next_requested.connect(self.next_requested.emit)
+            island.open_panel_requested.connect(self.open_panel_requested.emit)
+            island.can_restore = self._can_restore_island
+            island.on_restore = self._restore_island_hover
+            self._dynamic_island = island
+        return self._dynamic_island
+
+    def _configure_surface_window(
+        self,
+        widget: Any,
+        *,
+        click_through: bool,
+        anchor_top: bool,
+        namespace: str,
+    ) -> None:
+        if self._overlay_helper is None:
+            return
+        try:
+            self._overlay_helper.configure_overlay_window(
+                widget,
+                click_through=click_through,
+                fullscreen_layer=False,
+                anchor_top=anchor_top,
+                exclude_from_capture=self._screenshot_auto_hide_enabled,
+                namespace=namespace,
+            )
+            try:
+                widget._wuxian_surface_configured = True
+            except Exception:
+                pass
+        except Exception as exc:
+            self._logger.warning("Overlay helper configure failed (%s): %s", namespace, exc)
+
+    def _show_surface_window(
+        self,
+        widget: Any,
+        *,
+        click_through: bool,
+        anchor_top: bool,
+        namespace: str,
+        use_overlay_visible: bool = True,
+        already_configured: bool = False,
+        was_visible: bool | None = None,
+    ) -> None:
+        """Bind platform role BEFORE first show() (critical for Wayland zwlr_layer_shell_v1)
+        and re-apply post-show platform configuration on Windows / non-layer-shell compositors."""
+        prev_visible = bool(widget.isVisible()) if was_visible is None else bool(was_visible)
+        if not already_configured and (
+            not prev_visible or not bool(getattr(widget, "_wuxian_surface_configured", False))
+        ):
+            self._configure_surface_window(
+                widget,
+                click_through=click_through,
+                anchor_top=anchor_top,
+                namespace=namespace,
+            )
+        if use_overlay_visible:
+            widget.set_overlay_visible(True)
+        elif not widget.isVisible():
+            widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            widget.show()
+        if not prev_visible and (
+            sys.platform == "win32" or not bool(getattr(widget, "_wuxian_ls_bound", False))
+        ):
+            self._configure_surface_window(
+                widget,
+                click_through=click_through,
+                anchor_top=anchor_top,
+                namespace=namespace,
+            )
+        self._apply_capture_exclusion(widget)
+
+    def _apply_capture_exclusion(self, widget: Any) -> None:
+        if self._overlay_helper is None:
+            return
+        try:
+            self._overlay_helper.set_exclude_from_capture(widget, self._screenshot_auto_hide_enabled)
+        except Exception:
+            pass
+
+    def _ensure_overlay_z_order(self) -> None:
+        """Keep interactive DesktopBar & DynamicIsland stacked cleanly above full-screen Teleprompter."""
+        if self._closed or self._teleprompter is None or not self._teleprompter.isVisible():
+            return
+        for surface in (self._desktop_bar, self._dynamic_island):
+            if surface is not None and surface.isVisible() and hasattr(surface, "raise_"):
+                try:
+                    surface.raise_()
+                except Exception:
+                    pass
+
+    def _is_mode_paused_hidden(self, mode_id: OverlayModeId) -> bool:
+        return self._pause_hide_enabled and self._mode_paused_hidden.get(mode_id, False)
+
+    def _on_bar_lock_toggled(self, locked: bool) -> None:
+        if self._closed:
+            return
+        locked = bool(locked)
+        self._config.set("overlays", "desktop_bar", "locked", locked, save=True)
+        cached = self._last_applied_mode_cfg.get("desktop_bar")
+        if cached is not None:
+            cfg_copy, pal = cached
+            cfg_copy["locked"] = locked
+            self._last_applied_mode_cfg["desktop_bar"] = (cfg_copy, pal)
+        if self._desktop_bar is not None:
+            self._configure_surface_window(
+                self._desktop_bar,
+                click_through=self._desktop_bar.effective_click_through,
+                anchor_top=False,
+                namespace="wuxian-desktop-bar",
+            )
+        self.bar_lock_changed.emit(locked)
+
+    def _on_bar_position_changed(self, x: int, y: int) -> None:
+        if self._closed:
+            return
+        self._last_bar_x = int(x)
+        self._config.set("overlays", "desktop_bar", "x", int(x), save=False)
+        self._config.set("overlays", "desktop_bar", "y", int(y), save=True)
+        cached = self._last_applied_mode_cfg.get("desktop_bar")
+        if cached is not None:
+            cfg_copy, pal = cached
+            cfg_copy["x"] = int(x)
+            cfg_copy["y"] = int(y)
+            self._last_applied_mode_cfg["desktop_bar"] = (cfg_copy, pal)
+        self.bar_position_changed.emit(int(x), int(y))
+
+    def _can_restore_island(self) -> bool:
+        if self._closed or self._playback_cleared or self._manually_faded_out:
+            return False
+        if "dynamic_island" not in self._enabled_modes:
+            return False
+        if self.is_screenshot_suppressed:
+            return False
+        if self._is_mode_paused_hidden("dynamic_island"):
+            return False
+        return self._dynamic_island is not None
+
+    def _restore_island_hover(self) -> None:
+        if not self._can_restore_island() or self._dynamic_island is None:
+            return
+        island = self._dynamic_island
+        cached = self._last_frames.get("dynamic_island")
+        if cached is not None:
+            island.update_frame(cached)
+        island.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        if not island.isVisible():
+            isl_ct = island.locked or island.hover_mode != "expand"
+            self._show_surface_window(
+                island,
+                click_through=isl_ct,
+                anchor_top=True,
+                namespace="wuxian-dynamic-island",
+                use_overlay_visible=False,
+            )
+
+    def _sync_screenshot_poll_timer(self) -> None:
+        should_poll = (
+            not self._closed
+            and self._screenshot_auto_hide_enabled
+            and bool(self._enabled_modes)
+            and self._overlay_helper is not None
+        )
+        if should_poll:
+            if not self._screenshot_poll_timer.isActive():
+                self._screenshot_poll_timer.start()
+        else:
+            self._screenshot_poll_timer.stop()
+            if self._auto_screenshot_suppressed:
+                self._auto_screenshot_suppressed = False
+                self._sync_visibility_for_suppression()
+
+    def _poll_screenshot_tool(self) -> None:
+        if self._closed or self._overlay_helper is None:
+            self._screenshot_poll_timer.stop()
+            return
+        try:
+            active = bool(self._overlay_helper.is_screenshot_tool_active())
+        except Exception:
+            active = False
+        if active != self._auto_screenshot_suppressed:
+            self._auto_screenshot_suppressed = active
+            self._sync_visibility_for_suppression()
+
+    def _sync_visibility_for_suppression(self) -> None:
+        if self._closed:
+            return
+        suppressed = self.is_screenshot_suppressed
+        if suppressed:
+            if self._teleprompter is not None:
+                self._teleprompter.set_overlay_visible(False)
+            if self._desktop_bar is not None:
+                self._desktop_bar.set_overlay_visible(False)
+            if self._dynamic_island is not None:
+                self._dynamic_island.set_overlay_visible(False)
+            return
+
+        # Do not resurrect overlays after playback has been cleared or manually paused
+        if self._playback_cleared or self._manually_faded_out:
+            return
+
+        # Restore enabled surfaces cleanly without stealing focus
+        if "teleprompter" in self._enabled_modes and not self._is_mode_paused_hidden("teleprompter"):
+            tp = self._ensure_teleprompter()
+            tp.set_overlay_visible(True)
+            self._apply_capture_exclusion(tp)
+            cached = self._last_frames.get("teleprompter")
+            if cached is not None and not cached.paused_hidden:
+                tp.update_frame(cached)
+
+        if "desktop_bar" in self._enabled_modes and not self._is_mode_paused_hidden("desktop_bar"):
+            bar = self._ensure_desktop_bar()
+            cached = self._last_frames.get("desktop_bar")
+            if cached is not None:
+                bar.update_frame(cached)
+            self._show_surface_window(
+                bar,
+                click_through=bar.effective_click_through,
+                anchor_top=False,
+                namespace="wuxian-desktop-bar",
+            )
+
+        if "dynamic_island" in self._enabled_modes and not self._is_mode_paused_hidden("dynamic_island"):
+            island = self._ensure_dynamic_island()
+            cached = self._last_frames.get("dynamic_island")
+            if cached is not None:
+                island.update_frame(cached)
+            if not island.hover_hidden:
+                isl_ct = island.locked or island.hover_mode != "expand"
+                self._show_surface_window(
+                    island,
+                    click_through=isl_ct,
+                    anchor_top=True,
+                    namespace="wuxian-dynamic-island",
+                )

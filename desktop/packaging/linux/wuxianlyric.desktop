@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=WuxianLyric
+Name[zh_CN]=无限歌词
+GenericName=Desktop Floating Lyrics
+GenericName[zh_CN]=桌面三形态悬浮歌词提词器
+Comment=Cross-platform 3-mode floating lyrics teleprompter, desktop bar & dynamic island
+Comment[zh_CN]=跨平台三形态全屏艺术字 / 经典桌面歌词 / 顶部灵动岛提词器
+Exec=wuxian-lyric %U
+Icon=wuxianlyric
+Terminal=false
+Categories=AudioVideo;Audio;Music;Qt;
+Keywords=lyrics;music;teleprompter;wuxian;limbus;歌词;提词器;桌面歌词;灵动岛;
+StartupNotify=true
+StartupWMClass=cc.aiwuxian.WuxianLyric
+X-AppImage-Version=3.0.0

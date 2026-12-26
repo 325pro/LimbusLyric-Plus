@@ -7,6 +7,8 @@ local.properties
 *.aab
 *.exe
 *.zip
+*.tar.gz
+*.sha256
 *.jks
 *.keystore
 signing.properties
@@ -20,12 +22,19 @@ web-portal-react/dist/
 # Python & IDE
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+desktop/.venv/
+desktop/.venv-linux/
+desktop/dist/
+*.AppImage
 .idea/
 .vscode/
 *.log
 
 # Personal configs & secrets
 ext_settings.json
+wuxian_v3_settings.json
 lyric_config.json
 named_fonts.json
 ai_reviews.json
