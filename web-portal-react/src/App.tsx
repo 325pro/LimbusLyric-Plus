@@ -7,11 +7,16 @@ import Community from './Community'
 import { Beta, Changelog, FeedbackPage, Notice } from './Pages'
 
 const navigation = [
-  ['#/', '下载中心'], ['#/community', '乐友广场'], ['#/beta', '抢先体验'], ['#/changelog', '更新日志'], ['#/notice', '公告'],
+  ['#/', '下载中心'], ['#/community', '乐友广场'], ['#/beta', '实验版本'], ['#/changelog', '更新日志'], ['#/notice', '公告'],
 ] as const
 const views = [...navigation, [feedbackRoute, '反馈建议']] as const
-const embedded = /MicroMessenger|QQ\//i.test(navigator.userAgent)
-const platform: Platform = /Android|Mobile|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'android' : 'pc'
+const ua = navigator.userAgent
+const embedded = /MicroMessenger|QQ\//i.test(ua)
+const platform: Platform = /Android|Mobile|iPhone|iPad|iPod/i.test(ua)
+  ? 'android'
+  : !/Android/i.test(ua) && /Linux|X11/i.test(ua)
+    ? 'linux'
+    : 'pc'
 
 function App() {
   const [hash, setHash] = useState(window.location.hash)

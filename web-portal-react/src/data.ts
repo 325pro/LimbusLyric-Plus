@@ -5,8 +5,10 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '1.9.4-beta1'
-export type Platform = 'pc' | 'android'
+export const pcBetaVersion = '3.0.0'
+export const linuxVersion = '3.0.0'
+export const linuxInstallCmd = 'curl -fsSL https://aiwuxian.cc/app/install_lazy.sh | bash'
+export type Platform = 'pc' | 'linux' | 'android'
 
 export interface Release {
   version: string
@@ -37,6 +39,40 @@ export const pcPackages = {
   bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v2.1.1.zip', size: '204.2 MB' },
   setup: { url: '/app/WuxianLyric_PC_v2.1.1_Setup.exe', size: '39.0 MB' },
 }
+
+export const linuxPackages = {
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.0.tar.gz', size: '221.5 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.0-x86_64.AppImage', size: '46.0 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.0-wayland-x86_64.AppImage', size: '72.3 MB' },
+}
+
+export const pcBetaRelease: Release = {
+  version: pcBetaVersion,
+  date: '2026-12-26',
+  title: '全新 Qt6 跨平台架构可选实验重构版（不覆盖 v2.1.1 正式通道）',
+  notes: [
+    '这是一次实验性质的全新跨平台架构尝试：与 Linux 正式版共享全新 PySide6 / Qt6 渲染与引擎底座，与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
+    '丝滑 120Hz 渐隐退场与快节奏自适应：暂停、停止、切歌与手动暂停输出均平滑淡出不硬闪；快节奏歌词自动压缩入场节奏不跳句、不漏字。',
+    '严格播放器锁定与视频/浏览器 100% 屏蔽：播放页新增「连接与词源」快捷卡，支持锁定 SPlayer-Next / 网易云 / QQ音乐 / 酷狗 / Spotify 或「通用媒体会话（仅音乐）」，看视频再也不会蹦歌词。',
+    '完整保留经典 3D 艺术提词（单行斜排、三层字号、单曲 DIY、样式预设、弹幕式显示区域）、传统桌面歌词与顶部灵动岛三形态同开与独立双语设置。',
+    '非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
+  ],
+}
+
+export const linuxLog: Release[] = [
+  {
+    version: linuxVersion,
+    date: '2026-12-26',
+    title: 'Linux 首个正式版发布 · 全新 Qt6 跨平台架构、原生 Wayland 与 SPlayer AI 整合包',
+    notes: [
+      '全新 PySide6 / Qt6 跨平台重写正式登陆 Linux：完整支持 X11（含 i3wm / bspwm 等平铺 WM 合成器检测与配置指引）、原生 Wayland（zwlr_layer_shell_v1 适配 KDE Plasma 6 / Hyprland / Sway / Niri）以及 GNOME Wayland 友好兼容回退。',
+      '双形态分发与一行懒人安装：提供「Linux SPlayer-Next AI 整合包（.tar.gz）」（解压运行 ./1-一键初始化并启动.sh 即开超级模式）与通用 / 原生 Wayland 双版单提词器 AppImage，更附带一行 curl 懒人命令自动识别桌面选包并创建应用菜单与桌面图标。',
+      '三形态同开与丝滑 120Hz 退场：3D 艺术提词、传统桌面歌词与顶部灵动岛支持任意组合同开与严格独立双语设置；暂停、停播与切歌平滑渐隐退场，快节奏歌词自适应压缩不跳句。',
+      '严格 MPRIS2 播放器绑定与视频屏蔽：支持锁定 SPlayer-Next / 网易云 / QQ音乐 / 酷狗 / Spotify 或「仅音乐模式」，自动屏蔽浏览器视频与本地视频播放器（VLC / mpv / Bilibili 等）。',
+      '作为全新跨平台架构的实验性迈步，非常欢迎大家使用主界面内置「💬 提交反馈」（自动附带脱敏日志）帮助打磨，也欢迎去「巴士乐友广场」推歌聊天、交流 Linux 听歌体验！',
+    ],
+  },
+]
 
 export const pcLog: Release[] = [
   {
@@ -274,8 +310,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  setup: { url: '/app/beta/LimbusLyric_PC_v1.9.4-beta1_Setup.exe', size: '39.0 MB' },
-  bundle: { url: '/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.4-beta1.zip', size: '204.2 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.0.zip', size: '194.1 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.0_Setup.exe', size: '31.2 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

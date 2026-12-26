@@ -3,11 +3,14 @@ import {
   ArrowRight, ArrowUpRight, BatteryCharging, Bell, Box, Check, CircleAlert, FileType2,
   Github, LoaderCircle, Megaphone, MessageSquare, Send,
   FlaskConical, Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
-  Pickaxe, ShieldCheck, Smartphone, type LucideIcon,
+  Pickaxe, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
-import { CopyButton, External, Feedback, Logo, PageTitle } from './components'
-import { allIssues, androidFallback, groupNumber, issues, pcLog, pcVersion, repo, submitFeedback,
-  type AndroidInfo, type Platform, type Release } from './data'
+import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
+import {
+  allIssues, androidFallback, groupNumber, issues, linuxLog, linuxVersion,
+  pcBetaPackages, pcBetaRelease, pcBetaVersion, pcLog, pcVersion, repo, submitFeedback,
+  type AndroidInfo, type Platform, type Release,
+} from './data'
 
 export function Beta() {
   return (
@@ -15,31 +18,56 @@ export function Beta() {
       <section className="glass beta-cover">
         <Logo beta />
         <div>
-          <span className="eyebrow"><FlaskConical />WuxianLyric Beta</span>
-          <h1>抢先体验</h1>
-          <p>本期两端的体验功能都已进入正式版，欢迎前往下载中心体验。</p>
+          <span className="eyebrow"><FlaskConical />WuxianLyric v{pcBetaVersion} Experimental</span>
+          <h1>可选实验版本</h1>
+          <p>全新 Qt6 跨平台架构现已推出 Windows v{pcBetaVersion} 可选实验重构版，保留 Windows v{pcVersion} 稳定正式版通道，欢迎自由尝鲜体验！</p>
         </div>
       </section>
       <div className="advisory">
         <CircleAlert />
-        <p><strong>更新提示</strong>　Android 用户可在应用内「支持」页检查更新，自动匹配当前版本的签名。</p>
+        <p><strong>这是一次实验性质的全新跨平台架构尝试</strong>　Windows v{pcBetaVersion} 不会覆盖旧版 v{pcVersion} 正式版通道，随时可与稳定版区分使用。非常欢迎大家尝鲜体验、多点软件内或网站「提交反馈」帮助一起打磨，也欢迎顺便去 <a className="text-link" href="#/community">「巴士乐友广场」</a> 看看大家在听什么歌、聊聊新版本感受！</p>
       </div>
+
+      <section className="glass card pc beta-hero-card">
+        <div className="beta-hero-head">
+          <h2><Monitor />Windows 电脑版 v{pcBetaVersion}（可选实验重构版）</h2>
+          <span className="pill"><FlaskConical />实验重构 · 不覆盖 v{pcVersion}</span>
+        </div>
+        <span className="release-tag">发布日期 {pcBetaRelease.date} · 全新 PySide6 / Qt6 架构 · 提供 SPlayer AI 整合包与独立安装包</span>
+        <ul className="feature-list">
+          {pcBetaRelease.notes.map((note, i) => (
+            <li key={i}><Check /><span>{note}</span></li>
+          ))}
+        </ul>
+        <div className="beta-downloads">
+          <PackageButton primary file={pcBetaPackages.bundle}>
+            Windows v{pcBetaVersion} 实验版 · SPlayer-Next AI 整合包 · ZIP
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.setup}>
+            Windows v{pcBetaVersion} 实验版 · 单提词器独立安装包 · EXE
+          </PackageButton>
+        </div>
+        <div className="actions beta-actions">
+          <Feedback className="btn solid">提交尝鲜反馈</Feedback>
+          <a className="btn secondary" href="#/community"><Sparkles />逛逛巴士乐友广场</a>
+          <a className="text-link" href="#/#pc">需要稳妥日常使用？返回 Windows v{pcVersion} 正式版<ArrowRight /></a>
+        </div>
+      </section>
+
       <div className="columns beta-cards">
-        <section className="glass card android">
-          <h2><Smartphone />Android 手机版</h2>
-          <span className="release-tag">v{androidFallback.version} · 正式版</span>
-          <p>Android v{androidFallback.version} 已上线挖孔屏灵动岛（支持自定义宽高、4 套丝滑动效与防抖扫色）、经典桌面歌词智能换行与锁定双击解锁、三形态独立双语设置，以及 0–300 秒自定义暂停隐藏。</p>
-          <a className="btn secondary" href="#/#android">前往 Android 下载区<ArrowRight /></a>
+        <section className="glass card linux">
+          <h2><Terminal />Linux 电脑版 v{linuxVersion} 正式版</h2>
+          <span className="release-tag">v{linuxVersion} · Linux 首个正式版（X11 + 原生 Wayland）</span>
+          <p>与 Windows v{pcBetaVersion} 实验版共享同一套 Qt6 跨平台架构：支持 X11 / i3wm 与 KDE 6 / Hyprland / Sway / Niri 原生 Wayland，提供 SPlayer-Next AI 整合包、双版 AppImage 与一行懒人安装命令。</p>
+          <a className="btn secondary" href="#/#linux">前往 Linux 正式版下载区<ArrowRight /></a>
         </section>
-        <section className="glass card pc">
-          <h2><Monitor />Windows 电脑版</h2>
-          <span className="release-tag">v{pcVersion} · 正式版</span>
-          <p>Windows v{pcVersion} 支持艺术悬浮提词、传统桌面歌词与顶部灵动岛任意组合同开与托盘右键一键开关，各形态独立设置双语或仅正文，支持自定义宽高、鼠标移入避让与 0 秒暂停即隐。</p>
-          <a className="btn secondary" href="#/#pc">前往 Windows 下载区<ArrowRight /></a>
-          <div className="feedback-note">
-            <h3>试用时遇到问题？</h3>
-            <p>请附上系统版本、无限歌词版本和复现步骤。上传截图前记得遮住个人信息。</p>
-            <Feedback>反馈尝鲜体验</Feedback>
+        <section className="glass card android">
+          <h2><Smartphone />稳定正式版通道</h2>
+          <span className="release-tag">Windows v{pcVersion} · Android v{androidFallback.version} · 正式版持续保留</span>
+          <p>日常追求稳妥的用户可继续使用 Windows v{pcVersion} 正式版与 Android v{androidFallback.version} 正式版（支持挖孔屏灵动岛、三形态独立双语与应用内自动匹配签名更新）。</p>
+          <div className="actions">
+            <a className="btn secondary" href="#/#pc">Windows v{pcVersion} 正式版<ArrowRight /></a>
+            <a className="btn secondary" href="#/#android">Android v{androidFallback.version} 正式版<ArrowRight /></a>
           </div>
         </section>
       </div>
@@ -48,10 +76,24 @@ export function Beta() {
 }
 
 function Timeline({ platform, items }: { platform: Platform; items: Release[] }) {
-  const pc = platform === 'pc'
+  const meta = platform === 'pc'
+    ? { Icon: Monitor, title: 'Windows PC（稳定正式通道）' }
+    : platform === 'linux'
+      ? { Icon: Terminal, title: 'Linux 电脑版（v3.0.0 正式版）' }
+      : { Icon: Smartphone, title: 'Android 手机版' }
   return (
     <article className={'glass card timeline ' + platform}>
-      <h2>{pc ? <Monitor /> : <Smartphone />}{pc ? 'Windows PC' : 'Android'}</h2>
+      <h2><meta.Icon />{meta.title}</h2>
+      {platform === 'pc' && (
+        <div className="exp-banner">
+          <FlaskConical aria-hidden="true" />
+          <div>
+            <strong>Windows v{pcBetaVersion} 可选实验重构版已同步上线</strong>
+            <span>全新 Qt6 跨平台架构独立于 v{pcVersion} 稳定通道，支持 120Hz 退场与严格播放器锁定。</span>
+          </div>
+          <a className="text-link" href="#/beta">前往实验版本<ArrowRight /></a>
+        </div>
+      )}
       <ol>
         {items.map(({ version, date, title, notes }, index) => (
           <li key={version + '-' + index}>
@@ -70,17 +112,18 @@ function Timeline({ platform, items }: { platform: Platform; items: Release[] })
 }
 
 export function Changelog({ android, platform }: { android: AndroidInfo; platform: Platform }) {
-  const [active, setActive] = useState(platform)
+  const [active, setActive] = useState<Platform>(platform)
+  const items = active === 'pc' ? pcLog : active === 'linux' ? linuxLog : android.changelog
   return (
     <>
-      <PageTitle title="版本更新日志" tag="Release notes">按平台查看每个版本的新功能、体验改进与问题修复。</PageTitle>
-      <div className="switcher" role="group" aria-label="切换平台">
+      <PageTitle title="版本更新日志" tag="Release notes">按平台查看 Windows、Linux 与 Android 每个版本的新功能、体验改进与问题修复。</PageTitle>
+      <div className="switcher changelog-switcher" role="group" aria-label="切换平台">
         <button aria-pressed={active === 'pc'} onClick={() => setActive('pc')}><Monitor />Windows</button>
+        <button aria-pressed={active === 'linux'} onClick={() => setActive('linux')}><Terminal />Linux</button>
         <button aria-pressed={active === 'android'} onClick={() => setActive('android')}><Smartphone />Android</button>
       </div>
-      <div className={'columns timelines show-' + active}>
-        <Timeline platform="pc" items={pcLog} />
-        <Timeline platform="android" items={android.changelog} />
+      <div className="timelines single-timeline">
+        <Timeline platform={active} items={items} />
       </div>
     </>
   )
@@ -96,27 +139,27 @@ const permissions: [LucideIcon, string, string][] = [
 ]
 
 export function Notice() {
-  const latestPc = pcLog[0]
   return (
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
-      <section className="glass card pc release-notice" id="latest-release">
-        <h2><Megaphone />无限歌词（原巴士提词器）· 重大更新公告</h2>
-        <span className="release-tag">发布日期 {latestPc.date} · Windows PC v{pcVersion}（H96 扩展 1.20.1）与 Android v{androidFallback.version} 正式版均已上线</span>
+      <section className="glass card linux release-notice" id="latest-release">
+        <h2><Megaphone />v{linuxVersion} 跨平台实验性尝试 · Linux 正式发布 · Windows 可选实验版上线</h2>
+        <span className="release-tag">发布日期 2026-12-26 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>更新致歉说明</strong>　近期集中完成了品牌焕新、多形态上线与实机反馈修复，更新版本比较频繁，给大家带来较多的更新提示敬请谅解！</p>
+          <p><strong>实验性质架构说明</strong>　这是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为首个正式版正式发布。</p>
         </div>
         <ul className="feature-list">
-          <li><Smartphone /><span>Android v{androidFallback.version}：根治桌面歌词贴底长短句回弹与动画末帧微闪，新增双击解锁手势隔离防误拖动，补齐横竖屏宽度重置与同曲 seek 体验优化，安装包名统一焕新为 WuxianLyric_*。</span></li>
-          {latestPc.notes.map((note, i) => (
-            <li key={i}><Check /><span>{note}</span></li>
-          ))}
+          <li><Terminal /><span>Linux v{linuxVersion} 正式版全面适配 X11（含 i3wm / 平铺 WM 提示）、原生 Wayland（zwlr_layer_shell_v1 覆盖 KDE Plasma 6 / Hyprland / Sway / Niri）及 GNOME 友好兼容模式，并附带一行懒人安装命令自动选包建图标。</span></li>
+          <li><Monitor /><span>无论 Linux 正式版还是 Windows v{pcBetaVersion} 实验版，均提供「SPlayer-Next AI 整合包」与「单提词器」双形态，开箱支持三态同开、独立双语、120Hz 丝滑退场与严格播放器锁定（看视频不蹦歌词）。</span></li>
+          <li><MessageSquare /><span>欢迎大家多写反馈！新版软件主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速定位实机问题。</span></li>
+          <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
         </ul>
         <div className="actions">
-          <a href="#/#pc" className="btn solid">前往下载 Windows v{pcVersion}<ArrowRight /></a>
-          <a href="#/#android" className="btn secondary">下载 Android v{androidFallback.version}<ArrowRight /></a>
-          <a href="#/changelog" className="text-link">查看全部版本更新日志<ArrowRight /></a>
+          <a href="#/#linux" className="btn solid">前往 Linux 正式版<ArrowRight /></a>
+          <a href="#/beta" className="btn secondary"><FlaskConical />尝鲜 Windows v{pcBetaVersion} 实验版</a>
+          <a href="#/community" className="btn secondary"><Sparkles />去乐友广场看看</a>
+          <Feedback className="btn secondary">提交反馈</Feedback>
         </div>
       </section>
       <section className="glass card permissions android" id="permissions">
@@ -157,7 +200,13 @@ export function Notice() {
 }
 
 const feedbackPlatforms = [
-  'Android 手机版', 'Windows 电脑版（独立安装包）', 'Windows 电脑版（SPlayer 整合包）', '官网 / 其他',
+  'Android 手机版',
+  'Windows 电脑版（独立安装包）',
+  'Windows 电脑版（SPlayer 整合包）',
+  'Windows 电脑版（v3.0.0 实验版）',
+  'Linux 电脑版（单提词器 AppImage）',
+  'Linux 电脑版（SPlayer 整合包）',
+  '官网 / 其他',
 ]
 const feedbackTypes = ['Bug 反馈', '功能建议', '体验优化', '其他']
 
@@ -228,7 +277,13 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
           <form onSubmit={send} aria-busy={pending}>
             <fieldset disabled={pending}>
               <label>使用平台
-                <select name="platform" defaultValue={feedbackPlatforms[platform === 'pc' ? 1 : 0]}>
+                <select name="platform" defaultValue={
+                  platform === 'linux'
+                    ? 'Linux 电脑版（单提词器 AppImage）'
+                    : platform === 'pc'
+                      ? 'Windows 电脑版（独立安装包）'
+                      : 'Android 手机版'
+                }>
                   {feedbackPlatforms.map(item => <option key={item}>{item}</option>)}
                 </select>
               </label>
@@ -238,10 +293,16 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
                 </select>
               </label>
               <label>软件版本
-                <input name="version" maxLength={32} placeholder={`Android v${androidFallback.version} / Windows v${pcVersion}`} />
+                <input name="version" maxLength={32} placeholder={`Linux v${linuxVersion} / Windows v${pcVersion} 或 v${pcBetaVersion} / Android v${androidFallback.version}`} />
               </label>
               <label><span>系统与播放器环境 <small>选填</small></span>
-                <input name="env" maxLength={80} placeholder={platform === 'pc' ? 'Win11 + SPlayer-Next' : '小米 14 + 网易云'} />
+                <input name="env" maxLength={80} placeholder={
+                  platform === 'linux'
+                    ? 'Arch KDE 6 Wayland + SPlayer-Next'
+                    : platform === 'pc'
+                      ? 'Win11 + SPlayer-Next'
+                      : '小米 14 + 网易云'
+                } />
               </label>
               <label className="full-field">
                 <span className="description-head">

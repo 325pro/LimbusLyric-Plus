@@ -2,16 +2,23 @@
 
 > **作者初衷**：「为了让更多人有免费的，更好的体验」
 
-全平台免费开源悬浮歌词工具：包含 **Windows 桌面端三态悬浮歌词与 SPlayer-Next / AI 增强扩展（v2.1.1）**、**Android 原生三态悬浮歌词 App（v1.7.1，Kotlin + Jetpack Compose）**、**可选插件化「无限乐友广场」** 以及 **官方发布与反馈中心网页**。
+全平台免费开源悬浮歌词工具：包含 **Windows 桌面端正式版（v2.1.1）与可选实验重构版（v3.0.0）**、**Linux 原生跨平台正式版（v3.0.0，支持 X11 / i3wm / 原生 Wayland 与 SPlayer-Next AI 整合包）**、**Android 原生三态悬浮歌词 App（v1.7.1，Kotlin + Jetpack Compose）**、**可选插件化「无限乐友广场」** 以及 **官方发布与反馈中心网页**。
 
-> 🌐 **官方发布页与安装包下载**：https://aiwuxian.cc/app/
+> 🌐 **官方发布页与全平台下载**：https://aiwuxian.cc/app/
+> 🧪 **Windows v3.0.0 可选实验重构版入口**：https://aiwuxian.cc/app/#/beta
+> 🐧 **Linux 一行懒人安装（自动识别 X11 / 原生 Wayland）**：`curl -fsSL https://aiwuxian.cc/app/install_lazy.sh | bash`
 
-> 📢 **更新说明**：近期集中推进了品牌焕新、多形态上线与实机反馈修复，更新版本比较频繁，给大家带来较多的更新提示敬请谅解！
+> 📢 **关于 v3.0.0 的说明**：v3.0.0 是一次实验性质的全新 PySide6 / Qt6 跨平台架构尝试——**Linux 端今日正式发布**（同步提供 SPlayer-Next AI 整合包与通用/原生 Wayland 双版 AppImage），**Windows 端作为可选实验版与 v2.1.1 正式版并行发布、互不覆盖**。非常欢迎体验后通过软件内「提交反馈」（自动附带脱敏日志）多写点反馈，也欢迎去「巴士乐友广场」逛逛交流！
 
 ---
 
-## ✨ 本次重大更新亮点（PC v2.1.1 · Android v1.7.1）
+## ✨ 最新发布亮点（Linux v3.0.0 正式版 · Windows v3.0.0 可选实验版 · Windows v2.1.1 / Android v1.7.1）
 
+- **🐧 Linux v3.0.0 正式首发 & 🧪 Windows v3.0.0 可选实验版（全新 Qt6 跨平台统一核心）**：
+  - **Linux 懒人双形态**：提供 `WuxianLyric_Linux_SPlayer_AI_v3.0.0.tar.gz`（内含 SPlayer-Next v1.2.1 + 双版无限歌词 AppImage + 一键初始化脚本）与单提词器 AppImage（含通用版与原生 `zwlr_layer_shell_v1` Wayland 版，一行 `curl` 命令自动选包并创建应用菜单图标）；
+  - **全桌面与窗口管理器适配**：完整支持 X11（含 i3wm 等平铺 WM 合成器检测与配置指引）、KDE Plasma 6 / Hyprland / Sway / Niri 原生 Wayland 穿透与 GNOME 兼容回退；
+  - **120Hz 丝滑退场与严格连接锁定**：高刷屏自适应 120FPS 脏矩形重绘、快歌逐字不卡不跳行、0–300 秒自由退场时间、暂停/停止自然渐隐；首页「连接与词源」严格锁定目标音乐播放器，彻底屏蔽看视频误弹歌词；
+  - **三形态同开 + 独立艺术字体开关 + 弹幕式显示区域**：3D 艺术提词、传统桌面歌词、顶部灵动岛三态同开与独立双语隔离，可独立控制各形态是否使用艺术字体；内置带脱敏日志的「提交反馈」与纯插件化「巴士乐友广场」。
 - **PC v2.1.1 / Android v1.7.1 稳定性与三态彻底隔离修复**：PC 端隔离公共主轨选源与紧凑窗口异步译文补取，修复冻结宿主 `H95F5b` 层渲染问题、仅译文历史行残留与译文防串译校验；Android 端根治桌面歌词贴底长短句回弹与末帧微闪，新增双击解锁手势隔离并补齐切屏宽度重置与同曲 seek 优化；双端安装包文件名统一焕新为纯英文 `WuxianLyric_*`；
 
 - **品牌焕新**：巴士提词器正式更名为 **无限歌词（WuxianLyric）**，保留全部原有安装标识、应用包名、本地配置与自动更新通道，老用户可无痛原位升级；
@@ -52,6 +59,7 @@
 
 | 目录 | 说明 |
 | :--- | :--- |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.0 正式版 / Windows v3.0.0 可选实验版）**：Python + PySide6 / Qt6 全新重写，含 120Hz 三态悬浮引擎、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接、AppImage / Inno Setup 打包与 `install_lazy.sh` 懒人安装脚本。 |
 | `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose + 硬件加速全局悬浮窗，涵盖 3D 艺术提词、经典桌面歌词（智能换行 + 锁定双击解锁）与挖孔屏灵动岛三形态、独立双语控制、0–300 秒暂停自动隐藏、四大混合词源、导入字体/底图、应用内一键带日志反馈及同签名原地自动更新。 |
 | `pc-extension/` | **Windows 电脑端增强与插件（v2.1.1 / H96 1.20.1）**：含三态同开悬浮引擎（`limbus_overlay_modes.py`）、托盘一键开关与独立双语、SPlayer-Next 毫秒级直连引擎、AI 乐评与无损 `.ttml` 双语歌词回传插件（`limbus-ai-assistant.js`）、截屏自动关词、Inno Setup 打包脚本及整合包一键启动脚本。 |
 | `web-portal-react/` | **官方 React 发布、互动预览与乐友广场前端**：实时三态交互预览、双端下载与更新日志、免登录直连反馈页与「无限乐友广场」。 |

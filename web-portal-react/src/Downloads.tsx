@@ -1,18 +1,21 @@
 import { useEffect, useRef } from 'react'
 import {
-  ArrowDown, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp, Code2, CupSoda,
-  Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor, 
-  CirclePlay, ShieldCheck, Smartphone, type LucideIcon,
+  ArrowDown, ArrowRight, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp, Code2, CupSoda,
+  Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor,
+  CirclePlay, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
 import PreviewStage from './PreviewStage'
-import { official, pcPackages, pcVersion, repo, type AndroidInfo, type Platform, type Stats } from './data'
+import {
+  linuxInstallCmd, linuxPackages, linuxVersion, official, pcBetaVersion, pcPackages, pcVersion,
+  repo, type AndroidInfo, type Platform, type Stats,
+} from './data'
 
 const highlights: [LucideIcon, string, string][] = [
   [Layers3, '三态自由同开', '艺术字 · 桌面歌词 · 灵动岛'],
   [AudioLines, '独立双语控制', '各形态可单独选双语或纯正文'],
   [Smartphone, '自定义暂停超时', '0 秒即隐，支持 0–300 秒调节'],
-  [Code2, '双端免费开源', 'Windows 与 Android 无广告'],
+  [Code2, '三端免费开源', 'Windows · Linux · Android 无广告'],
 ]
 
 function Showcase() {
@@ -214,12 +217,12 @@ function Showcase() {
 type Props = { android: AndroidInfo; platform: Platform; stats: Stats | null }
 
 function Hero({ android, platform, stats }: Props) {
-  const mobile = platform === 'android'
+  const ctaLabel = platform === 'linux' ? 'Linux' : platform === 'android' ? 'Android' : 'Windows'
   return (
     <section className="hero">
       <div className="hero-copy">
         <div className="versions"><span className="status-dot" />Windows v{pcVersion}
-          <b>·</b> Android v{android.version} <b>·</b> 纯净免费开源
+          <b>·</b> Linux v{linuxVersion} <b>·</b> Android v{android.version} <b>·</b> 纯净免费开源
         </div>
         <h1>无限歌词<span className="hero-star">✦</span></h1>
         <p className="tagline">让歌词，浮在你的屏幕上。</p>
@@ -227,16 +230,17 @@ function Hero({ android, platform, stats }: Props) {
           <figcaption>作者初衷</figcaption>
           <blockquote>为了让更多人有免费的，更好的体验</blockquote>
         </figure>
-        <p className="intro">在电脑和手机上，用你最舒服的方式看歌词。电脑端支持 3D 艺术字、传统桌面歌词与顶部灵动岛任意组合同开、托盘右键一键切换，各形态独立设置双语或仅正文；手机端新增挖孔屏灵动岛与桌面歌词双击解锁。暂停时可设 0 秒即隐，也可多留一会儿。</p>
+        <p className="intro">在 Windows、Linux 和 Android 上，用你最舒服的方式看歌词。电脑端支持 3D 艺术字、传统桌面歌词与顶部灵动岛任意组合同开、托盘右键一键切换，各形态独立设置双语或仅正文；Linux 首个正式版现已支持 X11 与原生 Wayland；手机端支持挖孔屏灵动岛与桌面歌词双击解锁。</p>
         {stats && <div className="stats">
           <span><Flame />累计已有 <strong>{stats.total.toLocaleString('zh-CN')}</strong> 人次下载体验</span>
           <span>Android {stats.android.toLocaleString('zh-CN')} 次</span>
           <span>Windows {stats.pc.toLocaleString('zh-CN')} 次</span>
         </div>}
         <div className="actions hero-actions">
-          <a href={'#/#' + platform} className="btn solid"><Download />下载 {mobile ? 'Android' : 'Windows'} 版<ArrowDown /></a>
+          <a href={'#/#' + platform} className="btn solid"><Download />下载 {ctaLabel} 版<ArrowDown /></a>
+          <a href="#/beta" className="btn secondary"><FlaskConical />Windows v{pcBetaVersion} 实验版</a>
           <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
-          <a href="#/beta" className="btn secondary"><FlaskConical />抢先体验</a>
+          <a href="#/community" className="text-link"><Sparkles />逛逛乐友广场</a>
         </div>
       </div>
       <Showcase />
@@ -266,11 +270,16 @@ function Modes() {
   )
 }
 
-function PlatformHead({ pc, version, suggested }: { pc?: boolean; version: string; suggested: boolean }) {
+function PlatformHead({ kind, version, suggested }: { kind: Platform; version: string; suggested: boolean }) {
+  const meta = kind === 'pc'
+    ? { Icon: Monitor, title: 'Windows 电脑版' }
+    : kind === 'linux'
+      ? { Icon: Terminal, title: 'Linux 电脑版' }
+      : { Icon: Smartphone, title: 'Android 手机版' }
   return (
     <div className="platform-head">
-      <div className="icon-box">{pc ? <Monitor /> : <Smartphone />}</div>
-      <div><h3>{pc ? 'Windows 电脑版' : 'Android 手机版'}</h3><small>正式版 · v{version}</small></div>
+      <div className="icon-box"><meta.Icon /></div>
+      <div><h3>{meta.title}</h3><small>正式版 · v{version}</small></div>
       {suggested && <span className="pill"><Check />当前设备</span>}
     </div>
   )
@@ -281,11 +290,15 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
     <section aria-labelledby="downloads">
       <div className="section-head">
         <h2 id="downloads">下载中心</h2>
-        <div className="platform-jumps"><a href="#/#pc"><Monitor /> Windows</a><a href="#/#android"><Smartphone /> Android</a></div>
+        <div className="platform-jumps">
+          <a href="#/#pc"><Monitor /> Windows</a>
+          <a href="#/#linux"><Terminal /> Linux</a>
+          <a href="#/#android"><Smartphone /> Android</a>
+        </div>
       </div>
       <div className={'columns downloads prefer-' + platform}>
         <article className="glass card platform pc" id="pc">
-          <PlatformHead pc version={pcVersion} suggested={platform === 'pc'} />
+          <PlatformHead kind="pc" version={pcVersion} suggested={platform === 'pc'} />
           <div className="edition">
             <h4>Windows AI 全家桶整合包 <span className="pill">推荐</span></h4>
             <p>包含无限歌词、SPlayer-Next 和 AI 音乐助手。解压即用，支持艺术提词 / 桌面歌词 / 灵动岛多形态同时开启、托盘快捷开关与 AI 双语歌词生成。</p>
@@ -297,9 +310,40 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
             <PackageButton file={pcPackages.setup}>下载独立版 · EXE</PackageButton>
           </div>
           <Modes />
+          <div className="beta-callout">
+            <FlaskConical aria-hidden="true" />
+            <div>
+              <span>想尝鲜全新 Qt6 重构的 Windows v{pcBetaVersion} 可选实验版？</span>
+              <a className="text-link" href="#/beta">前往实验版下载<ArrowRight /></a>
+            </div>
+          </div>
+        </article>
+        <article className="glass card platform linux" id="linux">
+          <PlatformHead kind="linux" version={linuxVersion} suggested={platform === 'linux'} />
+          <div className="edition">
+            <h4>Linux SPlayer-Next AI 整合包 <span className="pill">推荐</span></h4>
+            <p>内含 SPlayer-Next Linux + 无限歌词通用 / Wayland 双版 AppImage 与两款插件，解压运行 <code>./1-一键初始化并启动.sh</code> 即可开启超级模式。</p>
+            <PackageButton primary file={linuxPackages.bundle}>下载整合包 · TAR.GZ</PackageButton>
+          </div>
+          <div className="edition">
+            <h4>Linux 单提词器 AppImage</h4>
+            <p>兼容 MPRIS2 播放器，自动屏蔽视频与浏览器弹窗；按桌面环境选择通用版或原生 Wayland 增强版，亦可直接用下方懒人命令一键安装。</p>
+            <PackageButton file={linuxPackages.universal}>通用版（X11 / GNOME / 全发行版）</PackageButton>
+            <PackageButton file={linuxPackages.wayland}>原生 Wayland 增强版（KDE 6 / Hyprland / Sway / Niri）</PackageButton>
+          </div>
+          <div className="lazy-cmd">
+            <div className="lazy-cmd-head">
+              <span><Terminal />一行懒人安装命令</span>
+              <small>自动识别桌面选包并创建图标</small>
+            </div>
+            <div className="lazy-cmd-row">
+              <code>{linuxInstallCmd}</code>
+              <CopyButton value={linuxInstallCmd}>复制</CopyButton>
+            </div>
+          </div>
         </article>
         <article className="glass card platform android" id="android">
-          <PlatformHead version={android.version} suggested={platform === 'android'} />
+          <PlatformHead kind="android" version={android.version} suggested={platform === 'android'} />
           <div className="edition">
             <h4>新用户正式安装包 <span className="pill">首次安装</span></h4>
             <p>第一次使用请选择正式版。内置 3D 艺术提词、经典桌面歌词（智能换行 + 锁定双击解锁）与挖孔屏灵动岛，三形态独立双语设置，支持自定义字体与 6 套主题。</p>

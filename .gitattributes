@@ -1,0 +1,7 @@
+*.sh text eol=lf
+*.desktop text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+CMakeLists.txt text eol=lf
+PKGBUILD text eol=lf
+*.yml text eol=lf

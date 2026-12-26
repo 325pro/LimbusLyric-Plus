@@ -1,15 +1,17 @@
 {
-  "tag_name": "v1.9.4-beta1",
-  "version": "1.9.4-beta1",
+  "tag_name": "v3.0.0",
+  "version": "3.0.0",
   "prerelease": true,
-  "name": "巴士提词器 LimbusLyric PC v1.9.4-beta1 抢先体验版",
+  "name": "无限歌词 WuxianLyric Windows v3.0.0 可选实验重构版",
   "html_url": "https://aiwuxian.cc/app/#/beta",
-  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v1.9.4-beta1",
-  "installer_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_v1.9.4-beta1_Setup.exe",
-  "installer_name": "LimbusLyric_PC_v1.9.4-beta1_Setup.exe",
-  "installer_sha256": "fbb8dbc7c469f2d1f7b28c67214699bf00bc49498ccb42344a51ffbf3525b490",
-  "installer_size": 40872246,
-  "bundle_url": "https://aiwuxian.cc/app/beta/LimbusLyric_PC_SPlayer_AI_v1.9.4-beta1.zip",
-  "bundle_size": 214093785,
-  "body": "抢先体验版 v1.9.4-beta1（H96 扩展 1.18.2 / AI 音乐助手 1.5.1）：\n- 同步正式版 v1.9.4 全部内置「新手教程」与「提交反馈」功能：5 页零门槛教程覆盖普通模式 3 步上手、外观/快慢微调、常见问题及超级模式插件安装更新；支持提词器内自动扫描设备与播放器信息并免开浏览器直传官网反馈后台；\n- 延续「截屏自动关词」双层防护（同步与输出 → 歌词输出下方，默认开启）：Win10 2004+ 排除截图画面中的桌面歌词，并在常见截屏蒙层激活时自动临时隐藏、结束后恢复，不影响 OBS 独立输出；\n- 延续「八芒星 · 暗夜封面」默认主题与 4 色自定义实时配色面板，并保持体验版通道感知更新检查（不误提示回退同主版本正式版 v1.9.4）。"
+  "github_url": "https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.0",
+  "installer_url": "https://aiwuxian.cc/app/beta/WuxianLyric_PC_v3.0.0_Setup.exe",
+  "installer_name": "WuxianLyric_PC_v3.0.0_Setup.exe",
+  "installer_sha256": "6aad1fc2214c5ac02ac6cf3524ef03c87e63ac3afae2d3cf28cca92712bfb586",
+  "installer_size": 32668944,
+  "bundle_url": "https://aiwuxian.cc/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.0.zip",
+  "bundle_name": "WuxianLyric_PC_SPlayer_AI_v3.0.0.zip",
+  "bundle_sha256": "8051a48f510350e1a8a45d8a79e2f5339e7acab14f161d7ca6eec161b3141b56",
+  "bundle_size": 203539140,
+  "body": "可选实验重构版 v3.0.0（跨平台 Qt6 统一核心 · AI 音乐助手 1.5.1）：\n- 这是一次实验性质的全新架构尝试！原 Windows v2.1.1 正式版继续保留在官网首页，欢迎尝鲜并点击主界面「提交反馈」（自动附带今日脱敏日志）多写点反馈，也欢迎顺便去「巴士乐友广场」逛逛交流。\n- 全新 Qt6 跨平台核心（与正式发布的 Linux v3.0.0 同源）：三态同开（3D 艺术悬浮提词 / 传统桌面歌词 / 顶部灵动岛）、独立双语、弹幕式显示区域与独立艺术字体开关。\n- 快歌逐字不卡不跳行、0–300 秒自由退场时间、暂停/停止自然渐隐、240Hz 自适应 120FPS 顺滑退场与脏矩形局部重绘。\n- 首页新增「连接与词源」严格绑定目标播放器与词源，看视频绝不误弹歌词；支持单提词器安装包与 SPlayer-Next AI 整合包双形态。"
 }

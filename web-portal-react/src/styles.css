@@ -7,6 +7,7 @@
   --quiet: #a39bae;
   --rose: #e3a7b3;
   --violet: #c5a6ff;
+  --cyan: #7fd4ff;
   --mint: #8fe0b8;
   --line: rgba(235,222,255,.105);
   --accent: var(--rose);
@@ -144,6 +145,7 @@ nav a[aria-current]::after {
   -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px)
 }
 .pc, .credits { --accent: var(--violet); --rgb: 197,166,255 }
+.linux { --accent: var(--cyan); --rgb: 127,212,255 }
 .android, .minecraft { --accent: var(--mint); --rgb: 143,224,184 }
 .columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space) }
 .card { min-width: 0; padding: clamp(23px, 2.55vw, 32px); overflow-wrap: anywhere }
@@ -408,9 +410,47 @@ nav a[aria-current]::after {
 .section-head::before { content: ''; order: 1; flex: 1; height: 1px; background: linear-gradient(90deg,var(--line),transparent); margin-left: 12px }
 .platform-jumps { order: 2; gap: 18px }
 .platform-jumps a { color: var(--muted); font-size: 14px; gap: 6px; min-height: 40px }
+.downloads { grid-template-columns: repeat(3,minmax(0,1fr)); align-items: stretch }
+.downloads .card { display: flex; flex-direction: column; padding: clamp(20px, 2vw, 26px) }
+.downloads .edition p { min-height: 5.2em }
+.downloads .edition code {
+  font: 500 12.5px/1.4 ui-monospace, Consolas, monospace;
+  padding: 2px 6px; border-radius: 6px;
+  background: rgba(var(--rgb),.11); color: var(--ink)
+}
 .platform { transition: border-color .2s }
-.prefer-pc .pc, .prefer-android .android {
-  border-color: rgba(var(--rgb),.34); box-shadow: inset 0 1px 0 rgba(var(--rgb),.17), 0 15px 48px rgba(var(--rgb),.045)
+.prefer-pc .pc, .prefer-linux .linux, .prefer-android .android {
+  border-color: rgba(var(--rgb),.38); box-shadow: inset 0 1px 0 rgba(var(--rgb),.20), 0 15px 48px rgba(var(--rgb),.06)
+}
+.beta-callout {
+  margin-top: 16px; padding: 13px 14px; border-radius: 14px;
+  display: flex; align-items: flex-start; gap: 10px;
+  background: linear-gradient(120deg, rgba(227,167,179,.09), rgba(197,166,255,.08));
+  border: 1px solid rgba(227,167,179,.26); font-size: 13px; line-height: 1.65; color: #e8dce9
+}
+.beta-callout > svg.lucide { color: var(--rose); margin-top: 2px; width: 17px; height: 17px }
+.beta-callout div { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.beta-callout .text-link { justify-content: flex-start; color: var(--rose); font-size: 13px }
+.lazy-cmd {
+  margin-top: auto; padding: 14px; border-radius: 15px;
+  border: 1px solid rgba(var(--rgb),.24); background: #07091269
+}
+.lazy-cmd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-wrap: wrap; margin-bottom: 9px; font-size: 13px; color: var(--accent); font-weight: 600
+}
+.lazy-cmd-head span { display: inline-flex; align-items: center; gap: 6px }
+.lazy-cmd-head svg.lucide { width: 15px; height: 15px }
+.lazy-cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.lazy-cmd-row code {
+  flex: 1 1 180px; min-width: 0; overflow-x: auto; white-space: nowrap;
+  padding: 9px 11px; border-radius: 10px;
+  background: #090b14b8; border: 1px solid rgba(var(--rgb),.18);
+  font: 500 12px/1.45 ui-monospace, Consolas, monospace; color: #d9f3ff; user-select: all
+}
+.lazy-cmd-row .btn {
+  min-height: 36px; padding: 6px 12px; font-size: 13px; border-radius: 10px;
+  color: var(--accent); border-color: rgba(var(--rgb),.32)
 }
 .platform-head { padding-bottom: 21px; border-bottom: 1px solid var(--line) }
 .platform-head h3 { font-size: 22px }
@@ -493,11 +533,40 @@ thead th:last-child { color: var(--violet) }
 .feature-list { list-style: none; margin: 22px 0 26px; padding: 0; color: var(--muted); font-size: 15px }
 .feature-list li { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 }
 .feature-list .lucide { margin-top: 4px; color: var(--mint) }
+.beta-hero-card { margin-bottom: var(--space) }
+.beta-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.beta-downloads { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 20px 0 }
+.beta-downloads .package + .package { margin-top: 0 }
+.beta-actions { margin-top: 10px; gap: 12px 16px }
+.beta-actions .btn.solid { color: #27141d }
 .beta-cards .btn { margin-top: 16px; color: var(--accent) }
+.beta-cards .actions { margin-top: 16px }
+.beta-cards .actions .btn { margin-top: 0 }
+.exp-banner {
+  margin-top: 18px; padding: 14px 16px; border-radius: 15px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  background: linear-gradient(120deg, rgba(227,167,179,.09), rgba(197,166,255,.09));
+  border: 1px solid rgba(227,167,179,.28)
+}
+.exp-banner > svg.lucide { color: var(--rose); width: 20px; height: 20px }
+.exp-banner div { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0 }
+.exp-banner strong { font-size: 14px; color: #ffe4eb }
+.exp-banner span { font-size: 13px; color: var(--muted) }
+.exp-banner .text-link { color: var(--rose); white-space: nowrap }
 .feedback-note { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 22px }
 .feedback-note h3 { margin-bottom: 8px }
-.switcher { display: none }
+.switcher {
+  display: flex; gap: 6px; padding: 5px; margin-bottom: 20px; border-radius: 15px;
+  background: #ffffff08; border: 1px solid var(--line); max-width: 480px
+}
+.switcher button {
+  flex: 1; height: 42px; border-radius: 11px; color: var(--muted); font-size: 14px; font-weight: 550
+}
+.switcher button[aria-pressed="true"] {
+  background: rgba(var(--rgb),.14); color: var(--ink); border: 1px solid rgba(var(--rgb),.28)
+}
 .timelines { align-items: start }
+.single-timeline { display: block }
 .timeline ol { list-style: none; padding: 0 0 0 6px; margin-top: 26px }
 .timeline ol > li { position: relative; padding: 0 0 32px 26px; border-left: 1px solid rgba(var(--rgb),.24) }
 .timeline ol > li:last-child { padding-bottom: 0; border-color: transparent }
@@ -570,6 +639,9 @@ thead th:last-child { color: var(--violet) }
 @media (max-width: 1120px) {
   .shell { width: calc(100% - 56px) }
   .hero { grid-template-columns: 1fr 1fr; gap: 30px }
+  .downloads { grid-template-columns: minmax(0,1fr) }
+  .downloads .edition p { min-height: auto }
+  .prefer-pc .pc, .prefer-linux .linux, .prefer-android .android { order: -1 }
   .highlights > div { padding: 12px 10px; gap: 9px }
   .highlights strong { font-size: 14px }
   .highlights small { font-size: 12px }
@@ -622,15 +694,13 @@ thead th:last-child { color: var(--violet) }
   .constellation { margin: -14px 0 -14px -14px; height: 240px }
   .highlights { gap: 8px }
   .columns { grid-template-columns: minmax(0,1fr) }
-  .prefer-android .android { order: -1 }
+  .beta-downloads { grid-template-columns: minmax(0,1fr) }
+  .prefer-pc .pc, .prefer-linux .linux, .prefer-android .android { order: -1 }
   .downloads .edition p { min-height: auto }
   .section-head { margin-bottom: 14px }
   .section-head h2 { font-size: 24px }
   .card { border-radius: 21px }
-  .switcher { display: flex; gap: 6px; padding: 5px; margin-bottom: 16px; border-radius: 15px; background: #ffffff08; border: 1px solid var(--line) }
-  .switcher button { flex: 1; height: 42px; border-radius: 11px; color: var(--muted); font-size: 14px }
-  .switcher button[aria-pressed="true"] { background: #dac8ff19; color: var(--ink) }
-  .show-pc .android, .show-android .pc { display: none }
+  .switcher { max-width: none; margin-bottom: 16px }
   .page-title { padding: 35px 0 24px }
   .page-title p { font-size: 15px }
   .permission-grid { grid-template-columns: 1fr; gap: 18px }
