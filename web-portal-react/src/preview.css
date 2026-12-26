@@ -1,5 +1,4 @@
 /* Preview uses its own device-scale coordinates and never captures a real screen. */
-.hero-actions .preview-link { min-height: 44px; gap: 6px; padding: 0 4px; white-space: nowrap }
 .preview { margin-bottom: clamp(36px, 5vw, 70px); scroll-margin-top: 110px }
 .pv-head, .pv-options, .pv-options button, .pv-controls, .pv-action, .pv-playback, .pv-playback button,
 .pv-tag, .pv-sequence, .pv-through, .pv-bar-tools, .pv-bar-tools button, .pv-swatches,
@@ -412,9 +411,6 @@
   .pv-handset { padding: 12px 0 }
   .pv-console h3 { font-size: 19px }
   .pv-options button span { max-width: 6.5em; overflow-wrap: anywhere }
-}
-@media (max-width: 500px), (min-width: 821px) and (max-width: 1030px) {
-  .hero-actions .preview-link { order: 1; flex: 0 0 100%; min-height: 34px }
 }
 @media (max-width: 360px) {
   .pv-stage { padding: 8px }

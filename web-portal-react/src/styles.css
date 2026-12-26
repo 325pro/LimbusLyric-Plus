@@ -259,9 +259,14 @@ nav a[aria-current]::after {
 .stats span + span::before { content: '·'; margin-right: 5px; color: #8a7993 }
 .stats strong { color: #ffd1bc; font-weight: 650 }
 .stats .lucide { width: 16px; color: #ffb087; fill: #ff9a6633 }
-.hero-actions { margin-top: 27px }
-.hero-actions .btn { min-height: 52px; padding: 13px 22px; font-size: 16px }
-.hero-actions .solid .lucide:last-child { width: 16px; margin-left: 4px }
+.hero-actions { margin-top: 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px }
+.hero-cta-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.hero-cta-row .btn { min-height: 52px; padding: 13px 22px; font-size: 16px; white-space: nowrap }
+.hero-cta-row .solid .lucide:last-child { width: 16px; margin-left: 2px }
+.hero-sublinks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px }
+.hero-sublinks .text-link { min-height: 36px; gap: 6px; padding: 2px 2px; white-space: nowrap; font-size: 14px }
+.hero-sublinks .community-link { color: #d8c2ff }
+.hero-sublinks-sep { color: rgba(235,222,255,.28); user-select: none }
 .showcase {
   position: relative; isolation: isolate; overflow: hidden; padding: 0 18px 18px;
   background: radial-gradient(ellipse at 50% 30%, #58305a88, #24163045 45%, transparent 70%),
@@ -460,9 +465,10 @@ nav a[aria-current]::after {
 .edition h4 { display: flex; align-items: center; gap: 10px; font-size: 17px; flex-wrap: wrap }
 .edition p { margin: 9px 0 16px; font-size: 14px; min-height: 3.7em }
 .package {
-  width: 100%; justify-content: flex-start; padding: 14px 17px; min-height: 54px;
+  width: 100%; justify-content: flex-start; text-align: left; padding: 14px 17px; min-height: 54px;
   border: 1px solid rgba(var(--rgb),.24); background: rgba(var(--rgb),.055); color: var(--accent)
 }
+.package span { min-width: 0 }
 .package small { flex: none; margin-left: auto; color: inherit; opacity: .85; font-weight: 500 }
 .package.primary {
   background: linear-gradient(113deg, rgba(var(--rgb),1),rgba(var(--rgb),.85)), #211a2b;
@@ -647,7 +653,7 @@ thead th:last-child { color: var(--violet) }
   .highlights small { font-size: 12px }
   .highlights .lucide { width: 19px }
   .stats { padding: 8px 10px; gap: 3px 6px; font-size: 12px }
-  .hero-actions .btn { font-size: 15px; padding-inline: 18px }
+  .hero-cta-row .btn { font-size: 15px; padding-inline: 18px }
 }
 @media (max-width: 960px) {
   .brand-cn { display: none }
@@ -655,9 +661,10 @@ thead th:last-child { color: var(--violet) }
   .tool.repo { padding-inline: 9px }
   .tools { gap: 10px }
   .hero { gap: 22px }
-  .hero-actions { gap: 9px }
-  .hero-actions .btn { padding-inline: 12px; min-height: 46px; font-size: 14px }
-  .hero-actions .solid .lucide:last-child { display: none }
+  .hero-actions { gap: 10px }
+  .hero-cta-row { gap: 9px }
+  .hero-cta-row .btn { padding-inline: 14px; min-height: 46px; font-size: 14px }
+  .hero-cta-row .solid .lucide:last-child { display: none }
   .showcase { padding: 0 12px 12px }
   .constellation { margin-inline: -12px }
   .highlights > div { flex-direction: column; text-align: center; gap: 5px }
@@ -686,9 +693,11 @@ thead th:last-child { color: var(--violet) }
   .hero { grid-template-columns: 1fr; gap: 30px; padding-block: 36px 32px }
   .hero h1 { margin-top: 17px; font-size: clamp(43px,8vw,60px) }
   .intro { max-width: none; line-height: 1.8; margin-top: 10px }
-  .hero-actions { margin-top: 20px }
-  .hero-actions .btn { flex: 1; min-height: 48px; font-size: 15px }
-  .hero-actions .solid { flex-grow: 1.4 }
+  .hero-actions { margin-top: 20px; align-items: stretch; gap: 12px }
+  .hero-cta-row { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 10px }
+  .hero-cta-row .btn { width: 100%; min-height: 48px; font-size: 15px; padding-inline: 12px }
+  .hero-sublinks { justify-content: center; gap: 6px 18px; padding: 2px 0 }
+  .hero-sublinks .text-link { min-height: 38px }
   .stats { margin-top: 14px; font-size: 13px }
   .showcase { display: grid; grid-template-columns: .82fr 1.5fr; align-items: center; padding: 14px; border-radius: 22px }
   .constellation { margin: -14px 0 -14px -14px; height: 240px }
@@ -720,16 +729,28 @@ thead th:last-child { color: var(--violet) }
   .hero h1 { font-size: clamp(41px,11.9vw,57px) }
   .tagline { font-size: 22px }
   .intro { font-size: 14px }
-  .hero-actions .btn { font-size: 14px; padding-inline: 9px; gap: 6px }
+  .hero-cta-row { gap: 10px }
+  .hero-cta-row .btn { font-size: 14px; padding-inline: 10px; gap: 6px; min-height: 46px }
+  .hero-sublinks {
+    background: #ffffff06; border: 1px solid var(--line); border-radius: 13px;
+    padding: 3px 10px; gap: 4px 14px
+  }
+  .hero-sublinks .text-link { font-size: 13.5px; min-height: 36px }
   .stats { border: none; background: none; padding: 0; gap: 3px 8px; font-size: 12px }
   .stats span:first-child { flex-basis: 100% }
   .stats span:nth-child(2)::before { display: none }
-  .showcase { display: block; padding: 0 10px 10px }
-  .constellation { margin: 0 -10px; height: 155px }
-  .highlights > div { gap: 5px; padding: 10px 4px; border-radius: 12px }
+  .showcase { display: block; padding: 0 12px 12px }
+  .constellation { margin: 0 -12px; height: 158px }
+  .highlights { gap: 9px }
+  .highlights > div { gap: 6px; padding: 12px 10px; border-radius: 13px }
   .highlights .lucide { height: 18px }
-  .highlights strong { font-size: 13px }
-  .highlights small { font-size: 11px; margin: 0 }
+  .highlights strong { font-size: 13.5px }
+  .highlights small { font-size: 11px; line-height: 1.4; margin: 0 }
+  .beta-actions { gap: 10px }
+  .beta-actions .btn { flex: 1 1 140px; white-space: nowrap; font-size: 14px; padding-inline: 12px }
+  .beta-back-link { flex-basis: 100%; justify-content: center; padding-top: 2px }
+  .release-notice .actions { gap: 10px }
+  .release-notice .actions .btn { flex: 1 1 140px; white-space: nowrap; font-size: 13.5px; padding-inline: 12px }
   .section-head h2 { font-size: 22px }
   .section-head::before { margin-left: 0 }
   .platform-jumps { gap: 12px }
@@ -774,10 +795,10 @@ thead th:last-child { color: var(--violet) }
   .tool.feedback .lucide { display: none }
   .platform-head { flex-wrap: wrap; gap: 8px }
   .platform-head .pill { margin-left: 0 }
-  .hero-actions .btn { font-size: 13px }
+  .hero-cta-row { grid-template-columns: 1fr }
+  .hero-cta-row .btn { font-size: 14px }
   .section-head::before { display: none }
   .versions { font-size: 10px }
-  .hero-actions .solid { flex-grow: 1.6 }
   .package { font-size: 13px; padding: 10px }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -15,7 +15,7 @@ const highlights: [LucideIcon, string, string][] = [
   [Layers3, '三态自由同开', '艺术字 · 桌面歌词 · 灵动岛'],
   [AudioLines, '独立双语控制', '各形态可单独选双语或纯正文'],
   [Smartphone, '自定义暂停超时', '0 秒即隐，支持 0–300 秒调节'],
-  [Code2, '三端免费开源', 'Windows · Linux · Android 无广告'],
+  [Code2, '三端免费开源', 'Win · Linux · Android 零广告'],
 ]
 
 function Showcase() {
@@ -230,17 +230,22 @@ function Hero({ android, platform, stats }: Props) {
           <figcaption>作者初衷</figcaption>
           <blockquote>为了让更多人有免费的，更好的体验</blockquote>
         </figure>
-        <p className="intro">在 Windows、Linux 和 Android 上，用你最舒服的方式看歌词。电脑端支持 3D 艺术字、传统桌面歌词与顶部灵动岛任意组合同开、托盘右键一键切换，各形态独立设置双语或仅正文；Linux 首个正式版现已支持 X11 与原生 Wayland；手机端支持挖孔屏灵动岛与桌面歌词双击解锁。</p>
+        <p className="intro">在 Windows、Linux 和 Android 上，用最舒服的方式看歌词。电脑端支持 3D 艺术字、桌面歌词与灵动岛三态同开与独立双语，Linux 正式版已适配 X11 与原生 Wayland；手机端支持挖孔屏灵动岛与双击解锁。</p>
         {stats && <div className="stats">
           <span><Flame />累计已有 <strong>{stats.total.toLocaleString('zh-CN')}</strong> 人次下载体验</span>
           <span>Android {stats.android.toLocaleString('zh-CN')} 次</span>
           <span>Windows {stats.pc.toLocaleString('zh-CN')} 次</span>
         </div>}
-        <div className="actions hero-actions">
-          <a href={'#/#' + platform} className="btn solid"><Download />下载 {ctaLabel} 版<ArrowDown /></a>
-          <a href="#/beta" className="btn secondary"><FlaskConical />Windows v{pcBetaVersion} 实验版</a>
-          <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
-          <a href="#/community" className="text-link"><Sparkles />逛逛乐友广场</a>
+        <div className="hero-actions">
+          <div className="hero-cta-row">
+            <a href={'#/#' + platform} className="btn solid"><Download />下载 {ctaLabel} 版<ArrowDown /></a>
+            <a href="#/beta" className="btn secondary"><FlaskConical />v{pcBetaVersion} 实验版</a>
+          </div>
+          <div className="hero-sublinks">
+            <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
+            <span className="hero-sublinks-sep" aria-hidden="true">·</span>
+            <a href="#/community" className="text-link community-link"><Sparkles />逛逛乐友广场</a>
+          </div>
         </div>
       </div>
       <Showcase />
@@ -327,9 +332,9 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           </div>
           <div className="edition">
             <h4>Linux 单提词器 AppImage</h4>
-            <p>兼容 MPRIS2 播放器，自动屏蔽视频与浏览器弹窗；按桌面环境选择通用版或原生 Wayland 增强版，亦可直接用下方懒人命令一键安装。</p>
-            <PackageButton file={linuxPackages.universal}>通用版（X11 / GNOME / 全发行版）</PackageButton>
-            <PackageButton file={linuxPackages.wayland}>原生 Wayland 增强版（KDE 6 / Hyprland / Sway / Niri）</PackageButton>
+            <p>兼容 MPRIS2 播放器，自动屏蔽视频误弹；通用版适配 X11 / i3wm / GNOME 与全发行版，Wayland 版原生支持 KDE 6 / Hyprland / Sway / Niri。</p>
+            <PackageButton file={linuxPackages.universal}>通用版 · AppImage</PackageButton>
+            <PackageButton file={linuxPackages.wayland}>原生 Wayland 版 · AppImage</PackageButton>
           </div>
           <div className="lazy-cmd">
             <div className="lazy-cmd-head">

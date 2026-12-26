@@ -41,16 +41,16 @@ export function Beta() {
         </ul>
         <div className="beta-downloads">
           <PackageButton primary file={pcBetaPackages.bundle}>
-            Windows v{pcBetaVersion} 实验版 · SPlayer-Next AI 整合包 · ZIP
+            SPlayer-Next AI 整合包 · ZIP
           </PackageButton>
           <PackageButton file={pcBetaPackages.setup}>
-            Windows v{pcBetaVersion} 实验版 · 单提词器独立安装包 · EXE
+            单提词器独立安装包 · EXE
           </PackageButton>
         </div>
         <div className="actions beta-actions">
           <Feedback className="btn solid">提交尝鲜反馈</Feedback>
-          <a className="btn secondary" href="#/community"><Sparkles />逛逛巴士乐友广场</a>
-          <a className="text-link" href="#/#pc">需要稳妥日常使用？返回 Windows v{pcVersion} 正式版<ArrowRight /></a>
+          <a className="btn secondary" href="#/community"><Sparkles />逛逛乐友广场</a>
+          <a className="text-link beta-back-link" href="#/#pc">日常稳妥使用？返回 Windows v{pcVersion} 正式版<ArrowRight /></a>
         </div>
       </section>
 
