@@ -219,3 +219,4 @@ class DesktopEnvironmentInfo:
     qpa_platform: str = ""
     layer_shell_lib_loaded: bool = False
     layer_shell_protocol_active: bool = False
+    layer_shell_load_error: str = ""

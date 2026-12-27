@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import DEFAULT_FOCUS_AREA, FOCUS_AREA_KEYS, normalize_focus_rect
 from ..models import DisplayAreaAnchor, DisplayAreaConfig, ThemePalette
 from .theme import DEFAULT_THEME_ID, THEME_PRESETS
 
@@ -953,3 +954,234 @@ class DisplayAreaCard(QFrame):
             ),
             request_preview=True,
         )
+
+def sanitize_focus_area(left: float, top: float, right: float, bottom: float) -> tuple[float, float, float, float]:
+    return normalize_focus_rect((left, top, right, bottom))
+
+
+FOCUS_AREA_PRESETS = (
+    ("居中", *DEFAULT_FOCUS_AREA),
+    ("偏左", 0.08, 0.22, 0.44, 0.78),
+    ("偏右", 0.56, 0.22, 0.92, 0.78),
+    ("偏上", 0.28, 0.08, 0.72, 0.46),
+    ("偏下", 0.28, 0.54, 0.72, 0.92),
+)
+
+
+class _FocusScreenPreview(QWidget):
+    area_changed = Signal(dict)
+    interaction_finished = Signal()
+    editing = Signal(tuple)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(156, 98)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self._palette = THEME_PRESETS[DEFAULT_THEME_ID]
+        self._screen = QRectF(6, 6, 144, 81)
+        self._area = DEFAULT_FOCUS_AREA
+        self._reference = (0.0, 0.0, 1.0, 1.0)
+        self._origin: QPointF | None = None
+        self._moving = False
+
+    def set_display_area(self, area: DisplayAreaConfig) -> None:
+        self._reference = resolve_normalized_area(area)
+        self.update()
+
+    def set_area(self, area: tuple[float, float, float, float]) -> None:
+        self._area = area
+        self.update()
+
+    def apply_theme(self, palette: ThemePalette) -> None:
+        self._palette = palette
+        self.update()
+
+    def _rect(self, area: tuple[float, float, float, float]) -> QRectF:
+        s = self._screen
+        l, t, r, b = area
+        return QRectF(s.left() + l * s.width(), s.top() + t * s.height(),
+                      (r - l) * s.width(), (b - t) * s.height())
+
+    def _point(self, pos: QPointF) -> QPointF:
+        s = self._screen
+        return QPointF(max(0.0, min(1.0, (pos.x() - s.left()) / s.width())),
+                       max(0.0, min(1.0, (pos.y() - s.top()) / s.height())))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or not self._screen.contains(event.position()):
+            return super().mousePressEvent(event)
+        self._origin = self._point(event.position())
+        self._initial = self._area
+        self._moving = self._rect(self._area).contains(event.position())
+        event.accept()
+
+    def _drag(self, pos: QPointF) -> None:
+        if self._origin is None:
+            return
+        end = self._point(pos)
+        if self._moving:
+            l, t, r, b = self._initial
+            dx = max(-l, min(1.0 - r, end.x() - self._origin.x()))
+            dy = max(-t, min(1.0 - b, end.y() - self._origin.y()))
+            area = sanitize_focus_area(l + dx, t + dy, r + dx, b + dy)
+        else:
+            area = sanitize_focus_area(self._origin.x(), self._origin.y(), end.x(), end.y())
+        self.set_area(area)
+        self.editing.emit(area)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._origin is not None:
+            self._drag(event.position())
+        else:
+            inside = self._rect(self._area).contains(event.position())
+            self.setCursor(Qt.CursorShape.SizeAllCursor if inside else Qt.CursorShape.CrossCursor)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._origin is None or event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseReleaseEvent(event)
+        self._drag(event.position())
+        self._origin = None
+        self.area_changed.emit(dict(zip(FOCUS_AREA_KEYS, self._area)))
+        self.interaction_finished.emit()
+        event.accept()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QPen(QColor(self._palette.border), 1.2))
+            p.setBrush(QColor(self._palette.bg_elevated))
+            p.drawRoundedRect(QRectF(1, 1, 154, 91), 8, 8)
+            p.drawRoundedRect(QRectF(59, 93, 38, 4), 2, 2)
+            p.fillRect(self._screen, QColor("#100F19"))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(226, 234, 255, 178), 1.0, Qt.PenStyle.DashLine))
+            p.drawRect(self._rect(self._reference))
+            p.setClipRect(self._screen)
+            box = self._rect(self._area)
+            p.setPen(QPen(QColor(245, 196, 105, 110), 1.0))
+            for angle in (15, 195):
+                p.drawArc(box.adjusted(-11, -6, 11, 6), angle * 16, 130 * 16)
+            p.setPen(QPen(QColor("#F5C469"), 1.6))
+            p.setBrush(QColor(245, 196, 105, 42))
+            p.drawRect(box.adjusted(0.8, 0.8, -0.8, -0.8))
+            c = box.center()
+            for delta in (QPointF(5, 0), QPointF(0, 5)):
+                p.drawLine(c - delta, c + delta)
+        finally:
+            p.end()
+
+
+class FocusCenterPanel(QFrame):
+    enabled_changed = Signal(bool)
+    avoid_changed = Signal(bool)
+    area_changed = Signal(dict)
+    preview_requested = Signal(dict, bool)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 0)
+        header = QHBoxLayout()
+        self._enabled_cb = QCheckBox("围绕中心区域 3D 环绕")
+        self._avoid_cb = QCheckBox("避让中心区域")
+        self._badge = QLabel()
+        self._badge.setProperty("badge", True)
+        preview = QPushButton("◎ 亮框预览")
+        preview.setProperty("tonal", True)
+        preview.clicked.connect(self._preview)
+        header.addWidget(self._enabled_cb)
+        header.addWidget(self._avoid_cb)
+        header.addStretch()
+        header.addWidget(self._badge)
+        header.addWidget(preview)
+        layout.addLayout(header)
+
+        self._body = QWidget()
+        layout.addWidget(self._body)
+        body = QHBoxLayout(self._body)
+        body.setContentsMargins(0, 0, 0, 0)
+        self._mini = _FocusScreenPreview()
+        body.addWidget(self._mini)
+        controls = QVBoxLayout()
+        controls.setSpacing(4)
+        body.addLayout(controls, 1)
+        presets = QHBoxLayout()
+        for name, *coords in FOCUS_AREA_PRESETS:
+            btn = QPushButton(name)
+            btn.setProperty("pill", True)
+            btn.clicked.connect(lambda checked=False, area=tuple(coords): self._preset(area))
+            presets.addWidget(btn)
+        controls.addLayout(presets)
+        self._horizontal = _DualRangeSlider(min_span=12)
+        self._vertical = _DualRangeSlider(min_span=12)
+        self._h_text, self._v_text = QLabel(), QLabel()
+        for title, slider, value in (("纵向", self._vertical, self._v_text), ("横向", self._horizontal, self._h_text)):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(title))
+            row.addWidget(slider, 1)
+            value.setMinimumWidth(82)
+            row.addWidget(value)
+            controls.addLayout(row)
+            slider.range_changed.connect(self._slide)
+            slider.interaction_finished.connect(self._commit)
+        hint = QLabel("拖动金框可移动中心区，在框外拖选可重画。虚线为歌词显示区域。")
+        hint.setProperty("muted", True)
+        hint.setWordWrap(True)
+        controls.addWidget(hint)
+        self._mini.editing.connect(self._show_area)
+        self._mini.area_changed.connect(self.area_changed.emit)
+        self._mini.interaction_finished.connect(self._preview)
+        self._enabled_cb.toggled.connect(self._toggle)
+        self._avoid_cb.toggled.connect(self.avoid_changed.emit)
+        self.set_state(False, True, DEFAULT_FOCUS_AREA, DisplayAreaConfig())
+
+    def _toggle(self, enabled: bool) -> None:
+        self._body.setVisible(enabled)
+        self._avoid_cb.setEnabled(enabled)
+        self.enabled_changed.emit(enabled)
+
+    def set_state(self, enabled: bool, avoid: bool, focus_area, display_area: DisplayAreaConfig) -> None:
+        for cb, value in ((self._enabled_cb, enabled), (self._avoid_cb, avoid)):
+            previous = cb.blockSignals(True)
+            cb.setChecked(bool(value))
+            cb.blockSignals(previous)
+        self._body.setVisible(enabled)
+        self._avoid_cb.setEnabled(enabled)
+        self.set_display_area(display_area)
+        self._show_area(normalize_focus_rect(focus_area))
+
+    def set_display_area(self, area: DisplayAreaConfig) -> None:
+        self._mini.set_display_area(area)
+
+    def apply_theme(self, palette: ThemePalette) -> None:
+        for control in (self._mini, self._horizontal, self._vertical):
+            control.apply_theme(palette)
+
+    def _show_area(self, area: tuple[float, float, float, float]) -> None:
+        self._area = dict(zip(FOCUS_AREA_KEYS, area))
+        self._mini.set_area(area)
+        l, t, r, b = (round(v * 100) for v in area)
+        self._horizontal.set_values(l, r)
+        self._vertical.set_values(t, b)
+        self._h_text.setText(f"{l}%–{r}%")
+        self._v_text.setText(f"{t}%–{b}%")
+        self._badge.setText(f"中心区 {r-l}%×{b-t}%")
+
+    def _slide(self, low: int, high: int) -> None:
+        l, r = self._horizontal.values()
+        t, b = self._vertical.values()
+        self._show_area(sanitize_focus_area(l / 100, t / 100, r / 100, b / 100))
+
+    def _preset(self, area: tuple[float, float, float, float]) -> None:
+        self._show_area(area)
+        self._commit()
+
+    def _commit(self) -> None:
+        self.area_changed.emit(dict(self._area))
+        self._preview()
+
+    def _preview(self) -> None:
+        self.preview_requested.emit(dict(self._area), self._avoid_cb.isChecked())
+

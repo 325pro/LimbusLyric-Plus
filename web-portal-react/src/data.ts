@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.3'
-export const linuxVersion = '3.0.3'
+export const pcBetaVersion = '3.0.4'
+export const linuxVersion = '3.0.4'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,22 +45,22 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.3_amd64.deb', size: '40.2 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.3-1.x86_64.rpm', size: '60.8 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.3.tar.gz', size: '223.4 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.3-x86_64.AppImage', size: '47.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.3-wayland-x86_64.AppImage', size: '72.4 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.4_amd64.deb', size: '40.2 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.4-1.x86_64.rpm', size: '158.3 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.4.tar.gz', size: '335.8 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.4-x86_64.AppImage', size: '47.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.4-wayland-x86_64.AppImage', size: '184.9 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
   date: '2026-12-27',
-  title: '切歌零重复渲染热修 · 同步对齐 v3.0.3 跨平台统一核心（不覆盖 v2.1.1 正式通道）',
+  title: '通用 GPU 加速、经典巴士 3D 环绕风格、16 层精细景深与丝滑缓隐（不覆盖 v2.1.1 正式通道）',
   notes: [
-    '彻底根治切歌时歌词重复渲染的 5 处联动根因：修复开启「每首随机艺术字体 / 随机配色」时切歌触发旧帧缓存回放与退场旧词变色跳动；拆离 SPlayer-Next 曲目身份与歌词元数据并加入代际锁防并发旧请求覆盖；切歌短窗及超时期间原子冻结状态并屏蔽系统媒体镜像回落；区分「异步加载中」与「真纯音乐」，连续切歌丝滑零闪回。',
-    '同步对齐 v3.0.3 跨平台统一核心，完整包含 v3.0.2 Linux MPRIS2 修复与 v3.0.1 的 4 项实机热修（空闲不弹空白灵动岛、防开机双开、自动迁移 v2 艺术字体库过滤符号字体、曲末防重绘），并与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
-    '丝滑 120Hz 渐隐退场与快节奏自适应：暂停、停止、切歌与手动暂停输出均平滑淡出不硬闪；快节奏歌词自动压缩入场节奏不跳句、不漏字。',
-    '严格播放器锁定与视频/浏览器 100% 屏蔽：播放页新增「连接与词源」快捷卡，支持锁定 SPlayer-Next / 网易云 / QQ音乐 / 酷狗 / Spotify 或「通用媒体会话（仅音乐）」，看视频再也不会蹦歌词。',
+    '新增通用 GPU 硬件加速（广泛兼容 OpenGL 2.0 / ES 2.0 核显与独显，附自动 / 60 / 30 FPS 帧率上限）：无需按显卡型号单独适配，硬件不兼容或远程桌面自动无感回退 CPU，让低配 CPU 用户也能获得丝滑体验。',
+    '全新「经典巴士 · 3D 纵深强化」排版风格与「围绕中心区域 3D 环绕」：替换旧版整体倾斜卡片，引入大透视立体纵深与 2–16 层精细景深（非线性渐进调光不发虚）；支持像显示区域一样自由框选/预设中心区域、自选是否避让中心并实时亮框预览。',
+    '全形态暂停缓隐与恢复浮现 + 全局防多开：3D 艺术提词、传统桌面歌词与顶部灵动岛在暂停超时后均改为平滑缓缓消隐，恢复播放后温柔浮现（截屏保护仍瞬时隐蔽）；新增跨平台单实例保护，重复打开直接唤醒已有窗口。',
+    '同步对齐 Linux v3.0.4 跨平台统一核心，完整保留 v3.0.3 切歌零重复渲染热修及 v3.0.1–v3.0.2 全量桌面修复，并与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
     '这是一次实验性质的全新跨平台架构尝试，非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
   ],
 }
@@ -68,6 +68,18 @@ export const pcBetaRelease: Release = {
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-27',
+    title: 'Wayland 自包含 Qt6 修复、通用 GPU 加速、经典巴士 3D 环绕与全局防多开',
+    notes: [
+      '彻底修复 Arch / CachyOS / Niri 等滚动更新发行版上 Wayland Layer-Shell 的 Qt_6.8_PRIVATE_API 加载失败（GitHub Issue #1）：Wayland 增强版 AppImage 与 RPM 现内置自包含 Qt6 运行时与 ABI 强校验；同时补齐 XWayland 兼容降级、源码构建 PKGBUILD.source 与本机重编脚本 rebuild_layershell_local.sh。',
+      '新增全局单实例防多开与 IPC 唤醒：重复点击图标或命令行启动直接聚焦已有窗口，彻底消除多开导致的 SPlayer 推流端口 127.0.0.1:14568 冲突告警。',
+      '新增通用 GPU 硬件加速（广泛兼容 OpenGL 2.0 / ES 2.0 核显与独显，附自动 / 60 / 30 FPS 帧率上限与无感 CPU 回退），显著改善低配 CPU 设备的动画流畅度。',
+      '全新「经典巴士 · 3D 纵深强化」排版风格（替换旧版整体倾斜卡片）+「围绕中心区域 3D 环绕」（自由框选中心、可选避让、实时亮框预览）+ 16 层精细景深曲线；三形态同步升级暂停缓隐消退与恢复柔和浮现。',
+      '全部 5 种 Linux 分发格式（原生 .deb / .rpm、离线 SPlayer AI .tar.gz 整合包、通用与自包含原生 Wayland 双版 AppImage）及一行懒人安装脚本同步升级至 v3.0.4。',
+    ],
+  },
+  {
+    version: '3.0.3',
     date: '2026-12-27',
     title: '顺滑热修 · 彻底根治切歌时歌词重复渲染（5 处同步与渲染链闭环）',
     notes: [
@@ -349,8 +361,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.3.zip', size: '194.1 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.3_Setup.exe', size: '31.2 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.4.zip', size: '196.8 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.4_Setup.exe', size: '32.7 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

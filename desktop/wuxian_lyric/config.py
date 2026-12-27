@@ -62,11 +62,45 @@ def get_local_lyrics_dir() -> Path:
     return p
 
 
+FOCUS_AREA_KEYS = ("left", "top", "right", "bottom")
+DEFAULT_FOCUS_AREA = (0.32, 0.25, 0.68, 0.75)
+
+
+def normalize_focus_rect(area: Any) -> tuple[float, float, float, float]:
+    """Shared screen-relative bounds for settings, the miniature and the overlay."""
+    try:
+        if isinstance(area, dict):
+            area = tuple(area[k] for k in FOCUS_AREA_KEYS)
+        if not isinstance(area, (list, tuple)) or len(area) != 4:
+            return DEFAULT_FOCUS_AREA
+        values = tuple(float(v) for v in area)
+        if not all(math.isfinite(v) for v in values):
+            return DEFAULT_FOCUS_AREA
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return DEFAULT_FOCUS_AREA
+
+    def span(a: float, b: float) -> tuple[float, float]:
+        lo, hi = sorted(max(0.0, min(1.0, v)) for v in (a, b))
+        if hi - lo < 0.12:
+            lo = max(0.0, min(0.88, (lo + hi) * 0.5 - 0.06))
+            hi = lo + 0.12
+            if hi - lo < 0.12:
+                hi = math.nextafter(hi, 1.0)
+        return lo, hi
+
+    left, right = span(values[0], values[2])
+    top, bottom = span(values[1], values[3])
+    return left, top, right, bottom
+
+
+
 def default_settings() -> dict[str, Any]:
     """Full unified settings schema matching PC v2.1.1 + Android v1.7.1 + Linux lazy UX."""
     return {
         "schema_version": 3,
         "general": {
+            "gpu_acceleration": "auto",
+            "max_render_fps": 0,
             "mode_preference": "auto",  # auto / normal / super
             "selected_player": "generic_music",  # splayer / netease / qq / kugou / spotify / generic_music / generic_all / custom:<pattern>
             "pause_hide_enabled": True,
@@ -87,7 +121,7 @@ def default_settings() -> dict[str, Any]:
             "teleprompter": {
                 "enabled": True,
                 "bilingual_mode": "bilingual",  # bilingual / original / translation
-                "art_style": "classic_bus",  # classic_bus / tilted_card
+                "art_style": "classic_bus",  # classic_bus / classic_bus_3d
                 "font_family": "",
                 "font_bold": False,
                 "font_italic": False,
@@ -121,6 +155,9 @@ def default_settings() -> dict[str, Any]:
                 "persp_x_strength": 44,
                 "persp_y_strength": 51,
                 "persp_compensation": 16,
+                "focus_3d_enabled": False,
+                "focus_3d_avoid": True,
+                "focus_3d_area": dict(zip(FOCUS_AREA_KEYS, DEFAULT_FOCUS_AREA)),
                 "shake_intensity": 4,
                 "shake_speed": 125,
                 "depth_enabled": True,
@@ -791,7 +828,7 @@ class ConfigManager:
                     if "h53_depth_strength_pct" in st:
                         tp["depth_strength_pct"] = self._clamp_int(st["h53_depth_strength_pct"], 0, 100, 25)
                     if "h53_depth_layers" in st:
-                        tp["depth_layers"] = self._clamp_int(st["h53_depth_layers"], 2, 6, 5)
+                        tp["depth_layers"] = self._clamp_int(st["h53_depth_layers"], 2, 16, 5)
                     if "visible_subtitle_count" in st:
                         tp["visible_subtitle_count"] = self._clamp_int(st["visible_subtitle_count"], 1, 5, 1)
 
@@ -823,7 +860,6 @@ class ConfigManager:
                         theme["random_palette_per_song"] = bool(st["random_color_per_song"])
                     if "font_size" in st:
                         tp["base_font_size"] = self._scale_legacy_pt(st["font_size"], default=46)
-                    tp["art_style"] = "classic_bus"
 
             gen["legacy_v2_migrated"] = True
             self._sanitize_in_place()
@@ -1354,6 +1390,11 @@ class ConfigManager:
     def _sanitize_in_place(self, *, player_mode_changed_key: str = "") -> None:
         gen = self._data["general"]
         normalize_player_and_mode_settings(self._data, changed_key=player_mode_changed_key)
+        if gen.get("gpu_acceleration") not in ("auto", "gpu", "cpu"):
+            gen["gpu_acceleration"] = "auto"
+        fps = gen.get("max_render_fps")
+        if type(fps) is not int or fps not in (0, 60, 30):
+            gen["max_render_fps"] = 0
         gen["pause_hide_seconds"] = self._clamp_int(gen.get("pause_hide_seconds", 45), 0, 300, 45)
         gen["panel_topmost"] = bool(gen.get("panel_topmost", False))
         gen["legacy_v2_migrated"] = bool(gen.get("legacy_v2_migrated", False))
@@ -1366,7 +1407,9 @@ class ConfigManager:
                 cfg["bilingual_mode"] = "bilingual"
 
         tp = self._data["overlays"]["teleprompter"]
-        if tp.get("art_style") not in ("classic_bus", "tilted_card"):
+        if tp.get("art_style") == "tilted_card":
+            tp["art_style"] = "classic_bus_3d"
+        elif tp.get("art_style") not in ("classic_bus", "classic_bus_3d"):
             tp["art_style"] = "classic_bus"
         tp["font_bold"] = bool(tp.get("font_bold", False))
         tp["font_italic"] = bool(tp.get("font_italic", False))
@@ -1419,11 +1462,14 @@ class ConfigManager:
         tp["persp_x_strength"] = self._clamp_int(tp.get("persp_x_strength", 44), 0, 100, 44)
         tp["persp_y_strength"] = self._clamp_int(tp.get("persp_y_strength", 51), 0, 100, 51)
         tp["persp_compensation"] = self._clamp_int(tp.get("persp_compensation", 16), 0, 100, 16)
+        tp["focus_3d_enabled"] = bool(tp.get("focus_3d_enabled", False))
+        tp["focus_3d_avoid"] = bool(tp.get("focus_3d_avoid", True))
+        tp["focus_3d_area"] = dict(zip(FOCUS_AREA_KEYS, normalize_focus_rect(tp.get("focus_3d_area"))))
         tp["shake_intensity"] = self._clamp_int(tp.get("shake_intensity", 4), 0, 15, 4)
         tp["shake_speed"] = self._clamp_int(tp.get("shake_speed", 125), 20, 250, 125)
         tp["depth_enabled"] = bool(tp.get("depth_enabled", True))
         tp["depth_strength_pct"] = self._clamp_int(tp.get("depth_strength_pct", 25), 0, 100, 25)
-        tp["depth_layers"] = self._clamp_int(tp.get("depth_layers", 5), 2, 6, 5)
+        tp["depth_layers"] = self._clamp_int(tp.get("depth_layers", 5), 2, 16, 5)
         tp["visible_subtitle_count"] = self._clamp_int(tp.get("visible_subtitle_count", 1), 1, 5, 1)
         tp["min_stay_ms"] = self._clamp_int(tp.get("min_stay_ms", 1400), 0, 10000, 1400)
         tp["min_stay_max_extra_hold"] = self._clamp_int(tp.get("min_stay_max_extra_hold", 3), 0, 6, 3)

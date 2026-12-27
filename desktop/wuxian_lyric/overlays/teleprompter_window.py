@@ -35,6 +35,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from ..config import DEFAULT_FOCUS_AREA, normalize_focus_rect as _sanitize_focus_rect
+from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
 from ..models import (
     ALL_BILINGUAL_MODES,
     ActiveLyricFrame,
@@ -77,13 +79,12 @@ _PUNCTUATION_CHARS = _FORBIDDEN_LINE_START | _FORBIDDEN_LINE_END | frozenset("-�
 
 _GUIDE_FADE_WINDOW_MS = 450.0
 _ANIM_INTERVAL_MS = 16  # ~60 FPS default; adapts to 8 ms (~120 FPS) on >=110 Hz displays
-_ANIM_INTERVAL_HIGH_HZ_MS = 8
 _PREWARM_QUEUE_MAX = 128
 _PREWARM_PER_TICK = 2
 _KARAOKE_MAX_EXTRAPOLATE_MS = 250.0
 _MAX_VISIBLE_ENTRIES = 10
 
-_ART_STYLES: tuple[str, ...] = ("classic_bus", "tilted_card")
+_ART_STYLES: tuple[str, ...] = ("classic_bus", "classic_bus_3d")
 _GLYPH_SPRITE_CACHE_MAX = 1024
 _GLYPH_SPRITE_CACHE_MAX_BYTES = 48 * 1024 * 1024  # 48 MiB
 _GLOW_MASK_CACHE_MAX = 512
@@ -454,6 +455,26 @@ def _with_alpha(color: QColor, alpha: int) -> QColor:
     return out
 
 
+def _get_extrude_sprite(text: str, font: QFont, shadow_color: QColor) -> _GlyphSprite | None:
+    return _get_glyph_sprite(
+        text, font, text_color=_with_alpha(shadow_color, 220),
+        glow_enabled=False, glow_size=0, glow_alpha=0, glow_color=shadow_color,
+        stroke_enabled=False, stroke_width=0.0, stroke_color=shadow_color,
+        shadow_enabled=False, shadow_color=shadow_color,
+    )
+
+
+
+def _get_plane_sprite(text: str, font: QFont, is_sub: bool, shadow_color: QColor) -> _GlyphSprite | None:
+    return _get_glyph_sprite(
+        text, font, text_color=_with_alpha(shadow_color, 215),
+        glow_enabled=True, glow_size=6 if is_sub else 8, glow_alpha=150, glow_color=shadow_color,
+        stroke_enabled=False, stroke_width=0.0, stroke_color=shadow_color,
+        shadow_enabled=False, shadow_color=shadow_color,
+    )
+
+
+
 def _is_latin_word_char(ch: str) -> bool:
     if not ch:
         return False
@@ -741,6 +762,9 @@ class _LyricBlock:
     angle_deg: float = 0.0
     exit_flavor: float = 0.5
     word_base_ms: float = -1.0
+    enhanced_3d: bool = False
+    rot_x_deg: float = 0.0
+    rot_y_deg: float = 0.0
 
 
 @dataclass
@@ -798,10 +822,14 @@ class _LineEntry:
     paused_since_ms: float | None = None
     depth_level: int = 0
     frozen_style: _EntryRenderStyle | None = None
+    resume_exit: tuple[ExitStyle, int] | None = None
+    last_exit_alpha: float = 1.0
 
 
-class TeleprompterWindow(QWidget):
+class TeleprompterWindow(GpuOverlayWindow):
     """Full-screen transparent click-through 3D artistic lyric teleprompter overlay."""
+
+    _stack_gl_on_top = True
 
     def __init__(
         self,
@@ -863,6 +891,9 @@ class TeleprompterWindow(QWidget):
         self._persp_x_strength: int = 44
         self._persp_y_strength: int = 51
         self._persp_compensation: int = 16
+        self._focus_3d_enabled: bool = False
+        self._focus_3d_avoid: bool = True
+        self._focus_3d_area: tuple[float, float, float, float] = DEFAULT_FOCUS_AREA
         self._shake_intensity: int = 4
         self._shake_speed: int = 125
         self._depth_enabled: bool = True
@@ -910,9 +941,16 @@ class TeleprompterWindow(QWidget):
         # Live runtime playback & entry state
         self._overlay_visible: bool = False
         self._hide_after_fade_out: bool = False
+        self._surface_fade: float = 1.0
+        self._surface_fade_active: bool = False
+        self._surface_fade_from: float = 1.0
+        self._surface_fade_target: float = 1.0
+        self._surface_fade_started_ms: float = 0.0
+        self._surface_fade_dur_ms: float = 650.0
         self._fade_out_gen: int = 0
         self._preview_temp_shown: bool = False
         self._guide_only_preview: bool = False
+        self._guide_mode: str = "display_area"
         self._guide_area: DisplayAreaConfig = self._display_area
         self._guide_until_ms: float = 0.0
         self._last_guide_pill_rect: QRectF | None = None
@@ -994,6 +1032,10 @@ class TeleprompterWindow(QWidget):
         if val:
             self._guide_only_preview = False
 
+    def _is_classic_bus_family(self) -> bool:
+        return self._art_style in _ART_STYLES
+
+
     def apply_config(
         self,
         tp_cfg: Mapping[str, Any] | dict[str, Any],
@@ -1017,8 +1059,9 @@ class TeleprompterWindow(QWidget):
             self._bilingual_mode = raw_bmode  # type: ignore[assignment]
 
         raw_style = str(cfg.get("art_style", self._art_style) or "classic_bus").strip().lower()
-        if raw_style in _ART_STYLES:
-            self._art_style = raw_style
+        if raw_style == "tilted_card":
+            raw_style = "classic_bus_3d"
+        self._art_style = raw_style if raw_style in _ART_STYLES else "classic_bus"
 
         self._font_family = str(cfg.get("font_family", self._font_family) or "").strip()
         self._font_bold = bool(cfg.get("font_bold", self._font_bold))
@@ -1126,6 +1169,13 @@ class TeleprompterWindow(QWidget):
         self._persp_compensation = max(
             0, min(100, int(self._float_cfg(cfg, "persp_compensation", float(self._persp_compensation))))
         )
+        self._focus_3d_enabled = bool(cfg.get("focus_3d_enabled", self._focus_3d_enabled))
+        self._focus_3d_avoid = bool(cfg.get("focus_3d_avoid", self._focus_3d_avoid))
+        if "focus_3d_area" in cfg:
+            self._focus_3d_area = _sanitize_focus_rect(cfg["focus_3d_area"])
+        if self._guide_mode == "focus_3d" and self._art_style != "classic_bus_3d":
+            self._guide_until_ms = 0.0
+            self._guide_mode = "display_area"
         self._shake_intensity = max(
             0, min(15, int(self._float_cfg(cfg, "shake_intensity", float(self._shake_intensity))))
         )
@@ -1139,7 +1189,7 @@ class TeleprompterWindow(QWidget):
             0, min(100, int(self._float_cfg(cfg, "depth_strength_pct", float(self._depth_strength_pct))))
         )
         self._depth_layers = max(
-            2, min(6, int(self._float_cfg(cfg, "depth_layers", float(self._depth_layers))))
+            2, min(16, int(self._float_cfg(cfg, "depth_layers", float(self._depth_layers))))
         )
         if not self._depth_enabled:
             for e in self._entries:
@@ -1314,6 +1364,26 @@ class TeleprompterWindow(QWidget):
             self._sync_timers(now_ms)
             self._request_dirty_update(full=False)
 
+    def _advance_surface_fade(self, now_ms: float) -> None:
+        if not self._surface_fade_active:
+            return
+        t = _clamp((now_ms - self._surface_fade_started_ms) / self._surface_fade_dur_ms, 0.0, 1.0)
+        self._surface_fade = self._surface_fade_from + (
+            self._surface_fade_target - self._surface_fade_from
+        ) * LyricMotionEngine.smoothstep(t)
+        if t >= 1.0:
+            self._surface_fade = self._surface_fade_target
+            self._surface_fade_active = False
+
+    def _start_surface_fade_in(self, now_ms: float, dur_ms: float = 650.0) -> None:
+        self._surface_fade_from = self._surface_fade if self.isVisible() else 0.0
+        self._surface_fade = self._surface_fade_from
+        self._surface_fade_target = 1.0
+        self._surface_fade_started_ms = now_ms
+        self._surface_fade_dur_ms = max(1.0, dur_ms)
+        self._surface_fade_active = True
+
+
     def graceful_fade_out(self, *, hide_when_done: bool = True) -> None:
         """Smoothly freeze current reveal progress, disarm min_stay_ms, and fade out all visible entries."""
         now_ms = self._now_ms()
@@ -1381,7 +1451,9 @@ class TeleprompterWindow(QWidget):
         active = self._active_entry()
         active_id = active.entry_id if active is not None else -1
 
-        kept: list[_LineEntry] = []
+        # Freeze an interrupted fade-in before starting the per-entry exit clocks.
+        self._advance_surface_fade(now_ms)
+        self._surface_fade_active = False
         for entry in self._entries:
             is_act = entry.entry_id == active_id
             self._freeze_entry_reveal(
@@ -1393,13 +1465,20 @@ class TeleprompterWindow(QWidget):
             )
             entry.frozen_position_ms = prev_pos_ms
             entry.frozen_word_progress = max(entry.frozen_word_progress, prev_word_prog)
-            if entry.block.exit_style == ExitStyle.INSTANT or entry.block.exit_ms <= 0:
-                continue
+            if is_act:
+                entry.resume_exit = (entry.block.exit_style, entry.block.exit_ms)
+                if entry.paused_since_ms is None:
+                    entry.paused_since_ms = now_ms
+            if entry.block.exit_style == ExitStyle.INSTANT:
+                entry.block.exit_style = ExitStyle.FADE
+            old_ms = entry.block.exit_ms
+            entry.block.exit_ms = max(old_ms, 850)
+            if entry.fade_at_ms is not None and entry.fade_at_ms < now_ms and 0 < old_ms < 850:
+                # Extending an existing exit must not rewind it to a brighter frame.
+                entry.fade_at_ms = now_ms - (now_ms - entry.fade_at_ms) * entry.block.exit_ms / old_ms
             if entry.frozen_style is None:
                 entry.frozen_style = self._capture_current_render_style()
             entry.fade_at_ms = min(entry.fade_at_ms, now_ms) if entry.fade_at_ms is not None else now_ms
-            kept.append(entry)
-        self._entries = kept
         self._prune_expired(now_ms)
 
         if not self._entries or not self.isVisible():
@@ -1424,6 +1503,8 @@ class TeleprompterWindow(QWidget):
         self._prune_expired(now_ms)
         if self._entries:
             return
+        self._surface_fade = 1.0
+        self._surface_fade_active = False
         if now_ms < self._guide_until_ms:
             self._hide_after_fade_out = False
             if self.isVisible():
@@ -1734,6 +1815,35 @@ class TeleprompterWindow(QWidget):
                     self._request_dirty_update(full=bmode_changed)
             return
 
+        if was_fading_out:
+            # Resume the existing glyph layout after the song-end replay guard, not a second copy.
+            self._prune_expired(now_ms)
+            returning = next((e for e in reversed(self._entries) if e.resume_exit is not None), None)
+            if (returning is not None and not seek_like and cur_sig == self._rendered_line_sig
+                    and returning.line_index == line_idx and returning.block.primary_text == primary_text
+                    and returning.block.secondary_text == secondary_text):
+                active = returning
+                self._surface_fade *= active.last_exit_alpha
+                active.block.exit_style, active.block.exit_ms = active.resume_exit
+                active.resume_exit = None
+                active.last_exit_alpha = 1.0
+                active.fade_at_ms = None
+                active.frozen_style = None
+                active.max_reveal_ms = max(active.max_reveal_ms, active.frozen_reveal_ms or 0.0)
+                active.frozen_reveal_ms = None
+                if self._is_playing and active.paused_since_ms is not None:
+                    active.pause_accum_ms += max(0.0, now_ms - active.paused_since_ms)
+                    active.paused_since_ms = None
+                self._current_line_index = line_idx
+                self._faded_end_line_sig = None
+                self._faded_end_finished = False
+                self._faded_line_pos_ms = None
+                text_changed = False
+            elif not self._entries:
+                self._surface_fade = 0.0
+            self._start_surface_fade_in(now_ms, 550.0)
+
+
         if text_changed:
             discrete_change = True
             resumed_same_line = (
@@ -1917,6 +2027,7 @@ class TeleprompterWindow(QWidget):
 
     def set_area_preview(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
         """Display the live translucent Display Area preview guide box for ``area``."""
+        self._guide_mode = "display_area"
         self._guide_area = coerce_display_area(area)
         self._display_area = self._guide_area
         if self._mode_enabled and self._entries:
@@ -1925,6 +2036,19 @@ class TeleprompterWindow(QWidget):
 
     def show_area_guide(self, duration_ms: int = 2400) -> None:
         """Show the live translucent Display Area guide box + badge for ``duration_ms`` ms."""
+        self._guide_mode = "display_area"
+        self._start_area_guide(duration_ms)
+
+    def set_focus_area_preview(self, focus_area: dict, avoid: bool | None = None, duration_ms: int = 2400) -> None:
+        self._focus_3d_area = _sanitize_focus_rect(focus_area)
+        if avoid is not None:
+            self._focus_3d_avoid = bool(avoid)
+        self._guide_mode = "focus_3d"
+        if self._art_style == "classic_bus_3d" and self._mode_enabled and self._entries:
+            self._relayout_existing_entries()
+        self._start_area_guide(duration_ms)
+
+    def _start_area_guide(self, duration_ms: int) -> None:
         now_ms = self._now_ms()
         self._fade_out_gen += 1
         self._guide_area = self._display_area
@@ -1960,13 +2084,18 @@ class TeleprompterWindow(QWidget):
             self._prev_dirty_rect = QRect()
         self._sync_timers()
 
-    def set_overlay_visible(self, visible: bool) -> None:
+    def set_overlay_visible(self, visible: bool, *, smooth: bool = False) -> None:
         """Show or hide the full-screen teleprompter overlay cleanly."""
         want_visible = bool(visible)
         self._overlay_visible = want_visible
+        if want_visible and smooth and self.is_fading_out:
+            # update_frame owns the reversal and invalidates the pending hide callback.
+            return
         self._fade_out_gen += 1
         self._hide_after_fade_out = False
         if want_visible:
+            if smooth and not self.isVisible():
+                self._start_surface_fade_in(self._now_ms(), 650.0)
             self._preview_temp_shown = False
             self._guide_only_preview = False
             self.refresh_screen_geometry()
@@ -1987,6 +2116,8 @@ class TeleprompterWindow(QWidget):
             self._request_dirty_update(full=True)
             self._sync_timers()
         else:
+            self._surface_fade = 1.0
+            self._surface_fade_active = False
             self._preview_temp_shown = False
             self._guide_only_preview = False
             self._guide_until_ms = 0.0
@@ -2015,7 +2146,7 @@ class TeleprompterWindow(QWidget):
         return QGuiApplication.primaryScreen() or self.screen()
 
     def _sync_anim_timer_interval(self, screen: QScreen | None = None) -> None:
-        """Adapt animation cadence to 8 ms (~120 FPS) on >=110 Hz displays, 16 ms otherwise."""
+        """Apply the animation cap on the current target screen."""
         scr = screen if screen is not None else (self._bound_screen or self.screen() or QGuiApplication.primaryScreen())
         hz = 0.0
         if scr is not None:
@@ -2023,7 +2154,7 @@ class TeleprompterWindow(QWidget):
                 hz = float(scr.refreshRate() or 0.0)
             except Exception:
                 hz = 0.0
-        target_ms = _ANIM_INTERVAL_HIGH_HZ_MS if hz >= 110.0 else _ANIM_INTERVAL_MS
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -2106,7 +2237,22 @@ class TeleprompterWindow(QWidget):
         super().closeEvent(event)
 
     def paintEvent(self, event: Any) -> None:
+        if self._gl_canvas is not None:
+            return
+        rect = self.rect()
+        if not _is_wayland_qpa() and event is not None:
+            dirty = event.rect().intersected(rect)
+            if not dirty.isEmpty():
+                rect = dirty
+        painter = QPainter(self)
+        try:
+            self._paint_surface(painter, rect, clear_with_painter=True)
+        finally:
+            painter.end()
+
+    def _paint_surface(self, painter: QPainter, clear_rect: QRect, *, clear_with_painter: bool = False) -> None:
         now_ms = self._now_ms()
+        self._advance_surface_fade(now_ms)
         self._prune_expired(now_ms)
 
         guide_remaining = self._guide_until_ms - now_ms
@@ -2115,25 +2261,17 @@ class TeleprompterWindow(QWidget):
         draw_lyrics = bool(self._entries) and not guide_only
         should_hide_after_preview = self._should_finish_temp_preview(now_ms)
 
-        wayland_qpa = _is_wayland_qpa()
-        clear_rect = self.rect()
-        if not wayland_qpa and event is not None:
-            ev_rect = event.rect()
-            if not ev_rect.isEmpty():
-                clear_rect = ev_rect.intersected(self.rect())
-                if clear_rect.isEmpty():
-                    clear_rect = self.rect()
-
-        painter = QPainter(self)
+        painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-            # Clear ONLY the dirty paint region (avoids clearing 2560x1600 = 4.1M px every 8ms!).
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-            painter.fillRect(clear_rect, QColor(0, 0, 0, 0))
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            # The GL canvas has already cleared its entire FBO. CPU only clears the dirty area.
+            if clear_with_painter:
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                painter.fillRect(clear_rect, QColor(0, 0, 0, 0))
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
 
             if should_hide_after_preview:
                 QTimer.singleShot(0, self._finish_temp_preview)
@@ -2164,8 +2302,12 @@ class TeleprompterWindow(QWidget):
             if draw_lyrics:
                 active = self._active_entry()
                 eff_pos_ms = self._effective_position_ms(now_ms)
-                partial_paint = (not wayland_qpa) and (clear_rect != self.rect())
-                for entry in self._entries:
+                partial_paint = clear_rect != self.rect()
+                paint_entries = (
+                    sorted(self._entries, key=lambda e: -e.depth_level)
+                    if self._depth_enabled and len(self._entries) > 1 else self._entries
+                )
+                for entry in paint_entries:
                     is_active = active is not None and entry.entry_id == active.entry_id
                     depth_level = entry.depth_level if self._depth_enabled else 0
                     age_ms = max(0.0, now_ms - entry.born_ms)
@@ -2209,7 +2351,12 @@ class TeleprompterWindow(QWidget):
                     )
 
             # Draw live Display Area preview guide box on top when active.
-            if show_guide:
+            if show_guide and self._guide_mode == "focus_3d":
+                gr = self._focus_guide_dirty_rect()
+                drawn_dirty = gr if drawn_dirty.isEmpty() else drawn_dirty.united(gr)
+                guide_alpha = _clamp(guide_remaining / _GUIDE_FADE_WINDOW_MS, 0.0, 1.0)
+                self._draw_focus_area_guide(painter, self._focus_rect(self.width(), self.height()), guide_alpha)
+            elif show_guide:
                 guide_bounds = self._current_display_bounds(self._guide_area)
                 if not guide_bounds.is_empty:
                     gr = QRect(
@@ -2235,7 +2382,7 @@ class TeleprompterWindow(QWidget):
             ):
                 self._last_painted_dirty_rect = QRect()
         finally:
-            painter.end()
+            painter.restore()
 
         if self._hide_after_fade_out and not self._entries:
             gen = self._fade_out_gen
@@ -2374,6 +2521,8 @@ class TeleprompterWindow(QWidget):
             er = self._entry_dirty_rect(entry)
             dirty = er if dirty.isEmpty() else dirty.united(er)
         if self._now_ms() < self._guide_until_ms:
+            if self._guide_mode == "focus_3d":
+                return dirty.united(self._focus_guide_dirty_rect()).intersected(bounds)
             gb = self._current_display_bounds(self._guide_area)
             if not gb.is_empty:
                 gr = QRect(
@@ -2387,6 +2536,9 @@ class TeleprompterWindow(QWidget):
 
     def _request_dirty_update(self, *, full: bool = False) -> None:
         if not self.isVisible():
+            return
+        if self._gl_canvas is not None:
+            self._gl_canvas.update()
             return
         if full or _is_wayland_qpa():
             self._prev_dirty_rect = QRect()
@@ -2545,6 +2697,10 @@ class TeleprompterWindow(QWidget):
                 bool(self._shadow_enabled),
                 int(shadow_color.rgba()) if self._shadow_enabled else 0,
             )
+            if (self._art_style == "classic_bus_3d" and self._shadow_enabled and self._perspective_enabled
+                    and (self._persp_x_strength or self._persp_y_strength) and built + 1 < max_items):
+                _get_plane_sprite(text, font, is_sub, shadow_color)
+                built += 1
             if probe_key in _GLYPH_SPRITE_CACHE:
                 continue
             _get_glyph_sprite(
@@ -2587,6 +2743,8 @@ class TeleprompterWindow(QWidget):
         guide_only = self._guide_only_preview or (not self._mode_enabled)
 
         if not guide_only:
+            if self._surface_fade_active:
+                needs_anim = True
             active_entry = self._active_entry()
             eff_pos_ms = self._effective_position_ms(now)
             for entry in self._entries:
@@ -2852,10 +3010,20 @@ class TeleprompterWindow(QWidget):
         return max(0.72, 1.0 - ratio * (0.06 + 0.12 * strength))
 
     @staticmethod
-    def _depth_alpha(level: int) -> float:
+    def _depth_alpha(level: int, depth_layers: int = 5, depth_strength_pct: int | None = None) -> float:
         if level <= 0:
             return 1.0
-        return max(0.55, 1.0 - 0.045 * float(level))
+        if depth_strength_pct is not None:
+            strength = _clamp(float(depth_strength_pct) / 100.0, 0.0, 1.0)
+            if strength <= 0.0:
+                return 1.0
+            fine = strength ** 1.25
+            ratio = min(1.0, float(level) / float(max(1, int(depth_layers) - 1)))
+            return max(0.66, 1.0 - ratio * (0.32 * fine))
+        if depth_layers <= 6:
+            return max(0.55, 1.0 - 0.045 * float(level))
+        ratio = min(1.0, float(level) / float(max(1, depth_layers - 1)))
+        return max(0.48, 1.0 - 0.50 * ratio)
 
     def _advance_living_shake(self, entry: _LineEntry, now_ms: float) -> None:
         intensity = float(self._shake_intensity)
@@ -2927,38 +3095,72 @@ class TeleprompterWindow(QWidget):
 
         return (tilt_deg, rot_x, rot_y)
 
-    @staticmethod
-    def _build_3d_transform(
-        w: float,
-        h: float,
-        tilt_deg: float,
-        rot_x: float,
-        rot_y: float,
-    ) -> QTransform:
-        """Build 3D perspective + Z-tilt QTransform normalized to stay well inside Qt's camera plane."""
-        t = QTransform()
-        cx = w * 0.5
-        cy = h * 0.5
-        if abs(rot_x) < 1e-4 and abs(rot_y) < 1e-4:
-            t.translate(cx, cy)
-            if abs(tilt_deg) > 1e-4:
-                t.rotate(tilt_deg, Qt.Axis.ZAxis)
-            t.translate(-cx, -cy)
-            return t
+    def _compute_classic_bus_3d_perspective(
+        self, w: float, h: float, block_cx: float, block_cy: float,
+        sw: float, sh: float, line_seed: int, line_index: int,
+    ) -> tuple[QTransform, float, float]:
+        """Project the upright staircase without a second, whole-line Z rotation."""
+        px_norm = _clamp(self._persp_x_strength / 100.0, 0.0, 1.0)
+        py_norm = _clamp(self._persp_y_strength / 100.0, 0.0, 1.0)
+        if not self._perspective_enabled or (px_norm <= 0.0 and py_norm <= 0.0):
+            return QTransform(), 0.0, 0.0
 
-        normal = min(1.0, 760.0 / max(w, h, 1.0))
-        inv_normal = 1.0 / normal
-        t.translate(cx, cy)
-        t.scale(inv_normal, inv_normal)
-        if abs(tilt_deg) > 1e-4:
-            t.rotate(tilt_deg, Qt.Axis.ZAxis)
-        if abs(rot_y) > 1e-4:
+        rel_x = _clamp((block_cx - sw * 0.5) / max(1.0, sw * 0.5), -1.0, 1.0)
+        rel_y = _clamp((block_cy - sh * 0.5) / max(1.0, sh * 0.5), -1.0, 1.0)
+        rng = random.Random((line_seed ^ (line_index * 7919) ^ 0x33444255) & 0xFFFFFFFF)
+        yaw_peak = 52.0 * px_norm ** 0.62
+        pitch_peak = 26.0 * py_norm ** 0.65
+        alternate = 1.0 if (((line_seed >> 4) ^ line_index) & 1) == 0 else -1.0
+        if self._focus_3d_enabled:
+            focus = self._focus_rect(sw, sh)
+            fl, ft, fr, fb = focus.getCoords()
+            fcx, fcy = focus.center().x(), focus.center().y()
+            fhw, fhh = focus.width() * 0.5, focus.height() * 0.5
+            dx, dy = block_cx - fcx, block_cy - fcy
+            nx = _clamp(dx / max(1.0, fcx, sw - fcx), -1.0, 1.0)
+            ny = _clamp(dy / max(1.0, fcy, sh - fcy), -1.0, 1.0)
+            ex = max(0.0, abs(dx) - fhw) / max(1.0, fl, sw - fr, sw * 0.25)
+            ey = max(0.0, abs(dy) - fhh) / max(1.0, ft, sh - fb, sh * 0.25)
+            orbit_boost = 0.72 + 0.72 * _clamp(math.hypot(ex, ey) * 0.9 + math.hypot(nx, ny) * 0.45, 0.0, 1.25)
+            horiz_sign = math.copysign(1.0, nx) if abs(nx) > 0.04 else alternate
+            vert_sign = math.copysign(1.0, ny) if abs(ny) > 0.04 else (1.0 if line_index % 2 == 0 else -1.0)
+            rot_y = _clamp(horiz_sign * (0.56 + 0.44 * abs(nx) ** 0.75) * yaw_peak
+                           * orbit_boost * rng.uniform(0.92, 1.08), -52.0, 52.0)
+            rot_x = _clamp(vert_sign * (0.30 + 0.70 * abs(ny) ** 0.75) * pitch_peak
+                           * orbit_boost * rng.uniform(0.92, 1.08), -26.0, 26.0)
+        else:
+            yaw_sign = math.copysign(1.0, rel_x) if abs(rel_x) >= 0.42 else alternate
+            rot_y = _clamp(yaw_sign * yaw_peak * (0.85 + 0.33 * rng.random()), -52.0, 52.0)
+            rot_x = _clamp(pitch_peak * (0.55 * rel_y + rng.uniform(-0.55, 0.55)), -26.0, 26.0)
+
+        cx, cy = w * 0.5, h * 0.5
+        normal = _clamp(1180.0 / max(w, h, 1.0), 0.70, 2.75)
+        corners = (QPointF(), QPointF(w, 0.0), QPointF(w, h), QPointF(0.0, h))
+        for _ in range(16):
+            cos_y = max(0.72, math.cos(math.radians(rot_y)))
+            comp_scale_x = min(1.18, 1.0 + self._persp_compensation / 100.0 * (1.0 / cos_y - 1.0) * 1.4)
+            t = QTransform()
+            t.translate(cx, cy)
+            t.scale(1.0 / normal, 1.0 / normal)
             t.rotate(rot_y, Qt.Axis.YAxis)
-        if abs(rot_x) > 1e-4:
             t.rotate(rot_x, Qt.Axis.XAxis)
-        t.scale(normal, normal)
-        t.translate(-cx, -cy)
-        return t
+            t.scale(comp_scale_x, 1.0)
+            t.scale(normal, normal)
+            t.translate(-cx, -cy)
+
+            # The homogeneous denominator is affine, so its minimum is at a corner.
+            for corner in corners:
+                denom = t.m13() * corner.x() + t.m23() * corner.y() + t.m33()
+                if not math.isfinite(denom) or denom < 0.36:
+                    break
+                mapped = t.map(corner)
+                if not (math.isfinite(mapped.x()) and math.isfinite(mapped.y())):
+                    break
+            else:
+                return t, rot_x, rot_y
+            rot_y *= 0.78
+            rot_x *= 0.78
+        return QTransform(), 0.0, 0.0
 
     def _resolve_line_base_px(self, line_index: int, line_seed: int) -> float:
         """Layer 1 (base_font_size) -> Layer 2 (per-line random / per-line override)."""
@@ -3127,7 +3329,8 @@ class TeleprompterWindow(QWidget):
         rng = random.Random((song_seed ^ (line_index * 7919) ^ 0x4D4F54) & 0xFFFFFFFF)
         sign = 1.0 if (((song_seed * 31 + line_index) >> 4 ^ line_index) & 1) == 0 else -1.0
 
-        if not self._random_position:
+        orbit = self._art_style == "classic_bus_3d" and self._focus_3d_enabled
+        if not self._random_position and not orbit:
             angle = self._sample_angle_deg(rng, prefer_sign=sign)
             return area.center_x, area.center_y, angle
 
@@ -3199,6 +3402,48 @@ class TeleprompterWindow(QWidget):
         extra_sub_h = (sub_h + float(self._translation_gap_px)) if sub_len > 0.0 else 0.0
         guard_pad = max(20.0, min(48.0, primary_h * 0.42))
 
+        fbox = None
+        strip_shallow_start = len(candidates)
+        if orbit:
+            # Focus coordinates are relative to the whole screen, not the lyric display bounds.
+            focus = self._focus_rect(self.width(), self.height())
+            if self._focus_3d_avoid:
+                fbox = focus.getCoords()
+            center = focus.center()
+            rx = focus.width() * 0.5 + min(sw * 0.23, span_len * 0.5 + pad)
+            ry = focus.height() * 0.5 + min(sh * 0.22, (primary_h + extra_sub_h) * 0.5 + pad)
+            for step in range(16):
+                theta = math.tau * step / 16
+                x, y = math.cos(theta), math.sin(theta)
+                radius = rng.uniform(1.0, 1.15) / max(abs(x), abs(y))
+                candidates.append((
+                    _clamp(center.x() + rx * x * radius, vis_x_lo, vis_x_hi),
+                    _clamp(center.y() + ry * y * radius, vis_y_lo, vis_y_hi),
+                ))
+            strip_shallow_start = len(candidates)
+            if fbox is not None:
+                fl, ft, fr, fb = fbox
+                top_h = ft - area.top
+                bot_h = area.bottom - fb
+                left_w = fl - area.left
+                right_w = area.right - fr
+                if top_h >= primary_h:
+                    ty = _clamp(area.top + top_h * 0.5, vis_y_lo, vis_y_hi)
+                    for frac in (0.28, 0.50, 0.72):
+                        candidates.append((_clamp(area.left + sw * frac, vis_x_lo, vis_x_hi), ty))
+                if bot_h >= primary_h:
+                    by = _clamp(fb + bot_h * 0.5, vis_y_lo, vis_y_hi)
+                    for frac in (0.28, 0.50, 0.72):
+                        candidates.append((_clamp(area.left + sw * frac, vis_x_lo, vis_x_hi), by))
+                if left_w >= primary_h * 2.0:
+                    lx = _clamp(area.left + left_w * 0.5, vis_x_lo, vis_x_hi)
+                    for frac in (0.28, 0.50, 0.72):
+                        candidates.append((lx, _clamp(area.top + sh * frac, vis_y_lo, vis_y_hi)))
+                if right_w >= primary_h * 2.0:
+                    rx_c = _clamp(fr + right_w * 0.5, vis_x_lo, vis_x_hi)
+                    for frac in (0.28, 0.50, 0.72):
+                        candidates.append((rx_c, _clamp(area.top + sh * frac, vis_y_lo, vis_y_hi)))
+
         def approx_box(vx: float, vy: float, angle_deg: float) -> tuple[float, float, float, float]:
             rad = math.radians(angle_deg)
             ca, sa = abs(math.cos(rad)), abs(math.sin(rad))
@@ -3212,6 +3457,11 @@ class TeleprompterWindow(QWidget):
         for idx_c, (vx, vy) in enumerate(candidates):
             pref_s = sign if (idx_c % 3 == 0) else None
             ca = self._sample_angle_deg(rng, prefer_sign=pref_s)
+            if idx_c >= strip_shallow_start and self._tilt_enabled and abs(ca) > 7.0:
+                lo_a = min(self._angle_min, self._angle_max)
+                hi_a = max(self._angle_min, self._angle_max)
+                if lo_a <= 6.0 and hi_a >= -6.0:
+                    ca = _clamp(ca * 0.30, max(lo_a, -7.0), min(hi_a, 7.0))
             box = approx_box(vx, vy, ca)
             score = rng.random() * 4.0
 
@@ -3273,6 +3523,20 @@ class TeleprompterWindow(QWidget):
             )
             if worst_guard > 0.58 and worst_overlap > 0.12:
                 tier = min(tier, 1)
+            if fbox is not None:
+                # Account for edge_guard clamping so long lines pushed inward by screen edges still avoid fbox.
+                eval_boxes = list(cand_boxes)
+                if self._edge_guard:
+                    bw = min(area.width, box[2] - box[0])
+                    bh = min(area.height, box[3] - box[1])
+                    cl = _clamp(vx - bw * 0.5, area.left, max(area.left, area.right - bw))
+                    ct = _clamp(vy - bh * 0.5, area.top, max(area.top, area.bottom - bh))
+                    eval_boxes.append((cl, ct, cl + bw, ct + bh))
+                fov = max((_placement_overlap_ratio(a, fbox) for a in eval_boxes), default=0.0)
+                fgov = max((_placement_overlap_ratio(a, fbox) for a in cand_gboxes), default=0.0)
+                score -= fov * 1800.0 + fgov * 380.0
+                if fov > 0.05:
+                    tier = min(tier, 1 if fov < 0.25 else 0)
             ranked = tier * 10000.0 + score
             if ranked > best_ranked:
                 best_ranked = ranked
@@ -3350,61 +3614,17 @@ class TeleprompterWindow(QWidget):
         if self._climax_boost_enabled or self._audio_emphasis_enabled:
             pad += 8.0
 
-        tilt_deg, rot_x, rot_y = self._resolve_line_transform(line_seed, line_index)
+        enhanced_3d = self._art_style == "classic_bus_3d"
+        if enhanced_3d:
+            pad = max(26.0, pad)
+        rot_x = rot_y = 0.0
         char_timings = _map_word_timings(primary_text.strip(), words)
         has_word_timings = char_timings is not None
 
         peers = self._entries if existing_entries is None else existing_entries
 
-        def pick_candidate_box(box_w: float, box_h: float) -> QRectF:
-            slack_x = max(0.0, area.width - box_w)
-            slack_y = max(0.0, area.height - box_h)
-
-            def make_cand(xf: float, yf: float) -> QRectF:
-                left = area.left + _clamp(xf, 0.0, 1.0) * slack_x
-                top = area.top + _clamp(yf, 0.0, 1.0) * slack_y
-                return QRectF(left, top, box_w, box_h)
-
-            def overlap_area(rect: QRectF) -> float:
-                total = 0.0
-                for other in peers:
-                    r = other.block.box
-                    ix = max(0.0, min(rect.right(), r.right()) - max(rect.left(), r.left()))
-                    iy = max(0.0, min(rect.bottom(), r.bottom()) - max(rect.top(), r.top()))
-                    total += ix * iy
-                return total
-
-            chosen = make_cand(0.5, 0.5)
-            if self._random_position and (slack_x > 1.0 or slack_y > 1.0):
-                pos_rng = random.Random((song_seed ^ (line_index * 7919)) & 0xFFFFFFFF)
-                best_cost = math.inf
-                for _ in range(48):
-                    cand = make_cand(0.05 + 0.90 * pos_rng.random(), 0.05 + 0.90 * pos_rng.random())
-                    cost = overlap_area(cand)
-                    if cost < best_cost:
-                        best_cost = cost
-                        chosen = cand
-                    if cost <= 0.0:
-                        break
-            else:
-                above = float(chosen.top())
-                below = float(chosen.bottom())
-                for other in sorted(peers, key=lambda e: float(e.block.box.height()), reverse=True):
-                    r = other.block.box
-                    rh = float(r.height())
-                    if above - rh >= area.top:
-                        above -= rh
-                        other.block.box = QRectF(r.left(), above, r.width(), rh)
-                    elif below + rh <= area.bottom:
-                        other.block.box = QRectF(r.left(), below, r.width(), rh)
-                        below += rh
-            return chosen
-
-        # ------------------------------------------------------------------
-        # Mode A: Authentic LimbusLyric Classic Single-Line Diagonal Staircase
-        #         + 4x3 Stratified Full-Screen Spread + Staggered Edge Return Wrap
-        # ------------------------------------------------------------------
-        if self._art_style == "classic_bus":
+        # Both styles share the same upright glyphs, anchor selection and parallel return lanes.
+        if self._is_classic_bus_family():
             def measure_track(
                 clusters: list[tuple[str, int, int]],
                 sizes: list[float],
@@ -3804,7 +4024,11 @@ class TeleprompterWindow(QWidget):
                     g.shuffle_order = shuffle_orders[idx]
                     g.glyph_seed = ((line_seed * 31) + idx) & 0xFFFFFFFF
 
-            if self._perspective_enabled and (self._persp_x_strength > 0 or self._persp_y_strength > 0):
+            if enhanced_3d:
+                raw_transform, rot_x, rot_y = self._compute_classic_bus_3d_perspective(
+                    w, h, block_cx, block_cy, float(self.width()), float(self.height()), line_seed, line_index,
+                )
+            elif self._perspective_enabled and (self._persp_x_strength > 0 or self._persp_y_strength > 0):
                 raw_transform = self._compute_screen_perspective(
                     w,
                     h,
@@ -3876,247 +4100,12 @@ class TeleprompterWindow(QWidget):
                 angle_deg=angle_deg,
                 exit_flavor=eff_exit_flavor,
                 word_base_ms=(float(word_base_t) if word_base_t is not None else -1.0),
+                enhanced_3d=enhanced_3d,
+                rot_x_deg=rot_x,
+                rot_y_deg=rot_y,
             )
 
-        # ------------------------------------------------------------------
-        # Mode B: Tilted Card (entire lyric block rotated/projected in 3D)
-        # ------------------------------------------------------------------
-        tc_non_space = max(1, sum(1 for txt, _, _ in primary_clusters if not txt.isspace()))
-        tc_stagger_ms = self._stagger_ms
-        tc_attack_ms = int(attack_ms)
-        tc_budget_ms: float | None = None
-        tc_fast_compress = False
-        if 0.0 < line_interval_ms < 7000.0:
-            _, tc_tail = _classic_span_profile(line_interval_ms, tc_non_space)
-            tc_budget_ms = max(80.0, line_interval_ms - tc_tail)
-            if enter_style != EntranceStyle.TOKEN:
-                tc_max_delay = LyricMotionEngine.glyph_delay_ms(
-                    enter_style, max(0, tc_non_space - 1), tc_stagger_ms
-                )
-                if tc_max_delay + tc_attack_ms > tc_budget_ms:
-                    tc_fast_compress = True
-                    tc_attack_ms = max(16, min(tc_attack_ms, int(tc_budget_ms * 0.35)))
-                    if tc_non_space > 1 and tc_max_delay > 0:
-                        avail_d = max(0.0, tc_budget_ms - float(tc_attack_ms))
-                        ratio = _clamp(avail_d / float(tc_max_delay), 0.0, 1.0)
-                        tc_stagger_ms = max(0, int(math.floor(tc_stagger_ms * ratio)))
-                        while (
-                            tc_stagger_ms > 0
-                            and LyricMotionEngine.glyph_delay_ms(
-                                enter_style,
-                                tc_non_space - 1,
-                                tc_stagger_ms,
-                                allow_fast_compress=True,
-                            )
-                            + tc_attack_ms
-                            > tc_budget_ms
-                        ):
-                            tc_stagger_ms -= 1
-
-        wrap_limit = max(120.0, area.width * 0.92)
-        if abs(tilt_deg) > 35.0:
-            rad = math.radians(abs(tilt_deg))
-            cos_a = max(abs(math.cos(rad)), 1e-3)
-            sin_a = max(abs(math.sin(rad)), 1e-3)
-            rotated_limit = min((area.width * 0.92) / cos_a, (area.height * 0.92) / sin_a)
-            min_wrap = max(120.0, min(area.width, area.height) * 0.45)
-            wrap_limit = max(min_wrap, min(wrap_limit, rotated_limit))
-
-        output = []
-        row_spans: list[tuple[int, int, float]] = []
-        widest = 0.0
-        y = 0.0
-        order = 0
-        primary_counter = 0
-
-        def add_paragraph(
-            clusters: list[tuple[str, int, int]],
-            sizes: list[float],
-            is_sub: bool,
-        ) -> None:
-            nonlocal widest, y, order, primary_counter
-            if not clusters:
-                return
-            gap = self._letter_spacing * (0.6 if is_sub else 1.0)
-            measured: list[_MeasuredGrapheme] = []
-            for idx, (cluster_text, c_start, c_end) in enumerate(clusters):
-                sz = sizes[idx]
-                font, fam_ov = self._resolve_script_font(cluster_text, sz, is_sub=is_sub)
-                fm = QFontMetricsF(font)
-                tight = fm.tightBoundingRect(cluster_text)
-                left_b = min(0.0, float(tight.left()))
-                adv = max(float(fm.horizontalAdvance(cluster_text)), float(tight.right())) - left_b
-                if adv <= 0.0:
-                    adv = max(sz * 0.35, 1.0)
-                asc = max(float(fm.ascent()), float(-tight.top()))
-                desc = max(float(fm.descent()), float(tight.bottom()))
-                if measured:
-                    prev = measured[-1]
-                    eff_gap = max(gap, -0.5 * min(prev.advance, adv))
-                    start_x = prev.start_x + prev.advance + eff_gap
-                else:
-                    start_x = 0.0
-                measured.append(
-                    _MeasuredGrapheme(
-                        text=cluster_text,
-                        char_start=c_start,
-                        char_end=c_end,
-                        size_px=sz,
-                        left_bearing=left_b,
-                        advance=adv,
-                        ascent=asc,
-                        descent=desc,
-                        start_x=start_x,
-                        font_family=fam_ov,
-                    )
-                )
-
-            trans_delay = min(
-                200,
-                LyricMotionEngine.glyph_delay_ms(
-                    enter_style,
-                    max(0, order - 1),
-                    tc_stagger_ms,
-                    allow_fast_compress=tc_fast_compress,
-                )
-                // 2,
-            )
-            if tc_budget_ms is not None:
-                trans_delay = min(trans_delay, max(0, int(tc_budget_ms) - tc_attack_ms))
-
-            rows = (
-                compute_balanced_rows(measured, wrap_limit)
-                if self._horizontal_wrap
-                else [(0, len(measured))]
-            )
-            for r_start, r_end in rows:
-                while r_start < r_end and measured[r_start].text.isspace():
-                    r_start += 1
-                while r_end > r_start and measured[r_end - 1].text.isspace():
-                    r_end -= 1
-                if r_start >= r_end:
-                    continue
-                out_start = len(output)
-                row_ascent = max(measured[i].ascent for i in range(r_start, r_end))
-                row_descent = max(measured[i].descent for i in range(r_start, r_end))
-                origin_x = measured[r_start].start_x
-                last_m = measured[r_end - 1]
-                row_w = (last_m.start_x + last_m.advance) - origin_x
-
-                for i in range(r_start, r_end):
-                    m = measured[i]
-                    if m.text.isspace():
-                        continue
-                    if is_sub:
-                        delay = trans_delay
-                        p_idx = -1
-                        w_start = None
-                        w_end = None
-                    else:
-                        delay = LyricMotionEngine.glyph_delay_ms(
-                            enter_style,
-                            order,
-                            tc_stagger_ms,
-                            allow_fast_compress=tc_fast_compress,
-                        )
-                        order += 1
-                        p_idx = primary_counter
-                        primary_counter += 1
-                        if char_timings is not None and m.char_start < len(char_timings):
-                            end_ci = min(len(char_timings) - 1, max(m.char_start, m.char_end - 1))
-                            w_start = char_timings[m.char_start][0]
-                            w_end = char_timings[end_ci][1]
-                        else:
-                            w_start = None
-                            w_end = None
-
-                    output.append(
-                        _Glyph(
-                            text=m.text,
-                            size_px=m.size_px,
-                            x=m.start_x - origin_x - m.left_bearing,
-                            baseline=y + row_ascent,
-                            ascent=m.ascent,
-                            descent=m.descent,
-                            center_offset=m.left_bearing + m.advance * 0.5,
-                            width=m.advance,
-                            is_sub=is_sub,
-                            delay_ms=delay,
-                            primary_index=p_idx,
-                            word_start_ms=w_start,
-                            word_end_ms=w_end,
-                            font_family=m.font_family,
-                        )
-                    )
-                row_spans.append((out_start, len(output), row_w))
-                widest = max(widest, row_w)
-                y += row_ascent + row_descent + (6.0 if not is_sub else 4.0)
-
-        # Strict single-pass layout: primary paragraph + optional translation paragraph share ONE block & transform.
-        add_paragraph(primary_clusters, primary_sizes, is_sub=False)
-        if secondary_text.strip():
-            y += max(4.0, float(self._translation_gap_px))
-            sub_clusters = split_graphemes(secondary_text.strip())
-            add_paragraph(sub_clusters, [secondary_px] * len(sub_clusters), is_sub=True)
-
-        # Center each wrapped row horizontally within the block and add outer padding.
-        for start_idx, end_idx, row_w in row_spans:
-            row_offset_x = pad + (widest - row_w) * 0.5
-            for idx in range(start_idx, end_idx):
-                g = output[idx]
-                g.x += row_offset_x
-                g.baseline += pad
-
-        # Populate per-glyph geometry X, shuffle orders, and deterministic seeds.
-        total_glyphs = len(output)
-        shuffle_orders = LyricMotionEngine.shuffle_ranks(total_glyphs, line_seed)
-        if total_glyphs > 0:
-            centers = [g.x + g.center_offset for g in output]
-            min_c = min(centers)
-            max_c = max(centers)
-            c_span = max(1.0, max_c - min_c)
-            for idx, g in enumerate(output):
-                g.index = idx
-                g.geom_x = 0.5 if total_glyphs <= 1 else _clamp((centers[idx] - min_c) / c_span, 0.0, 1.0)
-                g.shuffle_order = shuffle_orders[idx]
-                g.glyph_seed = ((line_seed * 31) + idx) & 0xFFFFFFFF
-
-        w = max(1.0, widest + pad * 2.0)
-        h = max(1.0, y + pad * 2.0 + 6.0)
-
-        raw_transform = self._build_3d_transform(w, h, tilt_deg, rot_x, rot_y)
-        final_transform, box_w, box_h = self._project_and_fit_transform(raw_transform, w, h, area)
-        box = pick_candidate_box(box_w, box_h)
-
-        if tc_budget_ms is not None and output:
-            tc_attack_ms = self._enforce_reveal_budget(
-                output,
-                tc_attack_ms,
-                tc_budget_ms,
-                preserve_word_primary=False,
-            )
-
-        max_delay = max((g.delay_ms for g in output), default=0)
-        entry_ms = max_delay + tc_attack_ms
-        return _LyricBlock(
-            box=box,
-            transform=final_transform,
-            glyphs=output,
-            primary_count=primary_counter,
-            width=w,
-            height=h,
-            seed=line_seed,
-            enter_style=enter_style,
-            exit_style=exit_style,
-            attack_ms=tc_attack_ms,
-            exit_ms=exit_ms,
-            entry_ms=entry_ms,
-            primary_text=primary_text.strip(),
-            secondary_text=secondary_text.strip(),
-            has_word_timings=has_word_timings,
-            angle_deg=tilt_deg,
-            exit_flavor=eff_exit_flavor,
-        )
+        raise ValueError(f"Unsupported art style: {self._art_style}")
 
     @staticmethod
     def _enforce_reveal_budget(
@@ -4205,7 +4194,7 @@ class TeleprompterWindow(QWidget):
                     g.delay_ms = 0
                 block.attack_ms = base_attack
                 block.entry_ms = base_attack
-            elif self._art_style == "classic_bus":
+            elif self._is_classic_bus_family():
                 n_prim = max(1, len(prim_glyphs))
                 eff_attack = int(base_attack)
                 if self._stagger_ms <= 0:
@@ -4253,7 +4242,7 @@ class TeleprompterWindow(QWidget):
                 g.word_end_ms = char_timings[end_ci][1]
         block.has_word_timings = True
 
-        if self._art_style == "classic_bus" and block.enter_style != EntranceStyle.TOKEN:
+        if self._is_classic_bus_family() and block.enter_style != EntranceStyle.TOKEN:
             prim_glyphs = [g for g in block.glyphs if not g.is_sub]
             first_w_start = next((g.word_start_ms for g in prim_glyphs if g.word_start_ms is not None), None)
             if first_w_start is not None:
@@ -4597,6 +4586,8 @@ class TeleprompterWindow(QWidget):
                 block.seed,
                 motion_density,
             )
+            if entry.resume_exit is not None:
+                entry.last_exit_alpha = block_pose.alpha
             if block_pose.alpha <= 0.002:
                 return
 
@@ -4639,14 +4630,22 @@ class TeleprompterWindow(QWidget):
             eff_shadow_enabled = self._shadow_enabled
 
         master_opacity = _clamp(float(eff_opacity_pct) / 100.0, 0.10, 1.0)
-        depth_scale = (
-            self._depth_scale(depth_level, self._depth_layers, self._depth_strength_pct)
-            if (self._depth_enabled and depth_level > 0)
-            else 1.0
-        )
-        depth_alpha = (
-            self._depth_alpha(depth_level) if (self._depth_enabled and depth_level > 0) else 1.0
-        ) * master_opacity
+        master_opacity *= self._surface_fade
+        if per_glyph_exit and entry.resume_exit is not None:
+            entry.last_exit_alpha = 1.0 - LyricMotionEngine.smoothstep(exit_progress)
+        depth_scale, depth_alpha = 1.0, master_opacity
+        depth_ratio = 0.0
+        if self._depth_enabled and depth_level > 0:
+            depth_ratio = min(1.0, depth_level / max(1, self._depth_layers - 1))
+            strength = _clamp(self._depth_strength_pct / 100.0, 0.0, 1.0)
+            if strength > 0.0:
+                if block.enhanced_3d:
+                    fine = strength ** 1.25
+                    depth_scale = max(0.56, 1.0 - depth_ratio * (0.04 + 0.38 * fine))
+                    depth_alpha *= max(0.62, 1.0 - depth_ratio * (0.36 * fine))
+                else:
+                    depth_scale = self._depth_scale(depth_level, self._depth_layers, self._depth_strength_pct)
+                    depth_alpha *= self._depth_alpha(depth_level, self._depth_layers, self._depth_strength_pct)
 
         painter.save()
         try:
@@ -4811,9 +4810,10 @@ class TeleprompterWindow(QWidget):
                         if prev_smooth:
                             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
+            classic_family = self._is_classic_bus_family()
             leading_primary_index = -1
             if (
-                self._art_style != "classic_bus"
+                not classic_family
                 and block.enter_style == EntranceStyle.TYPEWRITER
                 and exit_progress <= 0.0
             ):
@@ -4822,22 +4822,16 @@ class TeleprompterWindow(QWidget):
                         leading_primary_index = g.index
 
             has_shake = self._shake_intensity > 0 and len(entry.shake_states) == len(block.glyphs)
-            progressive_classic = (
-                self._art_style == "classic_bus" and block.enter_style != EntranceStyle.TOKEN
-            )
+            progressive_classic = classic_family and block.enter_style != EntranceStyle.TOKEN
 
-            for g_idx, glyph in enumerate(block.glyphs):
-                elapsed = reveal_ms - glyph.delay_ms
-                if elapsed <= 0.0:
-                    continue
-
+            def sample_poses(glyph: _Glyph, elapsed: float) -> tuple[GlyphEntrancePose, GlyphExitPose | None]:
                 enter_pose: GlyphEntrancePose = LyricMotionEngine.sample_entrance(
                     block.enter_style,
                     elapsed,
                     block.attack_ms,
                     motion_density,
                     glyph.is_sub,
-                    False if self._art_style == "classic_bus" else (glyph.index == leading_primary_index),
+                    False if classic_family else (glyph.index == leading_primary_index),
                 )
 
                 glyph_exit_pose: GlyphExitPose | None = None
@@ -4851,9 +4845,76 @@ class TeleprompterWindow(QWidget):
                         glyph.glyph_seed,
                         motion_density,
                     )
+                return enter_pose, glyph_exit_pose
+
+            if block.enhanced_3d:
+                m13, m23, m33 = block.transform.m13(), block.transform.m23(), block.transform.m33()
+                w_center = m13 * cx + m23 * cy + m33
+
+            # Render the whole shadow plane first so it never darkens a neighbouring foreground glyph.
+            plane_poses: dict[int, tuple[GlyphEntrancePose, GlyphExitPose | None]] | None = None
+            if (
+                block.enhanced_3d and eff_shadow_enabled and depth_ratio < 0.72
+                and (abs(block.rot_y_deg) > 1.0 or abs(block.rot_x_deg) > 1.0)
+            ):
+                plane_poses = {}
+                rad_y, rad_x = math.radians(block.rot_y_deg), math.radians(block.rot_x_deg)
+                plane_dx = _clamp(-math.sin(rad_y) * 24.0, -20.0, 20.0)
+                plane_dy = _clamp(10.0 + math.sin(rad_x) * 16.0, 4.0, 22.0)
+                ext_dx = _clamp(-math.sin(rad_y) * 5.0, -4.5, 4.5)
+                ext_dy = _clamp(2.2 + math.sin(rad_x) * 3.5, 1.0, 4.5)
+                painter.save()
+                try:
+                    plane_span = max(block.width, block.height, 1.0)
+                    plane_scale = max(0.925, 1.0 - min(22.0, plane_span * 0.05) / plane_span)
+                    painter.translate(cx + plane_dx, cy + plane_dy)
+                    painter.scale(plane_scale, plane_scale)
+                    painter.translate(-cx, -cy)
+                    for idx, g in enumerate(block.glyphs):
+                        elapsed = reveal_ms - g.delay_ms
+                        if elapsed <= 0.0:
+                            continue
+                        ep, xp = plane_poses[idx] = sample_poses(g, elapsed)
+                        exit_a = xp.alpha if xp else (block_pose.alpha if block_pose else 1.0)
+                        alpha = ep.alpha * exit_a * depth_alpha * core_alpha_factor
+                        opacity = round(0.44 * alpha * (220 if g.is_sub else 255))
+                        if opacity <= 0:
+                            continue
+                        font = self._make_font(g.size_px, is_sub=g.is_sub, family_override=g.font_family, style=st)
+                        sprite = _get_plane_sprite(g.text, font, g.is_sub, shadow_color)
+                        if sprite is None:
+                            continue
+                        settle = 0.0
+                        if elapsed < block.attack_ms:
+                            settle = 0.85 * (1.0 - LyricMotionEngine.smoothstep(elapsed / block.attack_ms))
+                        shake = entry.shake_states[idx] if has_shake else None
+                        dx = ep.dx + (xp.dx if xp else 0.0) + (shake.cur_x if shake else 0.0)
+                        dy = ep.dy + (xp.dy if xp else 0.0) + (shake.cur_y if shake else 0.0)
+                        size = ep.scale * (xp.scale if xp else 1.0)
+                        self._draw_soft_glyph(
+                            painter, g, shadow_color, opacity, dx + plane_dx * settle, dy + plane_dy * settle,
+                            size, size, xp.rot_deg if xp else 0.0, sprite=sprite, style=st,
+                        )
+                finally:
+                    painter.restore()
+
+            for g_idx, glyph in enumerate(block.glyphs):
+                elapsed = reveal_ms - glyph.delay_ms
+                if elapsed <= 0.0:
+                    continue
+                enter_pose, glyph_exit_pose = (
+                    plane_poses[g_idx] if plane_poses is not None else sample_poses(glyph, elapsed)
+                )
 
                 base_color = secondary_color if glyph.is_sub else primary_color
                 base_max_alpha = 220.0 if glyph.is_sub else 255.0
+                pivot_x = glyph.x + glyph.center_offset
+                pivot_y = glyph.baseline - glyph.size_px * 0.18
+                if block.enhanced_3d:
+                    w_glyph = m13 * pivot_x + m23 * pivot_y + m33
+                    near_ratio = _clamp(w_center / max(0.25, w_glyph), 0.62, 1.48)
+                    far_fade = 1.0 - (1.0 - min(1.0, near_ratio)) * 0.45
+                    base_max_alpha *= _clamp(far_fade, 0.82, 1.0)
 
                 shake_dx = entry.shake_states[g_idx].cur_x if has_shake else 0.0
                 shake_dy = entry.shake_states[g_idx].cur_y if has_shake else 0.0
@@ -4903,8 +4964,8 @@ class TeleprompterWindow(QWidget):
                 scale = enter_pose.scale * (glyph_exit_pose.scale if glyph_exit_pose is not None else 1.0)
                 rot_deg = glyph_exit_pose.rot_deg if glyph_exit_pose is not None else 0.0
 
-                pivot_x = glyph.x + glyph.center_offset
-                pivot_y = glyph.baseline - glyph.size_px * 0.18
+                if block.enhanced_3d and elapsed < block.attack_ms:
+                    scale *= 0.78 + 0.22 * LyricMotionEngine.smoothstep(elapsed / block.attack_ms)
                 transformed = (
                     abs(dx) > 0.05
                     or abs(dy) > 0.05
@@ -4935,6 +4996,16 @@ class TeleprompterWindow(QWidget):
                 prev_opacity = painter.opacity()
                 painter.setOpacity(prev_opacity * (opacity / 255.0))
                 try:
+                    if plane_poses is not None and depth_ratio < 0.45:
+                        edge = _get_extrude_sprite(glyph.text, font, shadow_color)
+                        if edge is not None:
+                            face_opacity = painter.opacity()
+                            painter.setOpacity(face_opacity * 0.46)
+                            painter.drawPixmap(
+                                QPointF(glyph.x + edge.offset_x + ext_dx, glyph.baseline + edge.offset_y + ext_dy),
+                                edge.pixmap,
+                            )
+                            painter.setOpacity(face_opacity)
                     if karaoke_fill >= 0.999:
                         hi_sprite = _get_glyph_sprite(
                             glyph.text,
@@ -5023,7 +5094,7 @@ class TeleprompterWindow(QWidget):
                     painter.setOpacity(prev_opacity)
 
                 # Typewriter leading caret (disabled in classic_bus so art lyrics never show a text-editor bar).
-                if self._art_style != "classic_bus" and enter_pose.show_caret and exit_progress <= 0.0:
+                if not classic_family and enter_pose.show_caret and exit_progress <= 0.0:
                     caret_x = glyph.x + glyph.center_offset + glyph.width * 0.5 + 3.0
                     caret_top = glyph.baseline - glyph.size_px * 0.82
                     caret_h = glyph.size_px * 0.92
@@ -5039,6 +5110,59 @@ class TeleprompterWindow(QWidget):
 
                 if transformed:
                     painter.restore()
+        finally:
+            painter.restore()
+
+    def _focus_rect(self, sw: float, sh: float) -> QRectF:
+        left, top, right, bottom = self._focus_3d_area
+        return QRectF(left * sw, top * sh, (right - left) * sw, (bottom - top) * sh)
+
+    def _focus_guide_dirty_rect(self) -> QRect:
+        # Include the capsule even when it extends beyond a narrow or off-centre focus box.
+        box = self._focus_rect(self.width(), self.height())
+        return QRect(0, math.floor(box.top()) - 56, self.width(), math.ceil(box.height()) + 112).intersected(self.rect())
+
+    def _draw_focus_area_guide(self, painter: QPainter, focus_rect: QRectF, alpha: float) -> None:
+        if focus_rect.isEmpty() or alpha <= 0.0:
+            return
+        painter.save()
+        try:
+            painter.setOpacity(painter.opacity() * alpha)
+            gold = QColor("#F5C469")
+            box = focus_rect.intersected(QRectF(self.rect()).adjusted(2, 2, -2, -2))
+            painter.setPen(QPen(gold, 2.0, Qt.PenStyle.DashLine))
+            painter.setBrush(_with_alpha(gold, 22))
+            painter.drawRect(box)
+            painter.setPen(QPen(gold, 3.5))
+            leg = min(25.0, box.width() * 0.24, box.height() * 0.24)
+            for corner, sx, sy in ((box.topLeft(), 1, 1), (box.topRight(), -1, 1),
+                                   (box.bottomLeft(), 1, -1), (box.bottomRight(), -1, -1)):
+                painter.drawLine(corner, corner + QPointF(sx * leg, 0))
+                painter.drawLine(corner, corner + QPointF(0, sy * leg))
+            center = box.center()
+            painter.setPen(QPen(gold, 2.0))
+            for delta in (QPointF(leg, 0), QPointF(0, leg)):
+                painter.drawLine(center - delta, center + delta)
+            painter.drawEllipse(center, 6.0, 6.0)
+
+            l, t, r, b = (round(v * 100) for v in self._focus_3d_area)
+            mode = "已开启避让" if self._focus_3d_enabled and self._focus_3d_avoid else "仅作环绕中心"
+            label = f"3D 环绕中心区域 · 横向 {l}%–{r}% · 纵向 {t}%–{b}%（{mode}）"
+            font = QFont(QGuiApplication.font())
+            font.setPixelSize(14)
+            font.setWeight(QFont.Weight.Bold)
+            fm = QFontMetricsF(font)
+            label = fm.elidedText(label, Qt.TextElideMode.ElideRight, max(1.0, self.width() - 48.0))
+            width = fm.horizontalAdvance(label) + 28.0
+            height = fm.height() + 12.0
+            x = _clamp(center.x() - width * 0.5, 6.0, max(6.0, self.width() - width - 6.0))
+            y = box.top() - height - 8.0 if box.top() >= height + 14.0 else box.top() + 7.0
+            pill = QRectF(x, y, width, height)
+            painter.setFont(font)
+            painter.setBrush(QColor(33, 26, 20, 235))
+            painter.setPen(QPen(gold, 1.2))
+            painter.drawRoundedRect(pill, height / 2, height / 2)
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, label)
         finally:
             painter.restore()
 
@@ -5198,7 +5322,7 @@ class TeleprompterWindow(QWidget):
 
     def _initial_paused_reveal_ms(self, block: _LyricBlock, line_start_ms: float, pos_ms: float) -> float:
         """Seed Frame-0 reveal when attaching to an already-paused track so glyphs are immediately legible."""
-        if self._art_style != "classic_bus" or block.enter_style == EntranceStyle.TOKEN:
+        if not self._is_classic_bus_family() or block.enter_style == EntranceStyle.TOKEN:
             return float(block.entry_ms)
         anchor_ms = block.word_base_ms if (block.has_word_timings and block.word_base_ms >= 0.0) else line_start_ms
         if anchor_ms >= 0.0:
@@ -5233,7 +5357,7 @@ class TeleprompterWindow(QWidget):
         playing = self._is_playing if is_playing_override is None else bool(is_playing_override)
         playing_age = self._entry_playing_age_ms(entry, now, age_ms)
 
-        if self._art_style != "classic_bus" or entry.block.enter_style == EntranceStyle.TOKEN:
+        if not self._is_classic_bus_family() or entry.block.enter_style == EntranceStyle.TOKEN:
             reveal_ms = max(playing_age, entry.max_reveal_ms) if playing else entry.max_reveal_ms
             if not playing and entry.max_reveal_ms <= 0.0:
                 reveal_ms = playing_age

@@ -12,6 +12,7 @@
 # Environment variables:
 #   APPIMAGE_VARIANT=<name>   Optional variant tag (e.g. "wayland" -> WuxianLyric-v<VER>-wayland-<ARCH>.AppImage)
 #   REQUIRE_LAYERSHELL=1      Fail build immediately if native layer-shell bridge or Qt6 plugins are missing
+#   BUNDLE_SYSTEM_QT6=auto    Use 1 to bundle system Qt explicitly, or 0 to verify the frozen Qt as-is
 #   APPIMAGETOOL_BIN=<path>   Use an explicit pre-installed appimagetool binary
 #   DOWNLOAD_APPIMAGETOOL=1   Download pinned appimagetool release & verify SHA-256
 #   APPIMAGETOOL_VERSION      Pinned appimagetool release tag (default: 1.9.1)
@@ -28,6 +29,7 @@ PLATFORM_DIR="${DESKTOP_DIR}/wuxian_lyric/platform"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 ARCH="${ARCH:-$(uname -m)}"
 REQUIRE_LAYERSHELL="${REQUIRE_LAYERSHELL:-0}"
+BUNDLE_SYSTEM_QT6="${BUNDLE_SYSTEM_QT6:-auto}"
 APPIMAGE_VARIANT="${APPIMAGE_VARIANT:-}"
 
 # Pinned official AppImage/appimagetool release (never unpinned 'continuous'!)
@@ -267,6 +269,8 @@ PYI_ARGS=(
     --hidden-import jeepney.io.blocking
     --hidden-import PySide6.QtSvg
     --hidden-import PySide6.QtNetwork
+    --hidden-import PySide6.QtOpenGL
+    --hidden-import PySide6.QtOpenGLWidgets
     --hidden-import requests
     --hidden-import difflib
     --hidden-import concurrent.futures
@@ -410,13 +414,156 @@ if [[ "${REQUIRE_LAYERSHELL}" == "1" ]]; then
     echo "    [OK] Verified all 3 native Wayland layer-shell components in AppDir"
 fi
 
+# PyInstaller prepends _internal to LD_LIBRARY_PATH and sets its own Qt plugin path.
+# Stage exactly one Qt runtime, then validate the ELF providers from the payload alone.
+LC_ALL=C "${PYTHON_BIN}" - "${APPDIR}/usr/lib" "${BUNDLE_SYSTEM_QT6}" "${REQUIRE_LAYERSHELL}" \
+    "${LAYERSHELL_IFACE_SO:-}" "${LS_QT_PLUGIN:-}" <<'PY'
+import os
+import re
+import shutil
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QLibraryInfo
+
+root = Path(sys.argv[1]).resolve()
+mode, strict, iface, plugin = sys.argv[2:]
+strict = strict == "1"
+internal = root / "wuxian-lyric/_internal"
+plugins = root / "qt6/plugins"
+targets = [root / "libwuxian_layershell.so", root / "libLayerShellQtInterface.so.6",
+           plugins / "wayland-shell-integration/liblayer-shell.so"]
+if mode not in {"auto", "0", "1"}:
+    sys.exit("BUNDLE_SYSTEM_QT6 must be auto, 0 or 1")
+
+
+def readelf(path, flag):
+    return subprocess.check_output(["readelf", "-W", flag, path], text=True, errors="replace")
+
+
+def needed(path):
+    return re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", readelf(path, "-d"))
+
+
+qt_lib = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath)).resolve()
+system_qt = qt_lib.is_relative_to("/usr") and "PySide6" not in qt_lib.parts
+bundle = mode == "1" or (mode == "auto" and strict and (
+    system_qt or any(re.search(r"Qt_6\.\d+_PRIVATE_API", readelf(obj, "-V")) for obj in targets)
+))
+if bundle:
+    source_lib = Path(iface).resolve().parent if iface else qt_lib
+    source_plugins = (Path(plugin).parent.parent if plugin else
+                      Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)))
+    if not (source_lib / "libQt6Core.so.6").is_file() or "PySide6" in source_lib.parts:
+        sys.exit(f"System Qt6 not found alongside LayerShellQt: {source_lib}")
+    print(f"==> Bundling system Qt6 from {source_lib} and {source_plugins}")
+    libraries = sorted(source_lib.glob("libQt6*.so.6"))
+    for lib in libraries:
+        shutil.copy2(lib, root / lib.name)
+    for group in ("platforms", "wayland-shell-integration", "wayland-graphics-integration-client",
+                  "wayland-decoration-client", "imageformats", "iconengines", "xcbglintegrations"):
+        if (source_plugins / group).is_dir():
+            shutil.copytree(source_plugins / group, plugins / group, dirs_exist_ok=True)
+    if strict and (not (plugins / "platforms/libqxcb.so").is_file()
+                   or not list(plugins.glob("platforms/libqwayland*.so"))):
+        sys.exit("Both Wayland and xcb QPA plugins are required")
+
+    # Ship direct dependencies, leaving libc, graphics/display and desktop services to the host.
+    host = re.compile(r"^(?:ld-linux|lib(?:c|m|dl|rt|pthread|resolv|util|anl|nss_\w+|stdc\+\+|gcc_s)\.so"
+                      r"|lib(?:GL|EGL|OpenGL|GLES|drm|vulkan|wayland-|X11|xcb\.so\.1|dbus|fontconfig))")
+    copied = set()
+    for obj in libraries + list(plugins.rglob("*.so")) + targets[:2]:
+        if not obj.is_file():
+            continue
+        direct = {name for name in needed(obj) if name.startswith("lib") and "/" not in name
+                  and not host.match(name) and not name.startswith("libQt6") and name not in copied}
+        if not direct:
+            continue
+        output = subprocess.check_output(["ldd", obj], text=True, errors="replace")
+        resolved = dict(re.findall(r"^\s*(\S+) => (/\S+)", output, re.M))
+        for name in direct:
+            if name not in resolved:
+                sys.exit(f"Cannot resolve {name} needed by {obj}")
+            if not (root / name).exists():
+                shutil.copy2(resolved[name], root / name)
+            copied.add(name)
+
+    # Never let a collected wheel Qt or an older plugin tree shadow the selected runtime.
+    for path in internal.rglob("*.so*"):
+        host_only = host.match(path.name) and not path.name.startswith(("libstdc++", "libgcc_s"))
+        if path.name.startswith(("libQt6", "libLayerShellQtInterface.so")) or path.name in copied or host_only:
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+    for prefix in ("Qt", "Qt6"):
+        dest = internal / "PySide6" / prefix / "plugins"
+        if dest.is_symlink():
+            dest.unlink()
+        elif dest.is_dir():
+            shutil.rmtree(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(os.path.relpath(plugins, dest.parent), target_is_directory=True)
+
+if not strict:
+    sys.exit(0)
+
+# Never use ldd or the build host as a provider for this check. A version *need*
+# in another DSO is not a version definition, even if readelf prints the same tag.
+search = (internal, root, internal / "PySide6/Qt/lib")
+
+
+@lru_cache(None)
+def provider(name):
+    for directory in search:
+        path = directory / name
+        if path.is_file() or path.is_symlink():
+            if not path.resolve().is_relative_to(root):
+                sys.exit(f"Qt provider outside AppDir: {path}")
+            definitions = readelf(path, "-V").partition("Version definition section")[2]
+            definitions = definitions.partition("Version needs section")[0]
+            return path, set(re.findall(r"\bName: (\S+)", definitions))
+    sys.exit(f"Missing bundled Qt dependency: {name}")
+
+
+def check_object(obj):
+    if not obj.resolve().is_relative_to(root):
+        sys.exit(f"ELF outside AppDir: {obj}")
+    for name in needed(obj):
+        soname = Path(name).name
+        if soname.startswith("libQt5"):
+            sys.exit(f"Qt5 dependency in {obj}: {name}")
+        if soname.startswith("libQt6"):
+            if "/" in name:
+                sys.exit(f"Non-relocatable Qt dependency in {obj}: {name}")
+            provider(name)
+    needs = readelf(obj, "-V").partition("Version needs section")[2]
+    current = ""
+    for line in needs.splitlines():
+        file = re.search(r"\bFile: (\S+)", line)
+        if file:
+            current = file.group(1)
+        tag = re.search(r"\bName: (Qt_6\S*)", line)
+        if tag and current.startswith("libQt6"):
+            lib, versions = provider(current)
+            if tag.group(1) not in versions:
+                sys.exit(f"{obj}: {lib} does not define required {tag.group(1)}")
+
+
+objects = targets + list(plugins.rglob("*.so")) + list(root.glob("libQt6*.so.6"))
+objects.extend((internal / "PySide6").glob("Qt*.so"))
+for obj in dict.fromkeys(objects):
+    check_object(obj)
+print("    [OK] AppDir supplies Qt6 dependencies and Qt private API versions")
+PY
+
 # Launcher script inside usr/bin
 cat > "${APPDIR}/usr/bin/wuxian-lyric" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd -- "${SELF_DIR}/../.." && pwd)"
-exec "${APP_ROOT}/usr/lib/wuxian-lyric/wuxian-lyric" "$@"
+exec "${APP_ROOT}/AppRun" "$@"
 SH
 chmod 0755 "${APPDIR}/usr/bin/wuxian-lyric"
 
@@ -486,7 +633,7 @@ else
 fi
 export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
-if [[ -f "${HERE}/usr/lib/libwuxian_layershell.so" ]]; then
+if [[ -z "${WUXIAN_LAYERSHELL_LIB:-}${WUXIAN_LAYERSHELL_SO:-}" && -f "${HERE}/usr/lib/libwuxian_layershell.so" ]]; then
     export WUXIAN_LAYERSHELL_LIB="${HERE}/usr/lib/libwuxian_layershell.so"
     export WUXIAN_LAYERSHELL_SO="${HERE}/usr/lib/libwuxian_layershell.so"
 fi

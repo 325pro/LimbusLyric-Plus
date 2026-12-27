@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import colorsys
 import inspect
+import json
 import os
 import queue
 import random
@@ -22,7 +23,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QColor, QFontDatabase, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
-from .config import ConfigManager, normalize_player_and_mode_settings
+from .config import ConfigManager, get_config_dir, normalize_player_and_mode_settings
+from .gpu_accel import configure_qt_surface_format
 from .core import (
     LyricProviderEngine,
     PlaybackClockEngine,
@@ -56,6 +58,7 @@ from .network import fetch_remote_cover_bytes
 from .overlays import OverlayManager
 from .platform import PlatformBundle, create_platform_bundle
 from .plugins import CommunityPluginError, CommunityPluginManager
+from .single_instance import SingleInstanceGuard
 from .ui import (
     BeginnerTutorialDialog,
     FeedbackDialog,
@@ -76,7 +79,6 @@ from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION
 
 _COVER_CACHE_CAPACITY = 24
 _MAX_LOCAL_COVER_BYTES = 4 * 1024 * 1024
-_ACTIVE_TICK_MS = 16  # ~60 FPS while overlays are actively rendering
 _IDLE_TICK_MS = 80    # Low-CPU idle tick when paused or no overlays enabled
 _UI_SYNC_INTERVAL_SEC = 0.18
 _PLAYER_LIST_REFRESH_SEC = 2.0
@@ -595,8 +597,11 @@ class WuxianApplication(QObject):
         # Main render & UI-queue timer
         self._render_timer = QTimer(self)
         self._render_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self._render_timer.setInterval(_ACTIVE_TICK_MS)
+        self._render_timer.setInterval(self.overlay_manager.active_render_interval_ms())
         self._render_timer.timeout.connect(self._on_render_tick)
+        self.overlay_manager.gpu_status_changed.connect(self.main_window.update_gpu_status)
+        self.overlay_manager.settings_applied.connect(self._sync_render_settings)
+        self._sync_render_settings()
 
         if start_workers:
             self.start()
@@ -776,6 +781,7 @@ class WuxianApplication(QObject):
             mw.mode_settings_changed.connect(self._on_mode_settings_changed)
         mw.settings_changed.connect(self._on_main_window_settings_changed)
         mw.display_area_preview_requested.connect(om.preview_display_area)
+        mw.focus_area_preview_requested.connect(om.preview_focus_area)
         mw.theme_changed.connect(self._on_theme_changed)
         mw.lyric_config_changed.connect(self._on_lyric_config_changed)
         mw.splayer_config_changed.connect(self._on_splayer_config_changed)
@@ -1550,6 +1556,13 @@ class WuxianApplication(QObject):
     # Qt Main-Thread 60fps/30fps Frame Dispatch & UI Sync
     # ------------------------------------------------------------------
 
+    def _sync_render_settings(self) -> None:
+        self.main_window.update_gpu_status(self.overlay_manager.gpu_status())
+        interval = self.overlay_manager.active_render_interval_ms()
+        if self._render_timer.interval() not in (_IDLE_TICK_MS, interval):
+            self._render_timer.setInterval(interval)
+
+
     def _on_render_tick(self) -> None:
         if self._closed:
             return
@@ -1583,8 +1596,11 @@ class WuxianApplication(QObject):
         enabled_modes = self.overlay_manager.enabled_modes
         has_active_playback = snapshot is not None and snapshot.track.is_valid
 
-        # Dynamic timer cadence: 60fps when rendering active playing overlays, 80ms when idle
-        desired_interval = _ACTIVE_TICK_MS if (has_active_playback and snapshot.is_playing and enabled_modes) else _IDLE_TICK_MS
+        # Do not dispatch frames faster than the active overlay timers.
+        desired_interval = (
+            self.overlay_manager.active_render_interval_ms()
+            if has_active_playback and snapshot.is_playing and enabled_modes else _IDLE_TICK_MS
+        )
         if self._render_timer.interval() != desired_interval:
             self._render_timer.setInterval(desired_interval)
 
@@ -2669,6 +2685,7 @@ class WuxianApplication(QObject):
             system=self.platform.system,
             logger=self.logger,
             active_players_provider=self.active_players,
+            render_backend=self.overlay_manager.gpu_status()["render_backend"],
             palette=self._active_palette,
             parent=self.main_window,
         )
@@ -3011,6 +3028,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="跳过首次引导与更新公告弹窗",
     )
+    parser.add_argument(
+        "--allow-multiple",
+        action="store_true",
+        help="允许同时运行多个实例（仅用于调试）",
+    )
     return parser.parse_args(argv)
 
 
@@ -3031,6 +3053,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             logger.warning("Preferred Linux QPA auto-selection skipped: %s", exc)
 
+        # Read only the startup preference. Full config loading and migration happen later.
+        try:
+            path = get_config_dir() / "wuxian_v3_settings.json"
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            gpu_mode = raw.get("general", {}).get("gpu_acceleration", "auto")
+        except (OSError, ValueError, AttributeError, RecursionError):
+            gpu_mode = "auto"
+        configure_qt_surface_format(gpu_mode)
+
     qt_app = existing_app if isinstance(existing_app, QApplication) else QApplication(sys.argv[:1])
     qt_app.setApplicationName(APP_EN_NAME)
     qt_app.setApplicationDisplayName(APP_NAME)
@@ -3041,38 +3072,59 @@ def main(argv: list[str] | None = None) -> int:
         pass
     qt_app.setQuitOnLastWindowClosed(False)
 
-    controller = WuxianApplication(
-        logger=logger,
-        demo_mode=bool(args.demo),
-        start_minimized=bool(args.minimized),
-        show_startup_dialogs=not bool(args.no_dialogs),
-        start_workers=True,
-    )
-
-    # Graceful SIGINT / SIGTERM handling inside Qt event loop
-    def _handle_signal(_signum: int, _frame: Any) -> None:
-        controller._quit_app()
-
-    for sig_name in ("SIGINT", "SIGTERM"):
-        sig = getattr(signal, sig_name, None)
-        if sig is not None:
-            try:
-                signal.signal(sig, _handle_signal)
-            except Exception:
-                pass
-
-    # Lightweight wakeup timer so Python signal handlers fire promptly on Ctrl+C
+    guard: SingleInstanceGuard | None = None
+    controller: WuxianApplication | None = None
     sig_timer = QTimer()
-    sig_timer.setInterval(300)
-    sig_timer.timeout.connect(lambda: None)
-    sig_timer.start()
-
-    qt_app.aboutToQuit.connect(controller.shutdown)
     try:
+        if not args.allow_multiple and os.environ.get("WUXIAN_ALLOW_MULTI_INSTANCE") != "1":
+            guard = SingleInstanceGuard(config_dir=get_config_dir(), parent=qt_app)
+            if not guard.acquire_or_notify(
+                payload={"action": "activate", "minimized": bool(args.minimized), "demo": bool(args.demo)}
+            ):
+                logger.info("Single-instance check declined this launch. Exiting before starting desktop services.")
+                return 0
+
+        controller = WuxianApplication(
+            logger=logger,
+            demo_mode=bool(args.demo),
+            start_minimized=bool(args.minimized),
+            show_startup_dialogs=not bool(args.no_dialogs),
+            start_workers=True,
+        )
+        qt_app.aboutToQuit.connect(controller.shutdown)
+        if guard is not None:
+            def _activate(payload: dict[str, Any]) -> None:
+                if not payload.get("minimized", False):
+                    controller.main_window.show_and_raise()
+
+            guard.activate_requested.connect(_activate)
+            # Release only after shutdown has stopped the local SPlayer bridge.
+            qt_app.aboutToQuit.connect(guard.release)
+
+        def _handle_signal(_signum: int, _frame: Any) -> None:
+            controller._quit_app()
+
+        for sig_name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, _handle_signal)
+                except Exception:
+                    pass
+
+        # Lightweight wakeup timer so Python signal handlers fire promptly on Ctrl+C
+        sig_timer.setInterval(300)
+        sig_timer.timeout.connect(lambda: None)
+        sig_timer.start()
         return int(qt_app.exec())
     finally:
-        sig_timer.stop()
-        controller.shutdown()
+        try:
+            sig_timer.stop()
+            if controller is not None:
+                controller.shutdown()
+        finally:
+            if guard is not None:
+                guard.release()
 
 
 if __name__ == "__main__":

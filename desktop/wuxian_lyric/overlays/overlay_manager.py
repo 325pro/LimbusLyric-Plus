@@ -21,12 +21,17 @@ from __future__ import annotations
 
 import copy
 import sys
+from dataclasses import replace
 from typing import Any
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from ..config import ConfigManager
+from ..gpu_accel import (
+    GpuCapabilities, GpuOverlayWindow, get_gpu_runtime_error, probe_gpu_capabilities,
+    resolve_render_interval_ms, should_enable_gpu_overlay,
+)
 from ..logging_util import get_logger
 from ..models import (
     ALL_OVERLAY_MODES,
@@ -54,6 +59,7 @@ class OverlayManager(QObject):
     bar_lock_changed = Signal(bool)
     bar_position_changed = Signal(int, int)
     settings_applied = Signal()
+    gpu_status_changed = Signal(dict)
 
     def __init__(
         self,
@@ -72,6 +78,11 @@ class OverlayManager(QObject):
         self._teleprompter: TeleprompterWindow | None = None
         self._desktop_bar: DesktopBarWindow | None = None
         self._dynamic_island: DynamicIslandWindow | None = None
+        self._gpu_mode = "auto"
+        self._gpu_enabled = False
+        self._gpu_caps = GpuCapabilities()
+        self._gpu_message = ""
+        self._max_render_fps = 0
 
         self._enabled_modes: set[OverlayModeId] = set()
         self._last_bilingual: dict[OverlayModeId, str] = {}
@@ -295,6 +306,85 @@ class OverlayManager(QObject):
             "screen_count": len(screens),
         }
 
+    def gpu_status(self) -> dict[str, Any]:
+        enabled = self._gpu_enabled and not get_gpu_runtime_error()
+        message = self._gpu_message
+        if get_gpu_runtime_error():
+            _, message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps)
+        backend = "GPU · OpenGL2 QPainter" if enabled else "CPU · Raster QPainter"
+        return {
+            "mode": self._gpu_mode, "enabled": enabled, "max_render_fps": self._max_render_fps,
+            "renderer": self._gpu_caps.renderer, "vendor": self._gpu_caps.vendor,
+            "gl_version": self._gpu_caps.gl_version, "render_backend": backend,
+            "fallback_reason": "" if enabled or self._gpu_mode == "cpu" else message,
+            "message": message,
+        }
+
+    def active_render_interval_ms(self) -> int:
+        # Match the fastest active overlay, including a high-refresh secondary display.
+        if not self._max_render_fps:
+            for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+                if window is not None and window.isVisible() and window._anim_timer.interval() == 8:
+                    return 8
+        return resolve_render_interval_ms(self._max_render_fps)
+
+    def _init_rendering(self, window: GpuOverlayWindow) -> None:
+        window.gpu_failed.connect(self._on_gpu_failure)
+        window.set_max_render_fps(self._max_render_fps)
+        window.set_gpu_acceleration(self._gpu_enabled)
+
+    def _on_gpu_failure(self, reason: str) -> None:
+        if self._closed:
+            return
+        self._logger.warning("OpenGL overlay failed, switching all overlays to CPU: %s", reason)
+        self._gpu_enabled = False
+        _, self._gpu_message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps)
+        for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+            if window is not None:
+                window.set_gpu_acceleration(False)
+        self.gpu_status_changed.emit(self.gpu_status())
+
+    def _apply_render_settings(self, general: dict[str, Any]) -> None:
+        mode = general.get("gpu_acceleration", "auto")
+        fps = general.get("max_render_fps", 0)
+        compositor = None
+        if mode != "cpu" and not get_gpu_runtime_error():
+            self._gpu_caps = probe_gpu_capabilities()
+            if self._gpu_caps.qpa_platform in ("xcb", "x11"):
+                detect = getattr(self._overlay_helper, "is_x11_compositor_active", None)
+                if callable(detect):
+                    try:
+                        compositor = detect()
+                    except Exception as exc:
+                        self._logger.warning("X11 compositor probe failed: %s", exc)
+                        compositor = False
+        enabled, message = should_enable_gpu_overlay(mode, self._gpu_caps, x11_compositor_active=compositor)
+        fps_changed = fps != self._max_render_fps
+        backend_changed = enabled != self._gpu_enabled
+        self._gpu_mode, self._max_render_fps = mode, fps
+        self._gpu_enabled, self._gpu_message = enabled, message
+        for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
+            if window is None:
+                continue
+            if fps_changed:
+                window.set_max_render_fps(fps)
+            if backend_changed:
+                window.set_gpu_acceleration(enabled)
+                # Adding the first GL child may recreate the native top-level handle.
+                if enabled and window.isVisible():
+                    if window is self._teleprompter:
+                        window._apply_platform_window_config()
+                    elif window is self._desktop_bar:
+                        self._configure_surface_window(window, click_through=window.effective_click_through,
+                                                       anchor_top=False, namespace="wuxian-desktop-bar")
+                    else:
+                        cfg = self._config.get("overlays", "dynamic_island", default={})
+                        click_through = bool(cfg.get("locked")) or cfg.get("hover_mode", "auto_hide") != "expand"
+                        self._configure_surface_window(window, click_through=click_through,
+                                                       anchor_top=True, namespace="wuxian-dynamic-island")
+                    self._apply_capture_exclusion(window)
+
+
     def apply_settings(
         self,
         palette: ThemePalette | None = None,
@@ -322,6 +412,7 @@ class OverlayManager(QObject):
         self._pause_hide_enabled = bool(general.get("pause_hide_enabled", True))
         self._screenshot_auto_hide_enabled = bool(general.get("screenshot_auto_hide", True))
         screenshot_setting_changed = self._screenshot_auto_hide_enabled != prev_screenshot_hide
+        self._apply_render_settings(general)
 
         pause_unhid = False
         if not self._pause_hide_enabled and (
@@ -330,6 +421,9 @@ class OverlayManager(QObject):
             self._paused_hidden = False
             for mode_id in ALL_OVERLAY_MODES:
                 self._mode_paused_hidden[mode_id] = False
+                cached = self._last_frames.get(mode_id)
+                if cached is not None and cached.paused_hidden:
+                    self._last_frames[mode_id] = replace(cached, paused_hidden=False)
             pause_unhid = True
 
         scoped_mode: OverlayModeId | None = (
@@ -395,10 +489,10 @@ class OverlayManager(QObject):
                         and not self._is_mode_paused_hidden("teleprompter")
                     )
                     if should_show_tp:
-                        tp.set_overlay_visible(True)
+                        self._show_overlay(tp, smooth=pause_unhid)
                         cached = self._last_frames.get("teleprompter")
                         if (
-                            (not was_visible or not was_tp_enabled)
+                            (pause_unhid or not was_visible or not was_tp_enabled)
                             and cached is not None
                             and not cached.paused_hidden
                             and cached.bilingual_mode == new_tp_bi
@@ -423,12 +517,10 @@ class OverlayManager(QObject):
                             and not self._is_mode_paused_hidden("teleprompter")
                         )
                         if should_show_tp:
-                            was_visible = self._teleprompter.isVisible()
-                            self._teleprompter.set_overlay_visible(True)
+                            self._show_overlay(self._teleprompter, smooth=True)
                             cached = self._last_frames.get("teleprompter")
                             if (
-                                not was_visible
-                                and cached is not None
+                                cached is not None
                                 and not cached.paused_hidden
                                 and cached.bilingual_mode == new_tp_bi
                             ):
@@ -513,6 +605,7 @@ class OverlayManager(QObject):
                             click_through=bar_click_through,
                             anchor_top=False,
                             namespace="wuxian-desktop-bar",
+                            smooth=pause_unhid,
                             already_configured=True,
                             was_visible=was_visible,
                         )
@@ -543,6 +636,7 @@ class OverlayManager(QObject):
                                 click_through=self._desktop_bar.effective_click_through,
                                 anchor_top=False,
                                 namespace="wuxian-desktop-bar",
+                                smooth=True,
                             )
                             cached = self._last_frames.get("desktop_bar")
                             if not was_visible and cached is not None and cached.bilingual_mode == new_bar_bi:
@@ -604,6 +698,7 @@ class OverlayManager(QObject):
                                 click_through=isl_click_through,
                                 anchor_top=True,
                                 namespace="wuxian-dynamic-island",
+                                smooth=pause_unhid,
                                 already_configured=True,
                                 was_visible=was_visible,
                             )
@@ -635,6 +730,7 @@ class OverlayManager(QObject):
                                 click_through=isl_ct,
                                 anchor_top=True,
                                 namespace="wuxian-dynamic-island",
+                                smooth=True,
                             )
                             cached = self._last_frames.get("dynamic_island")
                             if not was_visible and cached is not None and cached.bilingual_mode == new_isl_bi:
@@ -692,8 +788,8 @@ class OverlayManager(QObject):
             elif self._mode_paused_hidden["teleprompter"]:
                 tp.graceful_fade_out(hide_when_done=True)
             else:
-                if not tp.isVisible() or tp.is_fading_out:
-                    tp.set_overlay_visible(True)
+                if not tp.isVisible():
+                    self._show_overlay(tp, smooth=True)
                     self._apply_capture_exclusion(tp)
                     self._ensure_overlay_z_order()
                 tp.update_frame(frame)
@@ -714,6 +810,7 @@ class OverlayManager(QObject):
                         click_through=bar.effective_click_through,
                         anchor_top=False,
                         namespace="wuxian-desktop-bar",
+                        smooth=True,
                     )
 
         # Dynamic Island
@@ -734,6 +831,7 @@ class OverlayManager(QObject):
                         click_through=isl_ct,
                         anchor_top=True,
                         namespace="wuxian-dynamic-island",
+                        smooth=True,
                     )
 
     def clear_playback(self, *, graceful: bool = True) -> None:
@@ -815,10 +913,9 @@ class OverlayManager(QObject):
         self.bar_lock_changed.emit(target)
         return target
 
-    def preview_display_area(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
-        """Display the live Danmaku Display Area preview guide box on TeleprompterWindow."""
+    def _prepare_area_preview(self) -> TeleprompterWindow | None:
         if self._closed:
-            return
+            return None
         tp_just_created = self._teleprompter is None
         tp = self._ensure_teleprompter()
         tp_enabled = "teleprompter" in self._enabled_modes
@@ -838,7 +935,16 @@ class OverlayManager(QObject):
             tp.set_mode_enabled(tp_enabled)
 
         self._apply_capture_exclusion(tp)
-        if not self.is_screenshot_suppressed:
+        return None if self.is_screenshot_suppressed else tp
+
+    def preview_focus_area(self, focus_area: dict, avoid: bool = True, duration_ms: int = 2400) -> None:
+        tp = self._prepare_area_preview()
+        if tp is not None:
+            tp.set_focus_area_preview(focus_area, avoid=avoid, duration_ms=max(600, int(duration_ms)))
+
+    def preview_display_area(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
+        tp = self._prepare_area_preview()
+        if tp is not None:
             tp.set_area_preview(area, duration_ms=max(600, int(duration_ms)))
 
     def set_screenshot_suppressed(self, suppressed: bool) -> None:
@@ -886,6 +992,7 @@ class OverlayManager(QObject):
     def _ensure_teleprompter(self) -> TeleprompterWindow:
         if self._teleprompter is None:
             self._teleprompter = TeleprompterWindow(self._overlay_helper)
+            self._init_rendering(self._teleprompter)
         return self._teleprompter
 
     def _ensure_desktop_bar(self) -> DesktopBarWindow:
@@ -898,6 +1005,7 @@ class OverlayManager(QObject):
             bar.lock_toggled.connect(self._on_bar_lock_toggled)
             bar.position_changed.connect(self._on_bar_position_changed)
             self._desktop_bar = bar
+            self._init_rendering(bar)
         return self._desktop_bar
 
     def _ensure_dynamic_island(self) -> DynamicIslandWindow:
@@ -910,6 +1018,7 @@ class OverlayManager(QObject):
             island.can_restore = self._can_restore_island
             island.on_restore = self._restore_island_hover
             self._dynamic_island = island
+            self._init_rendering(island)
         return self._dynamic_island
 
     def _configure_surface_window(
@@ -938,6 +1047,14 @@ class OverlayManager(QObject):
         except Exception as exc:
             self._logger.warning("Overlay helper configure failed (%s): %s", namespace, exc)
 
+    @staticmethod
+    def _show_overlay(widget: Any, *, smooth: bool) -> None:
+        try:
+            widget.set_overlay_visible(True, smooth=smooth)
+        except TypeError:
+            widget.set_overlay_visible(True)
+
+
     def _show_surface_window(
         self,
         widget: Any,
@@ -948,6 +1065,7 @@ class OverlayManager(QObject):
         use_overlay_visible: bool = True,
         already_configured: bool = False,
         was_visible: bool | None = None,
+        smooth: bool = False,
     ) -> None:
         """Bind platform role BEFORE first show() (critical for Wayland zwlr_layer_shell_v1)
         and re-apply post-show platform configuration on Windows / non-layer-shell compositors."""
@@ -962,7 +1080,7 @@ class OverlayManager(QObject):
                 namespace=namespace,
             )
         if use_overlay_visible:
-            widget.set_overlay_visible(True)
+            self._show_overlay(widget, smooth=smooth)
         elif not widget.isVisible():
             widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             widget.show()

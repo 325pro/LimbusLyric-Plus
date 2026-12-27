@@ -10,6 +10,7 @@ import json
 import os
 import platform as py_platform
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -184,10 +185,10 @@ def _format_diagnostics_for_feedback(diag: dict[str, Any]) -> tuple[str, str]:
     qpa = str(diag.get("qpa_platform") or "").strip()
 
     ls_str = str(diag.get("layer_shell") or "").strip().lower()
-    if "layer_shell_loaded" in diag:
-        layer_loaded = bool(diag.get("layer_shell_loaded"))
-    elif "layer_shell_lib_loaded" in diag:
+    if "layer_shell_lib_loaded" in diag:
         layer_loaded = bool(diag.get("layer_shell_lib_loaded"))
+    elif "layer_shell_loaded" in diag:
+        layer_loaded = bool(diag.get("layer_shell_loaded"))
     else:
         layer_loaded = ls_str in ("loaded", "active")
 
@@ -221,7 +222,9 @@ def _format_diagnostics_for_feedback(diag: dict[str, Any]) -> tuple[str, str]:
         or session.lower() in ("wayland", "x11")
     )
     if is_linux_diag:
-        if session.lower() == "x11" or qpa.lower() == "xcb" or ls_str == "x11_native":
+        if session.lower() == "wayland" and qpa.lower() == "xcb":
+            ls_text = "XWayland (xcb) 兼容模式"
+        elif session.lower() == "x11" or qpa.lower() == "xcb" or ls_str == "x11_native":
             ls_text = "X11/XCB 原生（无需 layer-shell）"
         elif gnome_limited:
             ls_text = "GNOME Wayland 兼容模式（不支持 wlr-layer-shell）"
@@ -238,10 +241,19 @@ def _format_diagnostics_for_feedback(diag: dict[str, Any]) -> tuple[str, str]:
         else:
             ls_text = "未启用"
         lines.append(f"Wayland Layer-Shell：{ls_text}")
+        error = " ".join(str(diag.get("layer_shell_load_error") or "").split())
+        if error:
+            # dlopen messages may include a home directory or an AppImage mount path.
+            error = re.sub(r"/[^:()\n]*/(?=[^/:\s]+\.so)", "", error)
+            lines.append(f"Layer-Shell 加载错误：{error[:512]}")
+            if "PRIVATE_API" in error or "ABI" in error:
+                lines.append("Qt 私有 ABI 不兼容。Arch/CachyOS 请使用 PKGBUILD.source 原生构建或 XWayland (xcb)。")
         if diag.get("tiling_wm"):
             x11_comp = diag.get("x11_compositor_active")
             comp_str = "已运行" if x11_comp is True else ("未检测到（需 picom）" if x11_comp is False else "未知")
             lines.append(f"X11 平铺窗口管理器：{de or 'tiling'} · 合成器：{comp_str}")
+    if diag.get("render_backend"):
+        lines.append(f"渲染引擎：{diag['render_backend']}")
     if diag.get("screen"):
         lines.append(f"屏幕：{diag['screen']}")
     py_ver = str(diag.get("python_version") or py_platform.python_version())
@@ -793,11 +805,13 @@ class FeedbackDialog(QDialog):
         active_players: list[str] | None = None,
         palette: ThemePalette | None = None,
         parent: QWidget | None = None,
+        render_backend: str = "",
     ) -> None:
         super().__init__(parent)
         self._system = system
         self._logger = logger or get_logger()
         self._players_provider = active_players_provider
+        self._render_backend = render_backend
         self._initial_players = list(active_players or [])
         self._palette = _apply_dialog_chrome(self, palette, f"提交反馈 · {APP_NAME} v{APP_VERSION}")
         self.resize(680, 660)
@@ -1043,6 +1057,7 @@ class FeedbackDialog(QDialog):
                     "layer_shell_lib_loaded": bool(getattr(env, "layer_shell_lib_loaded", env.layer_shell_loaded)),
                     "layer_shell_loaded": env.layer_shell_loaded,
                     "layer_shell_protocol_active": bool(getattr(env, "layer_shell_protocol_active", False)),
+                    "layer_shell_load_error": getattr(env, "layer_shell_load_error", ""),
                     "gnome_wayland_limited": env.gnome_wayland_limited,
                     "players": players,
                 }
@@ -1054,6 +1069,8 @@ class FeedbackDialog(QDialog):
                 diag["qt_version"] = qt_ver
             if "players" not in diag and "active_players" not in diag:
                 diag["players"] = players
+            if self._render_backend:
+                diag["render_backend"] = self._render_backend
 
             try:
                 preview_text, gzip_b64, summary = self._logger.build_feedback_attachment()

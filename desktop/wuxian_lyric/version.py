@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.3"
-CORE_ENGINE_VERSION = "3.0.3"
+APP_VERSION = "3.0.4"
+CORE_ENGINE_VERSION = "3.0.4"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -59,25 +59,25 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 RELEASE_ANNOUNCEMENT = {
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} 顺滑热修 · 彻底根治切歌重复渲染",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 切歌零重复渲染 + Linux MPRIS2 全量直连",
+    "badge": f"v{APP_VERSION} 立体视觉与硬件加速更新",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 全显卡 OpenGL 2.0 加速 + 经典巴士 3D 纵深环绕 + 丝滑淡入淡出",
     "subtitle": "跨平台实验架构持续快速打磨中 · 欢迎多写反馈，也欢迎去巴士乐友广场逛逛！",
     "highlights": [
         (
-            "✨ 彻底根治切歌时歌词重复渲染（5 处渲染与同步链全闭环）",
-            "修复开启「每首随机字体/配色」时切歌触发旧帧缓存回放与退场旧词变色跳动；拆离 SPlayer-Next 曲目身份与歌词元数据并加入代际锁防并发旧请求覆盖；切歌短窗及超时期间原子冻结状态并屏蔽系统媒体镜像回落；区分「异步加载中」与「确认纯音乐」，连续切歌丝滑零闪回。",
+            "🚀 通用 GPU 硬件加速（OpenGL 2.0 / ES 2.0，不挑显卡、自动回退）",
+            "三形态悬浮窗新增通用 OpenGL 2 硬件加速与帧率上限（自动 / 60 / 30 FPS），低配 CPU 显著降负；自动识别软件光栅器与透明通道能力，极端老卡或异常环境无感自动回退纯 CPU 兼容模式。",
         ),
         (
-            "🐧 完整集成 v3.0.2 Linux 全量 MPRIS2 连接修复与新手零门槛体验",
-            "稳定直连 go-musicfox / Spotify / YesPlayMusic / 网易云等全量 Linux MPRIS2 播放器，支持极简 i3wm / startx 会话总线兜底；延续原生双击 .deb / .rpm（免 FUSE2）、一行 --bundle 装齐 SPlayer-Next AI 全家桶，以及无播放不弹空白灵动岛、防开机双开、自动迁移 v2 艺术字体库与曲末防重绘热修。",
+            "🎬 全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕",
+            "保留广受好评的经典巴士正立斜排并替换旧整体倾斜卡片：升级强广角真 3D 透视、立体字厚边与浮空阴影；支持像显示区域一样框选「3D 环绕中心区域」（带桌面金色亮框预览与可选避让）；景深层数扩至 16 层（远景层自动 LOD 省性能）并精修景深强度曲线。",
         ),
         (
-            "🧪 实验性质跨平台尝试，期待你的每一条反馈！",
-            "v3 系列基于全新 Qt6 跨平台核心重构（Linux 正式发布，Windows 作为可选实验版并保留 v2.1.1 正式版）。使用中遇到任何小瑕疵、手感差异或建议，欢迎随时点击主界面「提交反馈」（自动附带今日脱敏日志）！",
+            "🐧 修复 Arch / CachyOS Wayland 桥接 ABI 冲突 + 全局单实例保护",
+            "自包含打包 Wayland AppImage 一致 Qt6 运行时并新增 XWayland 自动回退与 Arch 源码包 PKGBUILD.source；新增跨平台单实例锁与 IPC 唤醒，双击重复启动自动唤起已有主窗，杜绝 14568 端口冲突；三形态暂停超时柔和消隐（0.90s）与恢复播放缓慢浮现（0.65s）。",
         ),
         (
-            "💬 顺便来「巴士乐友广场」社区看看吧",
-            "听歌试新之余，非常欢迎点击下方按钮或顶栏「✦ 巴士乐友广场」来社区逛逛：推歌分享、换头像佩头衔、看看大家都在听什么，也欢迎和乐友们交流 v3.0.3 的体验（纯插件化按需下载，不装零后台联网）。",
+            "💬 欢迎写反馈，也欢迎来「巴士乐友广场」交流",
+            f"使用中遇到任何问题或手感建议，欢迎点击顶栏「💬 提交反馈」（自动附带脱敏日志），也欢迎来「✦ 巴士乐友广场」聊聊 v{APP_VERSION} 的 3D 立体与 GPU 加速体验！",
         ),
     ],
 }

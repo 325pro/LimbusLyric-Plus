@@ -2,29 +2,27 @@
 
 > **作者初衷**：「为了让更多人有免费的，更好的体验」
 
-全平台免费开源悬浮歌词工具：包含 **Windows 桌面端正式版（v2.1.1）与可选实验重构版（v3.0.3）**、**Linux 原生跨平台正式版（v3.0.3，支持原生 `.deb`/`.rpm` 双击安装包、一行全家桶命令、X11 / i3wm / 原生 Wayland 与 SPlayer-Next AI 整合包）**、**Android 原生三态悬浮歌词 App（v1.7.1，Kotlin + Jetpack Compose）**、**可选插件化「无限乐友广场」** 以及 **官方发布与反馈中心网页**。
+全平台免费开源悬浮歌词工具：包含 **Windows 桌面端正式版（v2.1.1）与可选实验重构版（v3.0.4）**、**Linux 原生跨平台正式版（v3.0.4，支持原生 `.deb`/`.rpm` 双击安装包、一行全家桶命令、X11 / i3wm / 原生 Wayland、Arch 源码包与 SPlayer-Next AI 整合包）**、**Android 原生三态悬浮歌词 App（v1.7.1，Kotlin + Jetpack Compose）**、**可选插件化「无限乐友广场」** 以及 **官方发布与反馈中心网页**。
 
 > 🌐 **官方发布页与全平台下载**：https://aiwuxian.cc/app/
 > 🐧 **[Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)**（5 秒选包 · 双击 `.deb`/`.rpm` · 懒人命令 · 排障 FAQ）
-> 🧪 **Windows v3.0.3 可选实验重构版入口**：https://aiwuxian.cc/app/#/beta
+> 🧪 **Windows v3.0.4 可选实验重构版入口**：https://aiwuxian.cc/app/#/beta
 > ⚡ **Linux 一行懒人安装（含 SPlayer-Next AI 全家桶，自动兜底无 FUSE2 并建双图标）**：
 > `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 > 🎵 **Linux 仅安装单提词器**：`f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`（卸载把 `bash "$f"` 换为 `bash "$f" --uninstall`）
 
-> 📢 **关于 v3.x 跨平台架构的说明**：v3.0.3 是基于全新 PySide6 / Qt6 跨平台架构的持续演进版本——**Linux 端正式发布**（提供原生 `.deb`/`.rpm`、一行 `--bundle` 命令、离线 SPlayer-Next AI 整合包与通用/Wayland 双版 AppImage），**Windows 端作为可选实验版与 v2.1.1 正式版并行发布、互不覆盖**。非常欢迎体验后通过软件内「提交反馈」（自动附带脱敏日志）多写点反馈，也欢迎去「巴士乐友广场」逛逛交流！
+> 📢 **关于 v3.x 跨平台架构的说明**：v3.0.4 是基于全新 PySide6 / Qt6 跨平台架构的持续演进版本——**Linux 端正式发布**（提供原生 `.deb`/`.rpm`、一行 `--bundle` 命令、离线 SPlayer-Next AI 整合包、Arch/CachyOS `PKGBUILD.source` 与通用/Wayland 双版 AppImage），**Windows 端作为可选实验版与 v2.1.1 正式版并行发布、互不覆盖**。非常欢迎体验后通过软件内「提交反馈」（自动附带脱敏日志）多写点反馈，也欢迎去「巴士乐友广场」逛逛交流！
 
 ---
 
-## ✨ 最新发布亮点（Linux v3.0.3 正式版 · Windows v3.0.3 可选实验版 · Windows v2.1.1 / Android v1.7.1）
+## ✨ 最新发布亮点（Linux v3.0.4 正式版 · Windows v3.0.4 可选实验版 · Windows v2.1.1 / Android v1.7.1）
 
-- **🐧 Linux v3.0.3 正式版 & 🧪 Windows v3.0.3 可选实验版（切歌零重复渲染 + 全量 MPRIS2 直连 + 新手零门槛）**：
-  - **彻底根治切歌时歌词重复渲染**：修复开启「每首随机字体/配色」时异步 `apply_settings()` 回放旧帧缓存与退场旧词变色跳动；拆离 SPlayer-Next 曲目身份与歌词元数据并加入代际锁防并发旧请求覆盖；切歌短窗及超时期间原子冻结状态并屏蔽系统媒体镜像回落；区分「异步加载中」与「真纯音乐」，连续切歌丝滑零闪回；
-  - **完整继承 Linux 全量 MPRIS2 播放器连接修复（v3.0.2）**：修复 `jeepney 0.9.0` 底层 D-Bus 握手与 `NameAcquired` 信号静默断连 P0 缺陷，全面恢复 `go-musicfox` / Spotify / YesPlayMusic / 网易云等 MPRIS2 播放器连接，新增极简 `i3wm` / `startx` `/run/user/<uid>/bus` 兜底连接与无刷屏状态变更诊断日志；
-  - **Linux 原生双击安装包（零终端、免 FUSE2）**：正式提供 `WuxianLyric_v3.0.3_amd64.deb`（Ubuntu / Debian / Mint / Deepin）与 `WuxianLyric-3.0.3-1.x86_64.rpm`（Fedora / openSUSE，内置原生 Wayland 穿透），像 Windows 一样双击即装；
-  - **Linux 一行懒人脚本升级**：支持 `--bundle` 一行装齐完整 SPlayer-Next AI 全家桶（自动配置插件与双应用菜单图标）、在无 `libfuse2` 环境（如 Ubuntu 22.04/24.04）自动启用 `APPIMAGE_EXTRACT_AND_RUN=1` 兜底，并支持 `--uninstall` / `--purge` 一键干净卸载；同时保留离线 `.tar.gz` 整合包与通用 / 原生 Wayland 双版 AppImage，详见 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)；
-  - **桌面 4 项实机热修合流**：开机或无播放时不再弹出空白黑条灵动岛；Windows 注册表 `Run` 旧开机自启项与 Startup 快捷方式自动同步清理防双开；自动迁移 v2 自选艺术字体池并严格过滤 AutoCAD / 工程符号字体；彻底修复歌曲听完后最后一句歌词重新渲染一遍的问题；
-  - **全桌面适配 + 120Hz 丝滑退场 + 严格播放器锁定**：完整支持 X11（含 i3wm 平铺 WM 指引）、KDE Plasma 6 / Hyprland / Sway / Niri 原生 Wayland 与 GNOME 兼容回退；快节奏歌词不跳句、暂停/停播自然渐隐，首页「连接与词源」严格锁定目标音乐播放器，100% 屏蔽看视频误弹歌词；
-  - **三形态同开 + 独立艺术字体开关 + 弹幕式显示区域**：3D 艺术提词、传统桌面歌词、顶部灵动岛三态同开与独立双语隔离，可独立控制各形态是否使用艺术字体；内置带脱敏日志的「提交反馈」与纯插件化「巴士乐友广场」。
+- **🐧 Linux v3.0.4 正式版 & 🧪 Windows v3.0.4 可选实验版（通用 GPU 硬件加速 + 经典巴士 3D 纵深环绕 + Arch Wayland 修复 + 全局单实例）**：
+  - **通用 GPU 硬件加速（OpenGL 2.0 / ES 2.0，全显卡兼容）**：三形态悬浮窗支持标准 OpenGL 2.0 硬件加速与帧率上限（自动 / 60 / 30 FPS），低配 CPU 显著降负；无需自定义高版本 Shader 或按卡适配，自动探测软件光栅器与 8 位透明 FBO 能力并在异常环境无感回退纯 CPU；
+  - **全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕**：在广受好评的经典巴士正立斜排上大幅强化广角 3D 透视、立体字厚边与柔焦浮空阴影（替换原整体倾斜卡片并平滑迁移旧配置）；新增「围绕中心区域 3D 环绕」与独立避让开关，支持缩略屏直接拖拽框选/移动与桌面暖金色亮框预览；景深层数扩展至 16 层（远景自动 LOD 减负）并精修景深强度曲线；
+  - **修复 Arch / CachyOS Wayland 桥接 ABI 冲突 + 全局单实例防多开**：Wayland AppImage 改为自包含一致 Qt6 运行时并增加 `readelf` 版本校验，运行时新增桥接预探测与 XWayland 自动回退，同时提供 Arch/CachyOS 原生源码构建 `PKGBUILD.source` 与本地重编脚本；新增跨平台单实例锁与 IPC 唤醒，双击重复启动自动唤起已有窗口，杜绝 14568 端口占用冲突；
+  - **三形态丝滑自动隐藏与恢复**：灵动岛、桌面歌词与 3D 提词在暂停超时后统一柔缓消隐（0.90s 正弦缓动），结束暂停恢复播放后统一缓慢浮现（0.65s 渐显）；
+  - **完整继承 v3.0.1–v3.0.3 全部核心能力**：切歌零重复渲染、全量 Linux MPRIS2 播放器直连（`go-musicfox` / Spotify / YesPlayMusic / 网易云等）、原生 `.deb`（`WuxianLyric_v3.0.4_amd64.deb`）与 `.rpm`（`WuxianLyric-3.0.4-1.x86_64.rpm`）双击安装包（免 FUSE2）、一行 `--bundle` 全家桶脚本、严格播放器锁定与三形态独立双语，详见 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)；
 - **PC v2.1.1 / Android v1.7.1 稳定性与三态彻底隔离修复**：PC 端隔离公共主轨选源与紧凑窗口异步译文补取，修复冻结宿主 `H95F5b` 层渲染问题、仅译文历史行残留与译文防串译校验；Android 端根治桌面歌词贴底长短句回弹与末帧微闪，新增双击解锁手势隔离并补齐切屏宽度重置与同曲 seek 优化；双端安装包文件名统一焕新为纯英文 `WuxianLyric_*`；
 
 - **品牌焕新**：巴士提词器正式更名为 **无限歌词（WuxianLyric）**，保留全部原有安装标识、应用包名、本地配置与自动更新通道，老用户可无痛原位升级；
@@ -65,7 +63,7 @@
 
 | 目录 | 说明 |
 | :--- | :--- |
-| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.3 正式版 / Windows v3.0.3 可选实验版）**：Python + PySide6 / Qt6 全新重写，含 120Hz 三态悬浮引擎、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接、`.deb` / `.rpm` / AppImage / Inno Setup 打包与 `install_lazy.sh` 懒人安装脚本。 |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.4 正式版 / Windows v3.0.4 可选实验版）**：Python + PySide6 / Qt6 全新重写，含 OpenGL 2.0 通用 GPU 加速、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接、`.deb` / `.rpm` / AppImage / Arch `PKGBUILD.source` / Inno Setup 打包与 `install_lazy.sh` 懒人安装脚本。 |
 | `docs/` | **用户与平台指南**：含 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md) 等详细上手文档。 |
 | `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose + 硬件加速全局悬浮窗，涵盖 3D 艺术提词、经典桌面歌词（智能换行 + 锁定双击解锁）与挖孔屏灵动岛三形态、独立双语控制、0–300 秒暂停自动隐藏、四大混合词源、导入字体/底图、应用内一键带日志反馈及同签名原地自动更新。 |
 | `pc-extension/` | **Windows 电脑端增强与插件（v2.1.1 / H96 1.20.1）**：含三态同开悬浮引擎（`limbus_overlay_modes.py`）、托盘一键开关与独立双语、SPlayer-Next 毫秒级直连引擎、AI 乐评与无损 `.ttml` 双语歌词回传插件（`limbus-ai-assistant.js`）、截屏自动关词、Inno Setup 打包脚本及整合包一键启动脚本。 |

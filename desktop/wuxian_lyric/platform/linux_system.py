@@ -31,7 +31,8 @@ from .linux_overlay import (
     detect_linux_session,
     detect_qpa_platform,
     detect_x11_compositor,
-    find_layer_shell_library,
+    LayerShellBridge,
+    get_last_layer_shell_probe_error,
 )
 
 _DESKTOP_FILENAME = "wuxianlyric.desktop"
@@ -278,6 +279,7 @@ class LinuxSystemIntegration(SystemIntegration):
         self._overlay_helper = overlay_helper
         self._secrets_path = get_config_dir() / ".wuxian_secrets.json"
         self._secrets_lock = threading.RLock()
+        self._diagnostic_bridge: LayerShellBridge | None = None
 
     def _resolve_layer_shell_flags(self) -> tuple[bool, bool, str]:
         """Return `(lib_loaded, protocol_active, qpa_platform)` without falsely claiming active protocol."""
@@ -297,7 +299,9 @@ class LinuxSystemIntegration(SystemIntegration):
         elif self._layer_shell_loaded_override is not None:
             lib_loaded = bool(self._layer_shell_loaded_override)
         else:
-            lib_loaded = find_layer_shell_library() is not None
+            if self._diagnostic_bridge is None:
+                self._diagnostic_bridge = LayerShellBridge()
+            lib_loaded = self._diagnostic_bridge.loaded
 
         # Only report protocol_active=True when explicitly verified; mere presence of .so is NOT active protocol.
         if self._layer_shell_protocol_active_override is not None:
@@ -327,6 +331,11 @@ class LinuxSystemIntegration(SystemIntegration):
             layer_shell_loaded=protocol_active,
             layer_shell_lib_loaded=lib_loaded,
             layer_shell_protocol_active=protocol_active,
+            layer_shell_load_error=(
+                getattr(self._overlay_helper, "layer_shell_load_error", "")
+                or getattr(self._diagnostic_bridge, "load_error", "")
+                or (get_last_layer_shell_probe_error() if not lib_loaded else "")
+            ),
             qpa_platform=qpa,
             x11_compositor_active=x11_comp,
         )
@@ -766,6 +775,7 @@ class LinuxSystemIntegration(SystemIntegration):
             "layer_shell_loaded": bool(info.layer_shell_loaded),
             "layer_shell_lib_loaded": lib_loaded,
             "layer_shell_protocol_active": proto_active,
+            "layer_shell_load_error": info.layer_shell_load_error,
             "gnome_wayland_limited": bool(info.gnome_wayland_limited),
             "tiling_wm": tiling_wm,
             "x11_compositor_active": x11_comp,

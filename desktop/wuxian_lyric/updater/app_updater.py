@@ -328,6 +328,7 @@ def _clean_appimage_relaunch_env(base_env: dict[str, str] | None = None) -> dict
     sets ``APPIMAGE_EXTRACT_AND_RUN=1`` so the relaunched AppImage always starts cleanly.
     """
     env = dict(os.environ if base_env is None else base_env)
+    env["WUXIAN_WAIT_PREVIOUS_INSTANCE"] = "1"
     appdir = env.get("APPDIR", "")
     for key in (
         "APPIMAGE",

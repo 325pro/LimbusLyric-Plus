@@ -68,6 +68,7 @@ LINUX_SCREENSHOT_TOOLS = frozenset(
 )
 
 _CACHED_QPA_PLATFORM: str = ""
+_LAST_LAYERSHELL_PROBE_ERROR = ""
 _ENV_INFO_FIELDS = frozenset(f.name for f in dataclasses.fields(DesktopEnvironmentInfo))
 
 
@@ -255,6 +256,7 @@ def find_layer_shell_qt_plugin_root(
 
     try:
         exe_parent = Path(executable or sys.executable).resolve().parent
+        candidates.append(exe_parent / "qt6" / "plugins")
         candidates.append(exe_parent / "_internal" / "PySide6" / "Qt" / "plugins")
     except OSError:
         pass
@@ -281,6 +283,7 @@ def configure_preferred_linux_qpa(
     *,
     platform: str | None = None,
     layer_shell_lib_finder: Callable[[], Path | None] | None = None,
+    layer_shell_probe: Callable[[Path], tuple[bool, str]] | None = None,
     qt_plugin_root_finder: Callable[[Mapping[str, str]], Path | None] | None = None,
 ) -> str | None:
     """Select XWayland (`xcb`) before QApplication init when Wayland lacks native layer-shell,
@@ -304,14 +307,39 @@ def configure_preferred_linux_qpa(
     if not is_wayland:
         return None
 
-    de = _detect_desktop_env(target_env)
-    finder = layer_shell_lib_finder if layer_shell_lib_finder is not None else find_layer_shell_library
-    try:
-        has_lib = finder() is not None
-    except Exception:
-        has_lib = False
+    global _LAST_LAYERSHELL_PROBE_ERROR
+    _LAST_LAYERSHELL_PROBE_ERROR = ""
+    has_lib = False
+    if _detect_desktop_env(target_env) in LAYER_SHELL_COMPOSITORS:
+        try:
+            if layer_shell_lib_finder is None:
+                paths = iter_layer_shell_library_candidates()
+                probe = layer_shell_probe or probe_layer_shell_library
+            else:
+                path = layer_shell_lib_finder()
+                paths = [path] if path is not None else []
+                probe = layer_shell_probe  # Legacy injected finders already decide availability.
+            for path in paths:
+                try:
+                    has_lib, error = probe(path) if probe else (True, "")
+                except Exception as exc:
+                    error = str(exc)
+                if has_lib:
+                    _LAST_LAYERSHELL_PROBE_ERROR = ""
+                    break
+                _LAST_LAYERSHELL_PROBE_ERROR = _prefer_load_error(
+                    _LAST_LAYERSHELL_PROBE_ERROR, f"{path}: {error}"
+                )
+        except Exception as exc:
+            _LAST_LAYERSHELL_PROBE_ERROR = str(exc)
+        if not has_lib:
+            _LAST_LAYERSHELL_PROBE_ERROR = _LAST_LAYERSHELL_PROBE_ERROR or "libwuxian_layershell.so not found"
+            get_logger().warning(
+                "Wayland layer-shell unavailable: %s (%s)", _LAST_LAYERSHELL_PROBE_ERROR,
+                "falling back to XWayland/xcb" if target_env.get("DISPLAY") else "no XWayland DISPLAY",
+            )
 
-    if (de in LAYER_SHELL_COMPOSITORS) and has_lib:
+    if has_lib:
         plugin_finder = (
             qt_plugin_root_finder if qt_plugin_root_finder is not None else find_layer_shell_qt_plugin_root
         )
@@ -442,6 +470,7 @@ def detect_linux_session(
     layer_shell_loaded: bool = False,
     layer_shell_lib_loaded: bool | None = None,
     layer_shell_protocol_active: bool | None = None,
+    layer_shell_load_error: str | None = None,
     qpa_platform: str | None = None,
     x11_compositor_active: bool | None = None,
 ) -> DesktopEnvironmentInfo:
@@ -542,6 +571,16 @@ def detect_linux_session(
     elif session_type == "x11" or resolved_qpa == "xcb":
         notes = "X11 会话：支持原生置顶与鼠标点击穿透。"
 
+    if layer_shell_load_error is None:
+        layer_shell_load_error = get_last_layer_shell_probe_error() if layer_shell_capable and not lib_loaded else ""
+    if layer_shell_load_error and layer_shell_capable:
+        if not lib_loaded and resolved_qpa != "xcb":
+            notes = "已回退为标准透明窗口。"
+        notes += f" Layer-Shell 加载失败（{layer_shell_load_error}）。"
+        if "ABI" in layer_shell_load_error or "PRIVATE_API" in layer_shell_load_error:
+            notes += "Qt 私有 ABI 不兼容。Arch/CachyOS 可使用 PKGBUILD.source 原生构建，或使用 XWayland (xcb)。"
+
+
     return _build_env_info(
         os_name="linux",
         distro_name=distro_name,
@@ -552,15 +591,16 @@ def detect_linux_session(
         layer_shell_loaded=protocol_active,
         layer_shell_lib_loaded=lib_loaded,
         layer_shell_protocol_active=protocol_active,
+        layer_shell_load_error=layer_shell_load_error,
         gnome_wayland_limited=gnome_wayland_limited,
         notes=notes,
     )
 
 
-def find_layer_shell_library() -> Path | None:
-    """Locate optional compiled `libwuxian_layershell.so` across package, build, AppImage, and system paths."""
+def iter_layer_shell_library_candidates() -> list[Path]:
+    """Existing bridges in override, local, packaged and system search order."""
     if not sys.platform.startswith("linux"):
-        return None
+        return []
 
     candidates: list[Path] = []
     # Check WUXIAN_LAYERSHELL_LIB first (takes precedence over WUXIAN_LAYERSHELL_SO if both are set).
@@ -568,6 +608,13 @@ def find_layer_shell_library() -> Path | None:
         env_override = (os.environ.get(env_key) or "").strip()
         if env_override:
             candidates.append(Path(env_override))
+
+    filename = "libwuxian_layershell.so"
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    candidates.extend([
+        Path.home() / ".local" / "lib" / "wuxian-lyric" / filename,
+        data_home / "wuxian-lyric" / "lib" / filename,
+    ])
 
     pkg_root = Path(__file__).resolve().parent.parent
     desktop_root = pkg_root.parent
@@ -579,6 +626,7 @@ def find_layer_shell_library() -> Path | None:
             desktop_root / "native" / "wayland_layershell" / "build" / "libwuxian_layershell.so",
             desktop_root / "lib" / "libwuxian_layershell.so",
             exe_dir / "libwuxian_layershell.so",
+            exe_dir / "lib" / filename,
             exe_dir / "_internal" / "wuxian_lyric" / "platform" / "libwuxian_layershell.so",
             exe_dir / "_internal" / "libwuxian_layershell.so",
         ]
@@ -597,24 +645,82 @@ def find_layer_shell_library() -> Path | None:
             ]
         )
 
-    for cand in candidates:
-        try:
-            if cand.is_file():
-                return cand
-        except OSError:
-            continue
-
-    found = ctypes.util.find_library("wuxian_layershell")
+    candidates.extend([Path("/usr/lib") / filename, Path("/usr/lib64") / filename])
+    try:
+        found = ctypes.util.find_library("wuxian_layershell")
+    except (OSError, ValueError):
+        found = None
     if found:
-        return Path(found)
-    return None
+        candidates.append(Path(found))
+
+    unique: dict[Path, Path] = {}
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                unique.setdefault(candidate.resolve(), candidate)
+            elif found and str(candidate) == found and candidate.name == found:
+                unique.setdefault(candidate, candidate)  # ldconfig may only return a SONAME.
+        except (OSError, RuntimeError):
+            continue
+    return list(unique.values())
+
+
+def find_layer_shell_library() -> Path | None:
+    return next(iter(iter_layer_shell_library_candidates()), None)
+
+
+def get_last_layer_shell_probe_error() -> str:
+    return _LAST_LAYERSHELL_PROBE_ERROR
+
+
+def _prefer_load_error(previous: str, error: str) -> str:
+    def priority(message: str) -> int:
+        return 3 if "PRIVATE_API" in message else 2 if "ABI" in message else int(bool(message))
+
+    return error if priority(error) > priority(previous) else previous
 
 
 def _parse_qt_major_minor(version_str: str) -> tuple[int, int] | None:
-    parts = [p for p in str(version_str or "").strip().split(".") if p.isdigit()]
-    if len(parts) < 2:
+    parts = version_str.split(".")
+    if len(parts) < 2 or not all(p.isdigit() for p in parts[:2]):
         return None
     return int(parts[0]), int(parts[1])
+
+
+def _open_layer_shell(path: Path) -> tuple[ctypes.CDLL, str]:
+    # Load the actual PySide Qt first. RTLD_NOW also checks private symbols before QApplication.
+    from PySide6 import QtCore, QtGui  # noqa: F401
+
+    lib = ctypes.CDLL(str(path), mode=getattr(os, "RTLD_NOW", 2))
+    lib.wuxian_ls_is_supported.argtypes = []
+    lib.wuxian_ls_is_supported.restype = ctypes.c_int
+    lib.wuxian_ls_configure_window.argtypes = [ctypes.c_void_p, *([ctypes.c_int] * 4), ctypes.c_char_p]
+    lib.wuxian_ls_configure_window.restype = ctypes.c_int
+    version = ""
+    if hasattr(lib, "wuxian_ls_qt_version"):
+        lib.wuxian_ls_qt_version.argtypes = []
+        lib.wuxian_ls_qt_version.restype = ctypes.c_char_p
+        version = (lib.wuxian_ls_qt_version() or b"").decode("ascii", "replace").strip()
+        if not _parse_qt_major_minor(version):
+            raise ValueError(f"Invalid Qt ABI version: {version!r}")
+    return lib, version
+
+
+def _qt_abi_error(built: str, runtime: str) -> str:
+    if built and _parse_qt_major_minor(built) != _parse_qt_major_minor(runtime):
+        return f"Qt ABI mismatch: built={built}, PySide6 runtime={runtime}"
+    return ""
+
+
+def probe_layer_shell_library(path: Path) -> tuple[bool, str]:
+    try:
+        from PySide6.QtCore import qVersion
+
+        _, version = _open_layer_shell(path)
+        error = _qt_abi_error(version, qVersion())
+        return not error, error
+    except Exception as exc:
+        return False, str(exc)
 
 
 class LayerShellBridge:
@@ -631,97 +737,56 @@ class LayerShellBridge:
         self.qt_abi_mismatch: bool = False
         self._abi_incompatible: bool = False
         self._last_protocol_active: bool = False
+        self.load_error = ""
+        self.attempted_paths: list[Path] = []
         self._try_load()
 
     def _check_qt_abi(self) -> None:
-        try:
-            from PySide6.QtCore import qVersion
+        from PySide6.QtCore import qVersion
 
-            self.runtime_qt_version = str(qVersion() or "").strip()
-        except Exception:
-            self.runtime_qt_version = ""
-
-        if not self.compiled_qt_version or not self.runtime_qt_version:
-            return
-        built = _parse_qt_major_minor(self.compiled_qt_version)
-        runtime = _parse_qt_major_minor(self.runtime_qt_version)
-        if not built or not runtime:
-            return
-        if built[0] != runtime[0]:
-            self.qt_abi_mismatch = True
-            self._abi_incompatible = True
-            get_logger().error(
-                "Refusing incompatible libwuxian_layershell.so Qt ABI: built=%s runtime=%s",
-                self.compiled_qt_version,
-                self.runtime_qt_version,
-            )
-        elif built[1] != runtime[1]:
-            self.qt_abi_mismatch = True
-            get_logger().warning(
-                "libwuxian_layershell.so Qt minor version mismatch (built=%s, PySide6 runtime=%s); "
-                "rebuild bridge against matching Qt6 if Wayland layer-shell misbehaves.",
-                self.compiled_qt_version,
-                self.runtime_qt_version,
-            )
+        self.runtime_qt_version = qVersion()
+        self.load_error = _qt_abi_error(self.compiled_qt_version, self.runtime_qt_version)
+        self.qt_abi_mismatch = self._abi_incompatible = bool(self.load_error)
 
     def _try_load(self) -> None:
         if not sys.platform.startswith("linux"):
             return
-        path = self.library_path or find_layer_shell_library()
-        if path is None:
-            return
-        try:
-            lib = ctypes.CDLL(str(path))
-            lib.wuxian_ls_is_supported.argtypes = []
-            lib.wuxian_ls_is_supported.restype = ctypes.c_int
-
-            lib.wuxian_ls_configure_window.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_char_p,
-            ]
-            lib.wuxian_ls_configure_window.restype = ctypes.c_int
-
-            lib.wuxian_ls_set_click_through.argtypes = [ctypes.c_void_p, ctypes.c_int]
-            lib.wuxian_ls_set_click_through.restype = ctypes.c_int
-
-            if hasattr(lib, "wuxian_ls_protocol_active"):
-                lib.wuxian_ls_protocol_active.argtypes = []
-                lib.wuxian_ls_protocol_active.restype = ctypes.c_int
-                self._has_protocol_active = True
-
-            if hasattr(lib, "wuxian_ls_set_margins"):
-                lib.wuxian_ls_set_margins.argtypes = [
-                    ctypes.c_void_p,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                ]
-                lib.wuxian_ls_set_margins.restype = ctypes.c_int
-                self._has_set_margins = True
-
-            if hasattr(lib, "wuxian_ls_qt_version"):
-                lib.wuxian_ls_qt_version.argtypes = []
-                lib.wuxian_ls_qt_version.restype = ctypes.c_char_p
-                try:
-                    raw_ver = lib.wuxian_ls_qt_version()
-                    if raw_ver:
-                        self.compiled_qt_version = raw_ver.decode("utf-8", errors="ignore").strip()
-                except Exception:
-                    pass
-
+        candidates = iter_layer_shell_library_candidates()
+        if self.library_path is not None:
+            candidates = [self.library_path, *candidates]
+        best_error = ""
+        for path in dict.fromkeys(candidates):
+            self.attempted_paths.append(path)
+            try:
+                lib, self.compiled_qt_version = _open_layer_shell(path)
+                self._check_qt_abi()
+                if self._abi_incompatible:
+                    raise ValueError(self.load_error)
+                if hasattr(lib, "wuxian_ls_set_click_through"):
+                    lib.wuxian_ls_set_click_through.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                    lib.wuxian_ls_set_click_through.restype = ctypes.c_int
+                self._has_protocol_active = hasattr(lib, "wuxian_ls_protocol_active")
+                if self._has_protocol_active:
+                    lib.wuxian_ls_protocol_active.argtypes = []
+                    lib.wuxian_ls_protocol_active.restype = ctypes.c_int
+                self._has_set_margins = hasattr(lib, "wuxian_ls_set_margins")
+                if self._has_set_margins:
+                    lib.wuxian_ls_set_margins.argtypes = [ctypes.c_void_p, *([ctypes.c_int] * 4)]
+                    lib.wuxian_ls_set_margins.restype = ctypes.c_int
+            except Exception as exc:
+                best_error = _prefer_load_error(best_error, f"{path}: {exc}")
+                continue
             self._lib = lib
             self.library_path = path
             self._loaded = True
-            self._check_qt_abi()
-        except Exception as exc:
-            get_logger().warning("Failed to load libwuxian_layershell.so (%s): %s", path, exc)
-            self._lib = None
-            self._loaded = False
+            if best_error:
+                get_logger().info("Using fallback layer-shell bridge %s after %s", path, best_error)
+            return
+        self.load_error = best_error
+        if "PRIVATE_API" in best_error:
+            self.qt_abi_mismatch = self._abi_incompatible = True
+        if best_error:
+            get_logger().warning("Unable to load Wayland layer-shell bridge: %s", best_error)
 
     @property
     def loaded(self) -> bool:
@@ -951,6 +1016,7 @@ class LinuxOverlayHelper(OverlayWindowHelper):
                 os.environ,
                 layer_shell_lib_loaded=self._bridge.loaded,
                 layer_shell_protocol_active=False,
+                layer_shell_load_error=self.layer_shell_load_error,
                 qpa_platform=self._cached_qpa,
             )
             qpa_ok = not self._cached_qpa or self._cached_qpa.startswith("wayland")
@@ -965,6 +1031,7 @@ class LinuxOverlayHelper(OverlayWindowHelper):
             layer_shell_loaded=self._cached_protocol_active,
             layer_shell_lib_loaded=self._bridge.loaded,
             layer_shell_protocol_active=self._cached_protocol_active,
+            layer_shell_load_error=self.layer_shell_load_error,
             qpa_platform=self._cached_qpa,
             x11_compositor_active=x11_comp,
         )
@@ -991,6 +1058,13 @@ class LinuxOverlayHelper(OverlayWindowHelper):
             if qpa:
                 self._cached_qpa = qpa
         return self._cached_qpa
+
+    @property
+    def layer_shell_load_error(self) -> str:
+        if self._bridge.loaded:
+            return ""
+        return _prefer_load_error(get_last_layer_shell_probe_error(), getattr(self._bridge, "load_error", ""))
+
 
     @property
     def layer_shell_lib_loaded(self) -> bool:
@@ -1294,6 +1368,9 @@ __all__ = [
     "detect_qpa_platform",
     "detect_x11_compositor",
     "find_layer_shell_library",
+    "iter_layer_shell_library_candidates",
+    "probe_layer_shell_library",
+    "get_last_layer_shell_probe_error",
     "find_layer_shell_qt_plugin_root",
     "matches_screenshot_process",
     "matches_x11_compositor_process",

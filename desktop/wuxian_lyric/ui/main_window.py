@@ -85,7 +85,7 @@ from .art_dialogs import (
     TypographyHierarchyDialog,
 )
 from .dialogs import load_registered_custom_fonts
-from .display_area_widget import DisplayAreaCard
+from .display_area_widget import DisplayAreaCard, FocusCenterPanel
 from .theme import (
     DEFAULT_CUSTOM_COLORS,
     build_app_stylesheet,
@@ -97,7 +97,7 @@ from .theme import (
 
 TELEPROMPTER_ART_STYLES: tuple[tuple[str, str], ...] = (
     ("classic_bus", "经典巴士斜排（原版立体风）"),
-    ("tilted_card", "整体倾斜卡片"),
+    ("classic_bus_3d", "经典巴士 · 3D 纵深强化"),
 )
 
 BILINGUAL_OPTIONS: tuple[tuple[BilingualDisplayMode, str], ...] = (
@@ -784,6 +784,7 @@ class MainWindow(QMainWindow):
     mode_settings_changed = Signal(str)  # mode_id: teleprompter | desktop_bar | dynamic_island
     mode_toggled = Signal(str, bool)
     display_area_preview_requested = Signal(object)  # DisplayAreaConfig
+    focus_area_preview_requested = Signal(object, bool)
     theme_changed = Signal(object)  # ThemePalette
     lyric_config_changed = Signal()
     splayer_config_changed = Signal()
@@ -1651,7 +1652,8 @@ class MainWindow(QMainWindow):
         ts_lay.addLayout(look_row)
 
         self._tp_karaoke_hint_lbl = QLabel(
-            "经典巴士斜排下采用原版逐字浮现节奏（不切分卡拉OK双色）；切换为「整体倾斜卡片」或「不拆分整句」时启用双色流光扫色。"
+            "经典巴士斜排和 3D 纵深强化都沿用原版逐字浮现节奏。"
+            "勾选双色卡拉 OK 后，仅在入场动效为「不拆分整句」时显示流光扫色。"
         )
         self._tp_karaoke_hint_lbl.setProperty("muted", True)
         self._tp_karaoke_hint_lbl.setWordWrap(True)
@@ -1674,6 +1676,10 @@ class MainWindow(QMainWindow):
         sp_row1a.setSpacing(10)
         sp_row1a.addWidget(QLabel("排版风格："))
         self._tp_art_style_combo = QComboBox()
+        self._tp_art_style_combo.setToolTip(
+            "原版保留轻微透视与正立斜排。3D 纵深强化在相同排版上增强近大远小、悬浮投影和前后景深。"
+            "下方「3D 立体透视」滑块可实时调节水平、垂直透视与宽度补偿。"
+        )
         for val, label in TELEPROMPTER_ART_STYLES:
             self._tp_art_style_combo.addItem(label, val)
         self._tp_art_style_combo.currentIndexChanged.connect(self._on_art_style_changed)
@@ -1784,14 +1790,20 @@ class MainWindow(QMainWindow):
         self._tp_depth_str_slider, self._tp_depth_str_lbl = self._make_inline_slider(
             0, 100, "%", lambda v: self._set_cfg_and_emit("overlays", "teleprompter", "depth_strength_pct", int(v))
         )
+        self._tp_depth_str_slider.setToolTip(
+            "精细调节不同景深层的缩放与空气淡出（0% = 无衰减，低中段细腻微调，拉满也保持清晰可读）"
+        )
         sp_row3.addWidget(self._tp_depth_str_slider, 1)
         sp_row3.addWidget(self._tp_depth_str_lbl)
 
         sp_row3.addWidget(QLabel("景深层数："))
         self._tp_depth_layers_spin = QSpinBox()
-        self._tp_depth_layers_spin.setRange(2, 6)
+        self._tp_depth_layers_spin.setRange(2, 16)
         self._tp_depth_layers_spin.setSuffix(" 层")
-        self._tp_depth_layers_spin.setFixedWidth(72)
+        self._tp_depth_layers_spin.setFixedWidth(78)
+        self._tp_depth_layers_spin.setToolTip(
+            "立体景深层数（2–16 层）：仅通过缩放与空气透视分层，几乎不增加额外 GPU/CPU 负担；远景层会自动简化多余阴影以进一步省性能"
+        )
         self._tp_depth_layers_spin.valueChanged.connect(
             lambda v: self._set_cfg_and_emit("overlays", "teleprompter", "depth_layers", int(v))
         )
@@ -1804,6 +1816,17 @@ class MainWindow(QMainWindow):
         self._tp_screen_combo.currentIndexChanged.connect(self._on_target_screen_changed)
         sp_row3.addWidget(self._tp_screen_combo, 1)
         sp_lay.addLayout(sp_row3)
+
+        self._focus_3d_panel = FocusCenterPanel(parent=tp_spatial_card)
+        self._focus_3d_panel.hide()
+        for signal, key in (
+            (self._focus_3d_panel.enabled_changed, "focus_3d_enabled"),
+            (self._focus_3d_panel.avoid_changed, "focus_3d_avoid"),
+            (self._focus_3d_panel.area_changed, "focus_3d_area"),
+        ):
+            signal.connect(lambda value, k=key: self._set_cfg_and_emit("overlays", "teleprompter", k, value))
+        self._focus_3d_panel.preview_requested.connect(self.focus_area_preview_requested.emit)
+        sp_lay.addWidget(self._focus_3d_panel)
 
         lay.addWidget(tp_spatial_card)
 
@@ -3093,6 +3116,42 @@ class MainWindow(QMainWindow):
         tray_row.addStretch(1)
         sy_lay.addLayout(tray_row)
 
+        sy_lay.addSpacing(8)
+        gpu_head = QHBoxLayout()
+        gpu_head.addWidget(_make_section_label("渲染性能与显卡加速（GPU）"), 1)
+        self._gpu_status_badge = QLabel("等待检测")
+        self._gpu_status_badge.setProperty("badge", True)
+        gpu_head.addWidget(self._gpu_status_badge)
+        sy_lay.addLayout(gpu_head)
+
+        self._gpu_mode_combo = QComboBox()
+        self._gpu_mode_combo.addItem("自动检测显卡（推荐）", "auto")
+        self._gpu_mode_combo.addItem("GPU 硬件加速 (OpenGL)", "gpu")
+        self._gpu_mode_combo.addItem("纯 CPU 兼容模式", "cpu")
+        self._max_render_fps_combo = QComboBox()
+        self._max_render_fps_combo.addItem("自动匹配屏幕刷新率", 0)
+        self._max_render_fps_combo.addItem("标准流畅（60 FPS）", 60)
+        self._max_render_fps_combo.addItem("低配节能（30 FPS）", 30)
+        for label, combo, key in (
+            ("渲染加速", self._gpu_mode_combo, "gpu_acceleration"),
+            ("动画帧率上限", self._max_render_fps_combo, "max_render_fps"),
+        ):
+            row = QHBoxLayout()
+            caption = QLabel(label)
+            caption.setMinimumWidth(110)
+            caption.setBuddy(combo)
+            row.addWidget(caption)
+            row.addWidget(combo, 1)
+            sy_lay.addLayout(row)
+            combo.currentIndexChanged.connect(
+                lambda _index, c=combo, k=key: self._set_cfg_and_emit("general", k, c.currentData())
+            )
+        self._gpu_status_detail = QLabel("三个悬浮窗共用此设置。硬件加速不可用时自动切回 CPU。")
+        self._gpu_status_detail.setTextFormat(Qt.TextFormat.PlainText)
+        self._gpu_status_detail.setWordWrap(True)
+        self._gpu_status_detail.setProperty("muted", True)
+        sy_lay.addWidget(self._gpu_status_detail)
+
         lay.addWidget(sys_card)
 
         # INDEX 2: 外观与主题卡片
@@ -3367,6 +3426,7 @@ QPushButton#WarmFeedbackButton:pressed {
         self._play_pause_btn.apply_theme(palette)
         self._next_btn.apply_theme(palette)
         self._display_area_card.apply_theme(palette)
+        self._focus_3d_panel.apply_theme(palette)
         self._art_preview_stage.apply_theme(palette)
         self._refresh_art_preview()
         if self._tray is not None:
@@ -3569,6 +3629,7 @@ QPushButton#WarmFeedbackButton:pressed {
             # Tab 1 Card 2: Spatial Layout & 3D Perspective
             art_style_val = str(tp.get("art_style", "classic_bus") or "classic_bus")
             _set_combo_by_data(self._tp_art_style_combo, art_style_val)
+            self._sync_focus_panel(art_style_val, tp)
             self._update_karaoke_context_hint(art_style_val)
             self._tp_tilt_cb.setChecked(bool(tp.get("tilt_enabled", True)))
             ang_min = int(tp.get("angle_min", -30))
@@ -3648,6 +3709,8 @@ QPushButton#WarmFeedbackButton:pressed {
             self._set_slider_spin(self._pause_sec_slider, self._pause_sec_spin, p_sec)
             self._pause_sec_badge.setText("暂停即隐" if p_sec == 0 else f"{p_sec} 秒")
             self._screenshot_hide_cb.setChecked(bool(general.get("screenshot_auto_hide", True)))
+            _set_combo_by_data(self._gpu_mode_combo, general.get("gpu_acceleration", "auto"))
+            _set_combo_by_data(self._max_render_fps_combo, general.get("max_render_fps", 0))
             self._close_to_tray_cb.setChecked(bool(general.get("close_to_tray", True)))
             self._start_min_cb.setChecked(bool(general.get("start_minimized", False)))
             self._panel_topmost_cb.setChecked(bool(general.get("panel_topmost", False)))
@@ -4049,6 +4112,17 @@ QPushButton#WarmFeedbackButton:pressed {
         _set_status_badge(self._splayer_status_badge, "✦ 已连接 · 超级模式", "ok")
         now_txt = f"正在播放：{title} - {artist}" if title else "SPlayer 已在线（待机）"
         self._splayer_detail_lbl.setText(f"{now_txt} · 状态：{state} · 词轴：{wbw} · Revision #{rev}")
+
+    def update_gpu_status(self, status: dict[str, Any]) -> None:
+        enabled = bool(status.get("enabled"))
+        fallback = bool(status.get("fallback_reason"))
+        badge = "GPU · OpenGL" if enabled else ("CPU · 自动回退" if fallback else "CPU · 兼容模式")
+        if self._gpu_status_badge.text() != badge:
+            _set_status_badge(self._gpu_status_badge, badge, "warn" if fallback else "ok")
+        renderer = str(status.get("renderer") or "")
+        message = str(status.get("message") or status.get("fallback_reason") or "")
+        self._gpu_status_detail.setText(" · ".join(filter(None, (renderer, message))))
+
 
     def update_community_status(self, status: CommunityPluginStatus) -> None:
         self._community_installed = bool(status.installed)
@@ -4732,25 +4806,22 @@ QPushButton#WarmFeedbackButton:pressed {
     # ---- Tab 1: Spatial Layout & Perspective ----
 
     def _update_karaoke_context_hint(self, art_style: str | None = None) -> None:
-        style = str(
-            art_style
-            or self._config.get("overlays", "teleprompter", "art_style", default="classic_bus")
-            or "classic_bus"
+        self._tp_karaoke_cb.setToolTip(self._tp_karaoke_hint_lbl.text())
+
+    def _sync_focus_panel(self, style: str, tp: dict[str, Any]) -> None:
+        self._focus_3d_panel.setVisible(style == "classic_bus_3d")
+        self._focus_3d_panel.set_state(
+            tp.get("focus_3d_enabled", False), tp.get("focus_3d_avoid", True),
+            tp.get("focus_3d_area"), self._config.get_display_area(),
         )
-        is_classic = style == "classic_bus"
-        if is_classic:
-            self._tp_karaoke_cb.setToolTip(
-                "经典巴士斜排下采用原版逐字浮现节奏（不切分卡拉OK双色）；切换为「整体倾斜卡片」或「不拆分整句」时启用双色流光扫色"
-            )
-        else:
-            self._tp_karaoke_cb.setToolTip("在「整体倾斜卡片」排版模式下启用逐字双色卡拉OK流光扫色")
-        self._tp_karaoke_hint_lbl.setVisible(is_classic)
+
 
     def _on_art_style_changed(self, _index: int) -> None:
         if self._syncing:
             return
         style = str(self._tp_art_style_combo.currentData() or "classic_bus")
         self._update_karaoke_context_hint(style)
+        self._sync_focus_panel(style, self._config.get("overlays", "teleprompter", default={}))
         self._set_cfg_and_emit("overlays", "teleprompter", "art_style", style)
 
     def _on_angle_min_changed(self, val: int) -> None:
@@ -4802,6 +4873,7 @@ QPushButton#WarmFeedbackButton:pressed {
     def _on_display_area_changed(self, area: DisplayAreaConfig) -> None:
         if self._syncing:
             return
+        self._focus_3d_panel.set_display_area(area)
         self._config.set(
             "overlays",
             "teleprompter",

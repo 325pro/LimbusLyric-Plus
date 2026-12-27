@@ -74,29 +74,23 @@ mkdir -p \
 # Copy frozen PyInstaller payload into /opt/wuxian-lyric/
 cp -a "${APPDIR_SRC}/usr/lib/wuxian-lyric/." "${STAGE_PAYLOAD}/opt/wuxian-lyric/"
 
-# Bundle native Wayland LayerShellQt6 bridge, interface library, and Qt6 plugin when present
-if [[ -f "${APPDIR_SRC}/usr/lib/libwuxian_layershell.so" ]]; then
-    mkdir -p "${STAGE_PAYLOAD}/opt/wuxian-lyric/lib"
-    cp -fL "${APPDIR_SRC}/usr/lib/libwuxian_layershell.so" \
-        "${STAGE_PAYLOAD}/opt/wuxian-lyric/lib/libwuxian_layershell.so"
-    ln -sf "libwuxian_layershell.so" \
-        "${STAGE_PAYLOAD}/opt/wuxian-lyric/lib/libwuxian_layershell.so.1"
-    echo "    [OK] Included native libwuxian_layershell.so"
-fi
-if [[ -f "${APPDIR_SRC}/usr/lib/libLayerShellQtInterface.so.6" ]]; then
-    mkdir -p "${STAGE_PAYLOAD}/opt/wuxian-lyric/lib"
-    cp -fL "${APPDIR_SRC}/usr/lib/libLayerShellQtInterface.so.6" \
-        "${STAGE_PAYLOAD}/opt/wuxian-lyric/lib/libLayerShellQtInterface.so.6"
-    echo "    [OK] Included libLayerShellQtInterface.so.6"
-fi
-if [[ -f "${APPDIR_SRC}/usr/lib/qt6/plugins/wayland-shell-integration/liblayer-shell.so" ]]; then
-    mkdir -p "${STAGE_PAYLOAD}/opt/wuxian-lyric/qt6/plugins/wayland-shell-integration"
-    cp -fL "${APPDIR_SRC}/usr/lib/qt6/plugins/wayland-shell-integration/liblayer-shell.so" \
-        "${STAGE_PAYLOAD}/opt/wuxian-lyric/qt6/plugins/wayland-shell-integration/liblayer-shell.so"
-    echo "    [OK] Included Qt6 plugin wayland-shell-integration/liblayer-shell.so"
-elif [[ -d "${APPDIR_SRC}/usr/lib/qt6/plugins" ]]; then
-    mkdir -p "${STAGE_PAYLOAD}/opt/wuxian-lyric/qt6"
-    cp -a "${APPDIR_SRC}/usr/lib/qt6/plugins" "${STAGE_PAYLOAD}/opt/wuxian-lyric/qt6/"
+# Keep the same Qt libraries, direct dependencies and plugin set as AppRun.
+app_root="${STAGE_PAYLOAD}/opt/wuxian-lyric"
+mkdir -p "${app_root}/lib"
+for library in "${APPDIR_SRC}/usr/lib/"*.so*; do
+    [[ -f "${library}" ]] || continue
+    cp -a "${library}" "${app_root}/lib/"
+done
+if [[ -d "${APPDIR_SRC}/usr/lib/qt6/plugins" ]]; then
+    mkdir -p "${app_root}/qt6"
+    cp -a "${APPDIR_SRC}/usr/lib/qt6/plugins" "${app_root}/qt6/"
+    # The plugin tree moves one level closer to PyInstaller's runtime hook.
+    for prefix in Qt Qt6; do
+        link="${app_root}/_internal/PySide6/${prefix}/plugins"
+        if [[ -L "${link}" ]]; then
+            ln -sfn ../../../qt6/plugins "${link}"
+        fi
+    done
 fi
 
 # Verify all 3 native Wayland components landed inside staged RPM payload when REQUIRE_LAYERSHELL=1
@@ -130,7 +124,7 @@ fi
 if [[ -n "${EXTRA_LD}" ]]; then
     export LD_LIBRARY_PATH="${EXTRA_LD}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 fi
-if [[ -f "${APP_ROOT}/lib/libwuxian_layershell.so" ]]; then
+if [[ -z "${WUXIAN_LAYERSHELL_LIB:-}${WUXIAN_LAYERSHELL_SO:-}" && -f "${APP_ROOT}/lib/libwuxian_layershell.so" ]]; then
     export WUXIAN_LAYERSHELL_LIB="${APP_ROOT}/lib/libwuxian_layershell.so"
     export WUXIAN_LAYERSHELL_SO="${APP_ROOT}/lib/libwuxian_layershell.so"
 fi

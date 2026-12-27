@@ -287,6 +287,28 @@ class TestMainWindowSmoke:
             assert mw.display_area_card.sizeHint().height() <= 280
             assert mw.display_area_card.height() <= 280
 
+            # FocusCenterPanel stays hidden in classic_bus and appears under classic_bus_3d
+            assert mw._focus_3d_panel.isHidden()
+            idx_3d = mw._tp_art_style_combo.findData("classic_bus_3d")
+            assert idx_3d >= 0
+            mw._tp_art_style_combo.setCurrentIndex(idx_3d)
+            _pump(qapp)
+            assert not mw._focus_3d_panel.isHidden()
+            focus_previews: list[tuple[dict, bool]] = []
+            mw.focus_area_preview_requested.connect(lambda area, avoid: focus_previews.append((area, avoid)))
+            mw._focus_3d_panel._enabled_cb.setChecked(True)
+            mw._focus_3d_panel._avoid_cb.setChecked(False)
+            mw._focus_3d_panel._preset((0.08, 0.22, 0.44, 0.78))
+            _pump(qapp)
+            assert cm.get("overlays", "teleprompter", "focus_3d_enabled") is True
+            assert cm.get("overlays", "teleprompter", "focus_3d_avoid") is False
+            assert cm.get("overlays", "teleprompter", "focus_3d_area")["left"] == pytest.approx(0.08, abs=1e-3)
+            assert len(focus_previews) >= 1
+            # Switch back to classic_bus before remaining filter checks
+            mw._tp_art_style_combo.setCurrentIndex(mw._tp_art_style_combo.findData("classic_bus"))
+            _pump(qapp)
+            assert mw._focus_3d_panel.isHidden()
+
             # 2. Ctrl+F current-page live filter hides non-matching cards & auto-clears on tab switch
             tab1_scroll = mw.tabs.widget(1)
             assert isinstance(tab1_scroll, QScrollArea)

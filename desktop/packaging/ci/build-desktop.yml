@@ -101,11 +101,7 @@ jobs:
             wayland-devel \
             qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtwayland-devel \
             layer-shell-qt-devel \
-            python3 python3-pip
-
-      - name: Install pinned PySide6 runtime to verify exact Qt6 ABI match
-        run: |
-          python3 -m pip install --break-system-packages "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}"
+            python3 python3-pyside6
 
       - name: Compile & verify libwuxian_layershell.so against Qt6 LayerShellQt (>= 6.0)
         env:
@@ -221,19 +217,25 @@ jobs:
             wayland-devel \
             qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtwayland-devel \
             layer-shell-qt-devel \
-            python3 python3-pip \
+            python3 python3-pip python3-devel python3-pyside6 \
             file desktop-file-utils curl fuse-libs
 
-      - name: Install pinned build & runtime Python packages
+      - name: Use Fedora PySide6 and Qt for the entire Wayland freeze
         working-directory: desktop
         run: |
-          python3 -m pip install --break-system-packages --upgrade pip
-          python3 -m pip install --break-system-packages pyinstaller "PySide6-Essentials==${{ env.PYSIDE6_VERSION }}" -e .
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/wayland-env"
+          source "$RUNNER_TEMP/wayland-env/bin/activate"
+          # Installing project dependencies via pip would reintroduce the PyPI Qt wheel.
+          python -m pip install pyinstaller requests jeepney
+          python -m pip install --no-deps -e .
+          python -c 'from PySide6.QtCore import qVersion; from PySide6 import QtOpenGL, QtOpenGLWidgets; print(qVersion())'
+          echo "PYTHON_BIN=$VIRTUAL_ENV/bin/python" >> "$GITHUB_ENV"
 
       - name: Build Linux Native Wayland AppImage (REQUIRE_LAYERSHELL=1)
         env:
           DOWNLOAD_APPIMAGETOOL: '1'
           REQUIRE_LAYERSHELL: '1'
+          BUNDLE_SYSTEM_QT6: '1'
           APPIMAGE_VARIANT: 'wayland'
           WUXIAN_STRICT_QT_ABI: ${{ (github.event_name != 'workflow_dispatch' || inputs.strict_qt_abi) && 'ON' || 'OFF' }}
         run: |
@@ -250,10 +252,28 @@ jobs:
           test -s "${VERIFY_DIR}/squashfs-root/usr/lib/libwuxian_layershell.so"
           test -s "${VERIFY_DIR}/squashfs-root/usr/lib/libLayerShellQtInterface.so.6"
           test -s "${VERIFY_DIR}/squashfs-root/usr/lib/qt6/plugins/wayland-shell-integration/liblayer-shell.so"
-          if ldd "${VERIFY_DIR}/squashfs-root/usr/lib/libwuxian_layershell.so" | grep -iE 'libQt5|LayerShellQtInterface\.so\.5'; then
-            echo "ERROR: Bundled libwuxian_layershell.so linked against Qt5!" >&2
-            exit 1
-          fi
+          libdir="$VERIFY_DIR/squashfs-root/usr/lib"
+          test -s "$libdir/libQt6Core.so.6"
+          test -s "$libdir/libQt6WaylandClient.so.6"
+          # Match the bootloader's search order. Reject dependencies resolved on the runner.
+          for obj in "$libdir/libwuxian_layershell.so" "$libdir/libLayerShellQtInterface.so.6" \
+                     "$libdir/qt6/plugins/wayland-shell-integration/liblayer-shell.so"; do
+            deps="$(LC_ALL=C LD_LIBRARY_PATH="$libdir/wuxian-lyric/_internal:$libdir" ldd "$obj" 2>&1)"
+            echo "$deps"
+            if echo "$deps" | grep -Ei 'not found|libQt5|LayerShellQtInterface\.so\.5'; then
+              exit 1
+            fi
+            echo "$deps" | awk -v root="$libdir/" '
+              $1 ~ /^lib(Qt6|LayerShellQtInterface)/ {
+                if ($2 != "=>" || index($3, root) != 1) exit 1
+                seen++
+              }
+              END { if (!seen) exit 1 }'
+          done
+          # Check the Fedora private version in the provider's definitions, not its needs.
+          LC_ALL=C readelf -W -V "$libdir/libQt6Core.so.6" | \
+            awk '/Version definition section/{defs=1} /Version needs section/{defs=0}
+                 defs && /Name: Qt_6\.8_PRIVATE_API([[:space:]]|$)/{ok=1} END{exit !ok}'
           find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-lyric-bridge.js' -size +0c | grep -q .
           find "${VERIFY_DIR}/squashfs-root" -path '*/splayer_plugin/limbus-ai-assistant.js' -size +0c | grep -q .
           find "${VERIFY_DIR}/squashfs-root" -path '*/wuxian_lyric/assets/default_cover.jpg' -size +0c | grep -q .

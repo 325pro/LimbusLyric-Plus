@@ -39,6 +39,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QWidget
 
+from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
 from ..models import ActiveLyricFrame, BilingualDisplayMode, ThemePalette
 from ..platform.base import OverlayWindowHelper
 from .desktop_bar_window import (
@@ -174,7 +175,7 @@ def _sample_island_motion(motion: str, t: float, travel: float) -> dict[str, flo
     }
 
 
-class DynamicIslandWindow(QWidget):
+class DynamicIslandWindow(GpuOverlayWindow):
     """Top Dynamic Island capsule with 4 Apple-grade transitions, cover fade-in, and hover dodge/expand."""
 
     prev_requested = Signal()
@@ -182,7 +183,7 @@ class DynamicIslandWindow(QWidget):
     next_requested = Signal()
     open_panel_requested = Signal()
 
-    DODGE_SEC = 0.14
+    DODGE_SEC = 0.26
     COVER_FADE_SEC = 0.32
 
     def __init__(
@@ -243,7 +244,7 @@ class DynamicIslandWindow(QWidget):
         self._fade_from: float = 1.0
         self._fade_target: float = 1.0
         self._fade_started: float = 0.0
-        self._fade_dur: float = 0.45
+        self._fade_dur: float = 0.90
         self._fade_hide_when_done: bool = False
         self.amount: float = 0.0
         self.origin: float = 0.0
@@ -450,13 +451,13 @@ class DynamicIslandWindow(QWidget):
                 self._fade_from = self.fade
                 self._fade_target = 1.0
                 self._fade_started = time.monotonic()
-                self._fade_dur = 0.22
+                self._fade_dur = max(0.35, 0.65 * (1.0 - self.fade))
                 self._fade_anim_active = True
             else:
                 self._fade_anim_active = False
                 self.fade = 1.0
 
-    def graceful_fade_out(self, *, hide_when_done: bool = True, duration_sec: float = 0.45) -> None:
+    def graceful_fade_out(self, *, hide_when_done: bool = True, duration_sec: float = 0.90) -> None:
         """Smoothly ease capsule opacity down to 0 before clearing and hiding."""
         want_hide = bool(hide_when_done)
         if self.is_fading_out and self._fade_hide_when_done == want_hide:
@@ -465,7 +466,8 @@ class DynamicIslandWindow(QWidget):
         self._cur_playing = False
         self._buttons[1].set_playing(False)
         self._collapse()
-        if not self.isVisible() or self.fade <= 0.01 or dur <= 0.01:
+        fading_in = self._fade_anim_active and self._fade_target > 0.01
+        if not self.isVisible() or dur <= 0.01 or (self.fade <= 0.01 and not fading_in):
             self._fade_anim_active = False
             self._fade_hide_when_done = False
             self.clear_lyrics()
@@ -478,7 +480,7 @@ class DynamicIslandWindow(QWidget):
         self._fade_from = self.fade
         self._fade_target = 0.0
         self._fade_started = time.monotonic()
-        self._fade_dur = dur
+        self._fade_dur = max(0.18, dur * max(self.fade, 0.20)) if fading_in and self.fade < 0.99 else dur
         self._fade_hide_when_done = want_hide
         self._fade_anim_active = True
         self._tick()
@@ -488,15 +490,21 @@ class DynamicIslandWindow(QWidget):
         self.hover_hidden = False
         self.dodge = self.dodge_from = self.dodge_target = 0.0
 
-    def set_overlay_visible(self, visible: bool) -> None:
+    def set_overlay_visible(self, visible: bool, *, smooth: bool = False) -> None:
         """Show without stealing focus or hide cleanly (instant hide for screenshot/shutdown)."""
         visible = bool(visible)
         if visible:
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             if not self.isVisible():
-                self._fade_anim_active = False
                 self._fade_hide_when_done = False
-                self.fade = 1.0
+                self._fade_anim_active = smooth
+                if smooth:
+                    self.fade = self._fade_from = 0.0
+                    self._fade_target = 1.0
+                    self._fade_started = time.monotonic()
+                    self._fade_dur = 0.65
+                else:
+                    self.fade = 1.0
                 self.show()
                 click_through = self.locked or self.hover_mode != "expand"
                 self._apply_click_through(click_through)
@@ -938,7 +946,7 @@ class DynamicIslandWindow(QWidget):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = 8 if hz >= 110.0 else 16
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -1051,7 +1059,7 @@ class DynamicIslandWindow(QWidget):
 
         if self._fade_anim_active:
             t_fade = _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
-            eased_fade = _ease_out_cubic(t_fade)
+            eased_fade = _ease_in_out_sine(t_fade)
             self.fade = self._fade_from + (self._fade_target - self._fade_from) * eased_fade
             if t_fade >= 1.0:
                 self.fade = self._fade_target
@@ -1092,7 +1100,7 @@ class DynamicIslandWindow(QWidget):
 
         if self.dodge != self.dodge_target:
             t = min(1.0, max(0.0, now - self.dodge_started) / self.DODGE_SEC)
-            eased = 1.0 - (1.0 - t) ** 3
+            eased = _ease_in_out_sine(t)
             self.dodge = (
                 self.dodge_target
                 if t >= 1.0
@@ -1144,17 +1152,22 @@ class DynamicIslandWindow(QWidget):
     # ------------------------------------------------------------------
 
     def paintEvent(self, event: Any) -> None:
-        p = QPainter(self)
+        if self._gl_canvas is not None:
+            return
+        painter = QPainter(self)
         try:
-            p.setRenderHints(
-                QPainter.RenderHint.Antialiasing
-                | QPainter.RenderHint.TextAntialiasing
-                | QPainter.RenderHint.SmoothPixmapTransform
-            )
-            p.setOpacity(self.fade)
-            self._paint(p)
+            self._paint_surface(painter, self.rect())
         finally:
-            p.end()
+            painter.end()
+
+    def _paint_surface(self, painter: QPainter, rect: QRect) -> None:
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        painter.setOpacity(self.fade)
+        self._paint(painter)
 
     def _outline(self) -> QPainterPath:
         w, h = float(self.width()), float(self.height())

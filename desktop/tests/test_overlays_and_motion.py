@@ -585,7 +585,7 @@ class TestOffscreenOverlays:
             bar.set_overlay_visible(False)
             bar.close()
 
-    def test_teleprompter_classic_bus_diagonal_shake_sprite_cache_depth_and_tilted_card(self, qapp) -> None:
+    def test_teleprompter_classic_bus_diagonal_shake_sprite_cache_depth_and_3d(self, qapp) -> None:
         from wuxian_lyric.overlays import teleprompter_window as tp_mod
 
         tp_mod._GLYPH_SPRITE_CACHE.clear()
@@ -632,6 +632,7 @@ class TestOffscreenOverlays:
             # while the block's QTransform applies subtle screen-space 3D perspective (m13/m23)
             # without whole-block Z-rotation shear (upright glyphs!).
             blk = tp._entries[-1].block
+            assert not blk.enhanced_3d and blk.rot_x_deg == blk.rot_y_deg == 0.0
             prim_glyphs = [g for g in blk.glyphs if not g.is_sub]
             assert len(prim_glyphs) >= 4
             baselines = [g.baseline for g in prim_glyphs]
@@ -639,13 +640,18 @@ class TestOffscreenOverlays:
             assert abs(blk.transform.m12()) < 0.05 and abs(blk.transform.m21()) < 0.05
             assert abs(blk.transform.m13()) > 0.0 or abs(blk.transform.m23()) > 0.0
 
-            # Depth-layer scaling formula & alpha recession across history stack
+            # Depth-layer scaling formula & alpha recession across history stack (including 16-layer smooth scale)
             assert tp._depth_scale(0, 5, 25) == 1.0
             d1 = tp._depth_scale(1, 5, 25)
             d2 = tp._depth_scale(2, 5, 25)
             assert 0.72 <= d2 < d1 < 1.0
             assert tp._depth_scale(10, 5, 25) >= 0.72
             assert tp._depth_alpha(0) == 1.0 and 0.55 <= tp._depth_alpha(1) < 1.0
+            assert 0.48 <= tp._depth_alpha(15, 16) < tp._depth_alpha(8, 16) < tp._depth_alpha(1, 16) < 1.0
+            # Fine strength-driven alpha: 0% has zero fade, 25%/50%/100% stay legible (>= 0.66)
+            assert tp._depth_alpha(15, 16, 0) == 1.0
+            assert 0.90 <= tp._depth_alpha(15, 16, 25) < 1.0
+            assert 0.66 <= tp._depth_alpha(15, 16, 100) < tp._depth_alpha(15, 16, 50) < tp._depth_alpha(15, 16, 25)
 
             # Advance entry timestamps past entrance delay so glyphs paint at full opacity
             # and populate both soft-glow mask cache and 2x vector glyph sprite cache.
@@ -672,16 +678,97 @@ class TestOffscreenOverlays:
             assert len(unfaded) == 2
             assert len(fading) >= 1
 
-            # Tilted card mode remains fully compatible and rotates the whole block
-            tp.apply_config({"art_style": "tilted_card", "tilt_enabled": True, "tilt_max_deg": 24.0})
-            tp.update_frame(_sample_frame("teleprompter", line_index=3, text="整体倾斜卡片模式", translation="Tilted card mode"))
+            # The old style name now selects the same staircase with a stronger camera.
+            tp.apply_config({
+                "art_style": "tilted_card", "angle_min": 14, "angle_max": 14,
+                "random_position": False, "shadow_enabled": True,
+            })
+            assert tp._art_style == "classic_bus_3d"
+            tp.update_frame(_sample_frame("teleprompter", line_index=3, text="星光穿过城市的夜空", translation="Across the night sky"))
             qapp.processEvents()
-            tc_blk = tp._entries[-1].block
-            assert abs(tc_blk.transform.m12()) > 1e-3 or abs(tc_blk.transform.m21()) > 1e-3
+            entry = tp._entries[-1]
+            enhanced = entry.block
+            assert enhanced.enhanced_3d is True and 22.0 < abs(enhanced.rot_y_deg) <= 52.0
+            baselines = [g.baseline for g in enhanced.glyphs if not g.is_sub]
+            assert max(baselines) - min(baselines) > 20.0
+            assert any(g.is_sub for g in enhanced.glyphs)
+            t, w, h = enhanced.transform, enhanced.width, enhanced.height
+            heights = []
+            for x in (0.0, w):
+                for y in (0.0, h):
+                    assert t.m13() * x + t.m23() * y + t.m33() >= 0.36
+                    point = t.map(QPointF(x, y))
+                    assert math.isfinite(point.x()) and math.isfinite(point.y())
+                edge = t.map(QPointF(x, h)) - t.map(QPointF(x, 0.0))
+                heights.append(math.hypot(edge.x(), edge.y()))
+            assert max(heights) / min(heights) > 1.45
+            entry.born_ms -= 1800.0
+            entry.max_reveal_ms = float(enhanced.entry_ms)
+            assert not tp.grab().isNull()
+
+            # Live config changes update the current line without waiting for a new frame.
+            tp.apply_config({"art_style": "classic_bus_3d", "perspective_enabled": False})
+            flat = entry.block
+            assert flat.enhanced_3d and flat.rot_x_deg == flat.rot_y_deg == 0.0
+            assert flat.transform.m13() == flat.transform.m23() == 0.0
             assert not tp.grab().isNull()
         finally:
             tp.set_overlay_visible(False)
             tp.close()
+
+    def test_classic_bus_3d_camera_direction_and_safety(self, qapp) -> None:
+        tp = TeleprompterWindow()
+        try:
+            tp.apply_config({"art_style": "classic_bus_3d", "perspective_enabled": True})
+            camera = tp._compute_classic_bus_3d_perspective
+            center = (860.0, 200.0, 960.0, 540.0, 1920.0, 1080.0)
+            t, pitch, yaw = camera(*center, 32, 0)
+            assert yaw > 0 and camera(*center, 33, 1)[2] < 0
+            assert (t, pitch, yaw) == camera(*center, 32, 0)
+            tp.apply_config({"persp_x_strength": 100, "persp_y_strength": 100, "persp_compensation": 100})
+            for cx, sign in ((120.0, -1), (1800.0, 1)):
+                t, pitch, yaw = camera(16000.0, 5000.0, cx, 60.0, 1920.0, 1080.0, 32, 0)
+                assert 0 < sign * yaw <= 52 and abs(pitch) <= 26
+                for x in (0.0, 16000.0):
+                    for y in (0.0, 5000.0):
+                        assert t.m13() * x + t.m23() * y + t.m33() >= 0.36
+                        point = t.map(QPointF(x, y))
+                        assert math.isfinite(point.x()) and math.isfinite(point.y())
+            tp.apply_config({"persp_x_strength": 0, "persp_y_strength": 0})
+            t, pitch, yaw = camera(*center, 32, 0)
+            assert t.isIdentity() and pitch == yaw == 0.0
+
+            # Orbital focus-center mode wraps 3D yaw/pitch around the chosen region & optionally avoids it.
+            tp.setGeometry(0, 0, 1600, 900)
+            tp.apply_config(
+                {
+                    "art_style": "classic_bus_3d",
+                    "perspective_enabled": True,
+                    "persp_x_strength": 44,
+                    "persp_y_strength": 51,
+                    "focus_3d_enabled": True,
+                    "focus_3d_avoid": True,
+                    "focus_3d_area": {"left": 0.35, "top": 0.25, "right": 0.65, "bottom": 0.75},
+                    "random_position": True,
+                    "visible_subtitle_count": 3,
+                }
+            )
+            _, p_tl, y_tl = camera(600.0, 140.0, 220.0, 120.0, 1600.0, 900.0, 10, 0)
+            _, p_tr, y_tr = camera(600.0, 140.0, 1380.0, 120.0, 1600.0, 900.0, 10, 0)
+            _, p_bl, y_bl = camera(600.0, 140.0, 220.0, 780.0, 1600.0, 900.0, 10, 0)
+            _, p_br, y_br = camera(600.0, 140.0, 1380.0, 780.0, 1600.0, 900.0, 10, 0)
+            assert y_tl < 0 < y_tr and y_bl < 0 < y_br
+            assert p_tl < 0 < p_bl and p_tr < 0 < p_br
+
+            tp.set_overlay_visible(True)
+            tp.set_focus_area_preview({"left": 0.35, "top": 0.25, "right": 0.65, "bottom": 0.75}, avoid=True)
+            tp.update_frame(_sample_frame("teleprompter", line_index=0, text="星海环绕中心区域", translation="Orbiting center"))
+            qapp.processEvents()
+            assert not tp.grab().isNull()
+            tp.set_overlay_visible(False)
+        finally:
+            tp.close()
+
 
     def test_desktop_bar_hover_does_not_dim_lyric_at_96_and_102(self, qapp) -> None:
         helper = _StubOverlayHelper()
@@ -1335,7 +1422,7 @@ class TestOffscreenOverlays:
             assert 1400.0 <= old_pre0.frozen_reveal_ms <= 2000.0
             assert old_pre0.fade_at_ms is not None and old_pre0.fade_at_ms <= tp._now_ms() + 10.0
 
-            # P1-02: Fast 400ms / 20-char bilingual line in classic_bus (ordinary + word-timed) & tilted_card typewriter
+            # P1-02: Fast bilingual lines in both classic styles, including 3D typewriter.
             p20 = "二十个汉字极速飞跃星海舞台之上闪耀光芒呀"
             s20 = "Twenty chars zooming across stage"
             assert len(p20) == 20
@@ -1347,7 +1434,7 @@ class TestOffscreenOverlays:
             for label, art_style, ent_style, words_arg in (
                 ("classic_ordinary", "classic_bus", "fade", ()),
                 ("classic_wbw", "classic_bus", "fade", fast_words),
-                ("tilted_typewriter", "tilted_card", "typewriter", ()),
+                ("classic_bus_3d_typewriter", "classic_bus_3d", "typewriter", ()),
             ):
                 tp.clear_lyrics()
                 tp.apply_config(
@@ -2221,6 +2308,10 @@ class TestOverlayManager:
             assert mgr.teleprompter.isVisible()
             assert mgr.desktop_bar.isVisible()
             assert mgr.dynamic_island.isVisible()
+            # Unpausing from pause-hide smoothly fades IN all 3 overlays instead of snapping to 1.0
+            assert mgr.teleprompter._surface_fade_active is True and mgr.teleprompter._surface_fade_target == 1.0
+            assert mgr.desktop_bar._fade_anim_active is True and mgr.desktop_bar._fade_target == 1.0
+            assert mgr.dynamic_island._fade_anim_active is True and mgr.dynamic_island._fade_target == 1.0
 
             # Manual screenshot suppression MUST hide all overlays INSTANTLY (zero delay) and restore on release
             mgr.set_screenshot_suppressed(True)

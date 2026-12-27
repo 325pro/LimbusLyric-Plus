@@ -38,6 +38,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
+from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
 from ..models import ActiveLyricFrame, BilingualDisplayMode, LyricWord, ThemePalette
 from ..platform.base import OverlayWindowHelper
 
@@ -698,7 +699,7 @@ class VectorToolButton(QToolButton):
             p.end()
 
 
-class DesktopBarWindow(QWidget):
+class DesktopBarWindow(GpuOverlayWindow):
     """Classic Desktop Lyric Bar with 3 backplates, 6 motions, balanced wrap, and double-tap unlock isolation."""
 
     prev_requested = Signal()
@@ -772,7 +773,7 @@ class DesktopBarWindow(QWidget):
         self._fade_from: float = 1.0
         self._fade_target: float = 1.0
         self._fade_started: float = 0.0
-        self._fade_dur: float = 0.45
+        self._fade_dur: float = 0.90
         self._fade_hide_when_done: bool = False
         self.motion: str = "glide"
         self._cur_main: str = ""
@@ -958,13 +959,13 @@ class DesktopBarWindow(QWidget):
                 self._fade_from = self.fade
                 self._fade_target = 1.0
                 self._fade_started = time.monotonic()
-                self._fade_dur = 0.22
+                self._fade_dur = max(0.35, 0.65 * (1.0 - self.fade))
                 self._fade_anim_active = True
             else:
                 self._fade_anim_active = False
                 self.fade = 1.0
 
-    def graceful_fade_out(self, *, hide_when_done: bool = True, duration_sec: float = 0.45) -> None:
+    def graceful_fade_out(self, *, hide_when_done: bool = True, duration_sec: float = 0.90) -> None:
         """Smoothly ease window opacity down to 0 before clearing and hiding."""
         want_hide = bool(hide_when_done)
         if self.is_fading_out and self._fade_hide_when_done == want_hide:
@@ -976,7 +977,8 @@ class DesktopBarWindow(QWidget):
         self.hover_alpha = 0.0
         self.hover_target = 0.0
         self._place_controls()
-        if not self.isVisible() or self.fade <= 0.01 or dur <= 0.01:
+        fading_in = self._fade_anim_active and self._fade_target > 0.01
+        if not self.isVisible() or dur <= 0.01 or (self.fade <= 0.01 and not fading_in):
             self._fade_anim_active = False
             self._fade_hide_when_done = False
             self.clear_lyrics()
@@ -989,7 +991,7 @@ class DesktopBarWindow(QWidget):
         self._fade_from = self.fade
         self._fade_target = 0.0
         self._fade_started = time.monotonic()
-        self._fade_dur = dur
+        self._fade_dur = max(0.18, dur * max(self.fade, 0.20)) if fading_in and self.fade < 0.99 else dur
         self._fade_hide_when_done = want_hide
         self._fade_anim_active = True
         self._tick()
@@ -1051,15 +1053,21 @@ class DesktopBarWindow(QWidget):
         if self.isVisible():
             self._tick()
 
-    def set_overlay_visible(self, visible: bool) -> None:
+    def set_overlay_visible(self, visible: bool, *, smooth: bool = False) -> None:
         """Show without activating or hide cleanly (instant hide for screenshot/shutdown)."""
         visible = bool(visible)
         if visible:
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             if not self.isVisible():
-                self._fade_anim_active = False
                 self._fade_hide_when_done = False
-                self.fade = 1.0
+                self._fade_anim_active = smooth
+                if smooth:
+                    self.fade = self._fade_from = 0.0
+                    self._fade_target = 1.0
+                    self._fade_started = time.monotonic()
+                    self._fade_dur = 0.65
+                else:
+                    self.fade = 1.0
                 self.show()
                 click_through = self.effective_click_through
                 if self._overlay_helper is not None:
@@ -1639,7 +1647,7 @@ class DesktopBarWindow(QWidget):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = 8 if hz >= 110.0 else 16
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -1960,7 +1968,7 @@ class DesktopBarWindow(QWidget):
 
         if self._fade_anim_active:
             t_fade = _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
-            eased_fade = _ease_out_cubic(t_fade)
+            eased_fade = _ease_in_out_sine(t_fade)
             self.fade = self._fade_from + (self._fade_target - self._fade_from) * eased_fade
             if t_fade >= 1.0:
                 self.fade = self._fade_target
@@ -2052,17 +2060,22 @@ class DesktopBarWindow(QWidget):
     # ------------------------------------------------------------------
 
     def paintEvent(self, event: Any) -> None:
-        p = QPainter(self)
+        if self._gl_canvas is not None:
+            return
+        painter = QPainter(self)
         try:
-            p.setRenderHints(
-                QPainter.RenderHint.Antialiasing
-                | QPainter.RenderHint.TextAntialiasing
-                | QPainter.RenderHint.SmoothPixmapTransform
-            )
-            p.setOpacity(self.fade)
-            self._paint(p)
+            self._paint_surface(painter, self.rect())
         finally:
-            p.end()
+            painter.end()
+
+    def _paint_surface(self, painter: QPainter, rect: QRect) -> None:
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        painter.setOpacity(self.fade)
+        self._paint(painter)
 
     def _draw_glass_card(self, p: QPainter, rect: QRectF, alpha_scale: float = 1.0) -> None:
         if alpha_scale <= 0.005:

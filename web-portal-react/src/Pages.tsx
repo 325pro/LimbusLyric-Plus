@@ -93,7 +93,7 @@ function Timeline({ platform, items }: { platform: Platform; items: Release[] })
           <FlaskConical aria-hidden="true" />
           <div>
             <strong>Windows v{pcBetaVersion} 可选实验重构版已同步上线</strong>
-            <span>全新 Qt6 跨平台架构独立于 v{pcVersion} 稳定通道，支持 120Hz 退场与严格播放器锁定。</span>
+            <span>全新 Qt6 跨平台架构独立于 v{pcVersion} 稳定通道，支持通用 GPU 加速、经典巴士 3D 环绕、16 层景深与丝滑缓隐。</span>
           </div>
           <a className="text-link" href="#/beta">前往实验版本<ArrowRight /></a>
         </div>
@@ -173,15 +173,15 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 顺滑热修发布 · 彻底根治切歌重复渲染 + Linux 全量 MPRIS2 直连</h2>
+        <h2><Megaphone />v{linuxVersion} 重大体验升级 · 通用 GPU 加速、经典巴士 3D 环绕与 Wayland 自包含修复</h2>
         <span className="release-tag">发布日期 2026-12-27 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
           <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代。</p>
         </div>
         <ul className="feature-list">
-          <li><Sparkles /><span>v{linuxVersion} 切歌热修：彻底根治切歌时歌词重复渲染的 5 处联动根因——修复随机字体/配色切歌回放旧帧与退场旧词变色跳动，拆离 SPlayer-Next 曲目身份与歌词元数据并加代际锁防二次重载，切歌短窗与超时原子冻结屏蔽系统镜像回落，异步加载中不再误闪纯音乐卡片。</span></li>
-          <li><Terminal /><span>完整集成 v3.0.2 Linux 全量 MPRIS2 连接修复与 v3.0.1 零门槛体验：稳定直连 go-musicfox / Spotify / YesPlayMusic / 网易云等播放器及极简 i3wm / startx 会话兜底；原生 .deb / .rpm 双击安装（免 FUSE2）、一行 --bundle 全家桶与 4 项桌面实机热修全部保留。</span></li>
+          <li><Sparkles /><span>通用 GPU 加速 + 全新 3D 视觉体验：支持 OpenGL 2.0 / ES 2.0 核显与独显硬件加速（含自动/60/30 FPS 帧率上限与无感 CPU 回退）；上线「经典巴士 · 3D 纵深强化」风格、「围绕中心区域 3D 环绕」（自由框选中心、可选避让与实时亮框预览）及 16 层精细景深曲线，并升级全形态暂停缓隐消退与恢复柔和浮现。</span></li>
+          <li><Terminal /><span>Linux 专项修复（Issue #1）：Wayland 增强版 AppImage 与 RPM 现内置自包含 Qt6 运行时彻底解决 Arch / CachyOS / Niri 上 Qt 私有 API 跨版本加载失败，并附带源码 PKGBUILD.source 与本机重编脚本；新增全局单实例防多开与 IPC 唤醒，消除端口 14568 冲突。</span></li>
           <li><MessageSquare /><span>欢迎大家多写反馈！新版主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速打磨每一个细节。</span></li>
           <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
         </ul>

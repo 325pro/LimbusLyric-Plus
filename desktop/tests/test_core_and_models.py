@@ -362,12 +362,45 @@ class TestConfigManager:
 
         # 3. Idempotent on reload: user edits survive even while legacy files remain on disk
         cm.set("overlays", "teleprompter", "shake_intensity", 1)
-        cm.set("overlays", "teleprompter", "art_style", "tilted_card")
+        cm.set("overlays", "teleprompter", "art_style", "classic_bus_3d")
         reloaded = ConfigManager(path=legacy_cfg)
         assert reloaded.get("general", "legacy_v2_migrated") is True
         assert reloaded.migrate_legacy_v2_if_present() is False
         assert reloaded.get("overlays", "teleprompter", "shake_intensity") == 1
-        assert reloaded.get("overlays", "teleprompter", "art_style") == "tilted_card"
+        assert reloaded.get("overlays", "teleprompter", "art_style") == "classic_bus_3d"
+
+    def test_migrate_tilted_card_to_classic_bus_3d(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"overlays": {"teleprompter": {"art_style": "tilted_card"}}}), encoding="utf-8")
+        (tmp_path / "lyric_config.json").write_text('{"settings": {"spacing": 4}}', encoding="utf-8")
+        config = ConfigManager(path=path)
+        assert config.get("overlays", "teleprompter", "art_style") == "classic_bus_3d"
+        config.save()
+        assert json.loads(path.read_text(encoding="utf-8"))["overlays"]["teleprompter"]["art_style"] == "classic_bus_3d"
+        config.set("overlays", "teleprompter", "art_style", "unknown", save=False)
+        assert config.get("overlays", "teleprompter", "art_style") == "classic_bus"
+
+        # Orbital 3D focus region defaults & sanitization (min span 0.12, clamped to [0, 1])
+        assert config.get("overlays", "teleprompter", "focus_3d_enabled") is False
+        assert config.get("overlays", "teleprompter", "focus_3d_avoid") is True
+        config.set(
+            "overlays",
+            "teleprompter",
+            "focus_3d_area",
+            {"left": -0.5, "top": 0.95, "right": -0.45, "bottom": 1.3},
+            save=False,
+        )
+        fa = config.get("overlays", "teleprompter", "focus_3d_area")
+        assert 0.0 <= fa["left"] < fa["right"] <= 1.0
+        assert 0.0 <= fa["top"] < fa["bottom"] <= 1.0
+        assert (fa["right"] - fa["left"]) >= 0.119
+        assert (fa["bottom"] - fa["top"]) >= 0.119
+
+        # Depth layers support up to 16 tiers cleanly
+        config.set("overlays", "teleprompter", "depth_layers", 16, save=False)
+        assert config.get("overlays", "teleprompter", "depth_layers") == 16
+        config.set("overlays", "teleprompter", "depth_layers", 99, save=False)
+        assert config.get("overlays", "teleprompter", "depth_layers") == 16
 
     def test_migrate_legacy_v2_extended_without_clobbering_v3(self, tmp_path: Path) -> None:
         ext_dir = tmp_path / "legacy_ext"
