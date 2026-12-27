@@ -27,7 +27,7 @@ ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
 GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/LimbusLyric-Plus/releases"
 DL_LOG_RE = re.compile(
     r'^\s*(?P<ip>\S+)\s+[^"]*?(?:\[(?P<stamp>[^\]"]*)\]\s+)?'
-    r'"GET\s+(?P<path>/app/[^\s?"]+\.(?P<ext>apk|exe|zip))(?=[?\s"])[^"]*"\s+'
+    r'"GET\s+(?P<path>/app/[^\s?"]+\.(?P<ext>apk|exe|zip|appimage|tar\.gz|tgz|deb|rpm))(?=[?\s"])[^"]*"\s+'
     r'(?P<status>200|206)\s+(?P<size>\d+)(?=\s|$)', re.IGNORECASE)
 DL_DEDUP_SECONDS = 1800
 DL_RETENTION_SECONDS = 7200
@@ -54,8 +54,9 @@ TZ_CN = timezone(timedelta(hours=8))
 STATS_CACHE = {"at": 0.0, "payload": None}
 # Only scheduling is process-local. Download counts always come from download_stats.json.
 GH_CACHE = {"next_at": 0.0, "refreshing": False}
-_STATS_COUNTERS = ("log_inode", "log_offset", "site_android", "site_pc",
-                   "gh_archived_android", "gh_archived_pc", "max_android", "max_pc")
+_STATS_COUNTERS = ("log_inode", "log_offset", "site_android", "site_pc", "site_linux",
+                   "gh_archived_android", "gh_archived_pc", "gh_archived_linux",
+                   "max_android", "max_pc", "max_linux")
 
 
 def _client_ip(headers, fallback):
@@ -107,6 +108,18 @@ def _save_stats(st):
     os.replace(tmp, STATS_FILE)
 
 
+def _classify_download_platform(name_or_path: str):
+    name = name_or_path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name.endswith(".apk"):
+        return "android"
+    if name.endswith((".appimage", ".tar.gz", ".tgz", ".deb", ".rpm")) or (
+            name.endswith(".zip") and "linux" in name):
+        return "linux"
+    if name.endswith((".exe", ".zip")):
+        return "pc"
+    return None
+
+
 def _refresh_site_downloads(st):
     """Advance the log cursor in the same snapshot as the GitHub counters."""
     recent = st.setdefault("recent_dl", {})
@@ -124,8 +137,13 @@ def _refresh_site_downloads(st):
                     chunk = f.read()
                     new_offset = f.tell()
                 for line in chunk.decode("utf-8", errors="ignore").splitlines():
+                    if "WuxianReleaseSync/" in line:
+                        continue
                     m = DL_LOG_RE.search(line)
                     if not m or int(m["size"]) < 1_000_000:
+                        continue
+                    platform = _classify_download_platform(m["path"])
+                    if platform is None:
                         continue
                     try:
                         ts = datetime.strptime(m["stamp"] or "", "%d/%b/%Y:%H:%M:%S %z").timestamp()
@@ -138,10 +156,7 @@ def _refresh_site_downloads(st):
                         recent[key] = max(last, ts)
                         continue
                     recent[key] = ts
-                    if m["ext"].lower() == "apk":
-                        st["site_android"] += 1
-                    else:
-                        st["site_pc"] += 1
+                    st["site_" + platform] += 1
                 st["log_inode"] = inode
                 st["log_offset"] = new_offset
                 advanced = True
@@ -167,13 +182,13 @@ def _refresh_github_downloads():
     observations = {}
     for release in releases:
         for asset in release.get("assets") or []:
-            name = str(asset.get("name") or "").lower()
-            if not name.endswith((".apk", ".exe", ".zip")) or asset.get("id") is None:
+            name = str(asset.get("name") or "")
+            platform = _classify_download_platform(name)
+            if platform is None or asset.get("id") is None:
                 continue
             key = str(asset["id"])
             if not key.isdecimal():
                 continue
-            platform = "android" if name.endswith(".apk") else "pc"
             count = max(0, int(asset.get("download_count") or 0))
             if key not in observations or count > observations[key]["count"]:
                 observations[key] = {"platform": platform, "count": count}
@@ -190,31 +205,46 @@ def _merge_download_stats(observations):
         if key not in assets:
             assets[key] = item
             dirty = True
-        elif item["count"] > assets[key]["count"]:
-            assets[key]["count"] = item["count"]
+            continue
+        stored = assets[key]
+        if stored["platform"] == "pc" and item["platform"] == "linux":
+            # Older ledgers counted Linux ZIPs as Windows. Move their previous
+            # counts out of the Windows high-water mark exactly once.
+            st["max_pc"] = max(0, st["max_pc"] - stored["count"])
+            stored["platform"] = "linux"
+            dirty = True
+        if item["count"] > stored["count"]:
+            stored["count"] = item["count"]
             dirty = True
 
     ga = st["gh_archived_android"]
     gp = st["gh_archived_pc"]
+    gl = st["gh_archived_linux"]
     for item in assets.values():
         if item["platform"] == "android":
             ga += item["count"]
         elif item["platform"] == "pc":
             gp += item["count"]
+        elif item["platform"] == "linux":
+            gl += item["count"]
 
     android_total = max(st["max_android"], st["site_android"] + ga)
     pc_total = max(st["max_pc"], st["site_pc"] + gp)
-    if dirty or android_total != st["max_android"] or pc_total != st["max_pc"]:
+    linux_total = max(st["max_linux"], st["site_linux"] + gl)
+    if (dirty or android_total != st["max_android"] or pc_total != st["max_pc"]
+            or linux_total != st["max_linux"]):
         st["max_android"] = android_total
         st["max_pc"] = pc_total
+        st["max_linux"] = linux_total
         _save_stats(st)
     return {
         "ok": True,
-        "total": android_total + pc_total,
+        "total": android_total + pc_total + linux_total,
         "android": android_total,
         "pc": pc_total,
-        "site_total": st["site_android"] + st["site_pc"],
-        "github_total": ga + gp,
+        "linux": linux_total,
+        "site_total": st["site_android"] + st["site_pc"] + st["site_linux"],
+        "github_total": ga + gp + gl,
     }
 
 
@@ -502,6 +532,7 @@ def _render_admin_html(rows, token):
         <option value="all">全部平台</option>
         <option value="Android">Android 手机版</option>
         <option value="Windows">Windows 电脑版</option>
+        <option value="Linux">Linux 电脑版</option>
       </select>
     </div>
     <div class="bulk">

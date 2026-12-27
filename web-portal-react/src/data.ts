@@ -33,6 +33,7 @@ export interface Stats {
   total: number
   android: number
   pc: number
+  linux: number | null
 }
 
 export const pcPackages = {
@@ -369,7 +370,9 @@ export async function getStats(signal: AbortSignal): Promise<Stats | null> {
   const { total, android, pc } = data
   if (typeof total !== 'number' || typeof android !== 'number' || typeof pc !== 'number'
     || ![total, android, pc].every(n => Number.isSafeInteger(n) && n >= 0)) return null
-  return { total, android, pc }
+  const linux = typeof data.linux === 'number' && Number.isSafeInteger(data.linux) && data.linux >= 0
+    ? data.linux : null
+  return { total, android, pc, linux }
 }
 
 export interface FeedbackFields {

@@ -255,7 +255,7 @@ nav a[aria-current]::after {
   padding: 8px 14px; border-radius: 16px; background: #06040e47; border: 1px solid #ffffff12;
   font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums
 }
-.stats span { display: flex; align-items: center; gap: 4px }
+.stats span { display: flex; align-items: center; gap: 4px; white-space: nowrap }
 .stats span + span::before { content: '·'; margin-right: 5px; color: #8a7993 }
 .stats strong { color: #ffd1bc; font-weight: 650 }
 .stats .lucide { width: 16px; color: #ffb087; fill: #ff9a6633 }
@@ -653,6 +653,8 @@ thead th:last-child { color: var(--violet) }
   .highlights small { font-size: 12px }
   .highlights .lucide { width: 19px }
   .stats { padding: 8px 10px; gap: 3px 6px; font-size: 12px }
+  .stats span:first-child { flex-basis: 100% }
+  .stats span:nth-child(2)::before { display: none }
   .hero-cta-row .btn { font-size: 15px; padding-inline: 18px }
 }
 @media (max-width: 960px) {
@@ -737,8 +739,6 @@ thead th:last-child { color: var(--violet) }
   }
   .hero-sublinks .text-link { font-size: 13.5px; min-height: 36px }
   .stats { border: none; background: none; padding: 0; gap: 3px 8px; font-size: 12px }
-  .stats span:first-child { flex-basis: 100% }
-  .stats span:nth-child(2)::before { display: none }
   .showcase { display: block; padding: 0 12px 12px }
   .constellation { margin: 0 -12px; height: 158px }
   .highlights { gap: 9px }

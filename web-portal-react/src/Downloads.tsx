@@ -235,6 +235,7 @@ function Hero({ android, platform, stats }: Props) {
           <span><Flame />累计已有 <strong>{stats.total.toLocaleString('zh-CN')}</strong> 人次下载体验</span>
           <span>Android {stats.android.toLocaleString('zh-CN')} 次</span>
           <span>Windows {stats.pc.toLocaleString('zh-CN')} 次</span>
+          {stats.linux !== null && <span>Linux {stats.linux.toLocaleString('zh-CN')} 次</span>}
         </div>}
         <div className="hero-actions">
           <div className="hero-cta-row">

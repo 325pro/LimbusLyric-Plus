@@ -374,7 +374,10 @@ function switchTab(which) {
       if (!el) return;
       el.innerHTML = "🔥 累计已有 <strong>" + st.total.toLocaleString("zh-CN") + "</strong> 人次下载体验"
         + "<span class=\"sep\">·</span><span>Android " + st.android.toLocaleString("zh-CN") + "</span>"
-        + "<span class=\"sep\">·</span><span>Windows " + st.pc.toLocaleString("zh-CN") + "</span>";
+        + "<span class=\"sep\">·</span><span>Windows " + st.pc.toLocaleString("zh-CN") + "</span>"
+        + (typeof st.linux === "number"
+          ? "<span class=\"sep\">·</span><span>Linux " + st.linux.toLocaleString("zh-CN") + "</span>"
+          : "");
       el.style.display = "inline-flex";
     }).catch(function() {});
   function mb(bytes) { return bytes ? (bytes / 1048576).toFixed(1) + " MB" : ""; }
