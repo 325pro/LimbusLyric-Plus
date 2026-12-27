@@ -903,6 +903,13 @@ class TeleprompterWindow(QWidget):
         self._current_line_index: int = -1
         self._track_key: str = ""
         self._lyric_revision: int = -1
+        self._rendered_line_sig: tuple[str, int, str, str] | None = None
+        self._rendered_is_last_line: bool = False
+        self._faded_end_line_sig: tuple[str, int, str, str] | None = None
+        self._faded_end_finished: bool = False
+        self._faded_line_pos_ms: float | None = None
+        self._last_rendered_line_end_ms: float = 0.0
+        self._last_rendered_track_duration_ms: float = 0.0
         self._last_frame: ActiveLyricFrame | None = None
         self._last_frame_ms: float = 0.0
         self._is_playing: bool = False
@@ -1201,6 +1208,7 @@ class TeleprompterWindow(QWidget):
             self._last_bilingual_mode = self._bilingual_mode
             self._entries.clear()
             self._current_line_index = -1
+            self._reset_rendered_line_tracking()
             self._last_frame = None
             self._smooth_climax = 0.0
             self._target_climax = 0.0
@@ -1224,6 +1232,47 @@ class TeleprompterWindow(QWidget):
         prev_pos_ms = self._effective_position_ms(now_ms)
         prev_playing = self._is_playing
         prev_word_prog = self._word_progress
+        prev_last_frame = self._last_frame
+
+        # Record fade-out position & whether the song's final line had already finished singing
+        # (pause-hide while still inside the singing interval MUST remain resumable!).
+        if self._rendered_line_sig is not None and self._rendered_is_last_line:
+            line_end = (
+                float(prev_last_frame.current_line.end_ms)
+                if (
+                    prev_last_frame is not None
+                    and prev_last_frame.current_line is not None
+                    and prev_last_frame.current_line.end_ms > 0
+                )
+                else self._last_rendered_line_end_ms
+            )
+            track_dur = (
+                float(prev_last_frame.track.duration_ms)
+                if (
+                    prev_last_frame is not None
+                    and prev_last_frame.track is not None
+                    and prev_last_frame.track.duration_ms > 0
+                )
+                else self._last_rendered_track_duration_ms
+            )
+            raw_pos = float(prev_last_frame.position_ms) if prev_last_frame is not None else prev_pos_ms
+            finished_singing = (
+                (line_end > 0.0 and prev_pos_ms >= line_end)
+                or (track_dur > 0.0 and raw_pos >= max(0.0, track_dur - 300.0))
+            )
+            self._faded_line_pos_ms = prev_pos_ms
+            if finished_singing:
+                self._faded_end_line_sig = self._rendered_line_sig
+                self._faded_end_finished = True
+            elif line_end <= 0.0 and track_dur <= 0.0:
+                cur_act = self._active_entry()
+                if cur_act is None or cur_act.max_reveal_ms >= float(cur_act.block.entry_ms) * 0.85:
+                    self._faded_end_line_sig = self._rendered_line_sig
+                    self._faded_end_finished = False
+            else:
+                self._faded_end_line_sig = None
+                self._faded_end_finished = False
+
         self._is_playing = False
         self._target_climax = 0.0
         self._last_frame = None
@@ -1318,12 +1367,110 @@ class TeleprompterWindow(QWidget):
                     entry.pause_accum_ms += max(0.0, now_ms - entry.paused_since_ms)
                     entry.paused_since_ms = None
 
+    def _reset_rendered_line_tracking(self) -> None:
+        self._rendered_line_sig = None
+        self._rendered_is_last_line = False
+        self._faded_end_line_sig = None
+        self._faded_end_finished = False
+        self._faded_line_pos_ms = None
+        self._last_rendered_line_end_ms = 0.0
+        self._last_rendered_track_duration_ms = 0.0
+
+    def _is_suppressed_end_line_replay(
+        self,
+        frame: ActiveLyricFrame,
+        cur_sig: tuple[str, int, str, str],
+        eff_lyric_pos_ms: float,
+    ) -> bool:
+        """Return True when ``cur_sig`` is the song's already-rendered final line and should NOT re-render.
+
+        Carefully distinguishes:
+        - true end-of-song (past ``end_ms`` or within the final 300ms tail of ``duration_ms``) -> suppress;
+        - pause/resume or transient empty-frame recovery while still actively singing the final line
+          (``frame.is_playing`` and ``lyric_pos < end_ms - 150`` and ``position_ms < duration_ms - 300``) -> allow;
+        - plain LRC without ``end_ms``/``duration_ms`` -> suppress stalled/non-playing residuals, allow
+          genuine forward playback resume.
+        """
+        if frame.next_line is not None:
+            return False
+        if self._rendered_line_sig is None or cur_sig != self._rendered_line_sig:
+            return False
+
+        line_end_ms = (
+            float(frame.current_line.end_ms)
+            if (frame.current_line is not None and frame.current_line.end_ms > 0)
+            else self._last_rendered_line_end_ms
+        )
+        track_dur_ms = (
+            float(frame.track.duration_ms)
+            if (frame.track is not None and frame.track.duration_ms > 0)
+            else self._last_rendered_track_duration_ms
+        )
+        raw_pos_ms = float(frame.position_ms)
+
+        # (1) Already at/past final line end_ms or inside final 300ms track tail -> finished singing!
+        if (line_end_ms > 0.0 and eff_lyric_pos_ms >= line_end_ms) or (
+            track_dur_ms > 0.0 and raw_pos_ms >= max(0.0, track_dur_ms - 300.0)
+        ):
+            return True
+
+        # (2) Still clearly inside the active singing interval while playing -> allow resume/recovery!
+        if (
+            frame.is_playing
+            and line_end_ms > 0.0
+            and eff_lyric_pos_ms < (line_end_ms - 150.0)
+            and (track_dur_ms <= 0.0 or raw_pos_ms < max(0.0, track_dur_ms - 300.0))
+        ):
+            return False
+
+        _, line_idx, primary_text, secondary_text = cur_sig
+        has_retiring_same = any(
+            entry.fade_at_ms is not None
+            and entry.line_index == line_idx
+            and entry.block.primary_text == primary_text
+            and entry.block.secondary_text == secondary_text
+            for entry in self._entries
+        )
+
+        # (3) Plain LRC with neither end_ms nor duration_ms:
+        #     resuming playback (frame.is_playing=True) is always allowed so a paused empty frame
+        #     can NEVER permanently lock out the final line; suppress only non-playing duplicates
+        #     while still retiring in _entries or stalled at the same fade position.
+        if line_end_ms <= 0.0 and track_dur_ms <= 0.0:
+            if frame.is_playing:
+                return False
+            if has_retiring_same:
+                return True
+            if self._faded_end_line_sig is not None and cur_sig == self._faded_end_line_sig:
+                if self._faded_line_pos_ms is None or eff_lyric_pos_ms <= (self._faded_line_pos_ms + 250.0):
+                    return True
+            return False
+
+        # (4) Boundary / non-playing / known duration_ms without end_ms:
+        if has_retiring_same:
+            if not frame.is_playing:
+                return True
+            if self._faded_line_pos_ms is not None and eff_lyric_pos_ms <= (self._faded_line_pos_ms + 250.0):
+                return True
+            if line_end_ms > 0.0 and eff_lyric_pos_ms >= (line_end_ms - 150.0):
+                return True
+            return False
+
+        if self._faded_end_line_sig is not None and cur_sig == self._faded_end_line_sig:
+            if self._faded_end_finished or not frame.is_playing:
+                return True
+            if self._faded_line_pos_ms is not None and eff_lyric_pos_ms <= (self._faded_line_pos_ms + 250.0):
+                return True
+
+        return False
+
     def update_frame(self, frame: ActiveLyricFrame | None) -> None:
         """Deliver an immutable per-mode ``ActiveLyricFrame`` to the teleprompter."""
         now_ms = self._now_ms()
 
         if frame is None or frame.paused_hidden:
-            self._last_frame = frame
+            if frame is not None:
+                self._last_frame = frame
             self._last_frame_ms = now_ms
             self.graceful_fade_out(hide_when_done=True)
             return
@@ -1373,19 +1520,19 @@ class TeleprompterWindow(QWidget):
             self._prewarm_queue.clear()
             self._prewarm_next_key = ()
             self._current_line_index = -1
+            self._reset_rendered_line_tracking()
 
         track_key = frame.track.identity_key if frame.track else ""
-        song_changed = bool(self._track_key or self._lyric_revision >= 0) and (
-            track_key != self._track_key or frame.lyric_revision != self._lyric_revision
-        )
-        if song_changed or (not self._track_key and track_key):
-            if song_changed:
-                discrete_change = True
-                self._prewarm_queue.clear()
-                self._prewarm_next_key = ()
+        track_changed = bool(self._track_key) and track_key != self._track_key
+        revision_changed = self._lyric_revision >= 0 and frame.lyric_revision != self._lyric_revision
+        if track_changed:
+            discrete_change = True
+            self._prewarm_queue.clear()
+            self._prewarm_next_key = ()
             self._track_key = track_key
             self._lyric_revision = frame.lyric_revision
-            if song_changed and self._entries:
+            self._reset_rendered_line_tracking()
+            if self._entries:
                 self._retire_all_unfaded(
                     now_ms,
                     immediate=True,
@@ -1395,17 +1542,37 @@ class TeleprompterWindow(QWidget):
                     freeze_word_progress=prev_word_progress,
                 )
             self._current_line_index = -1
-        elif self._lyric_revision < 0:
-            self._lyric_revision = frame.lyric_revision
+        else:
+            if not self._track_key and track_key:
+                self._track_key = track_key
+            if revision_changed:
+                # Same song lyric_revision bump (e.g. SPlayer refresh / bridge reconnect):
+                # keep matching active line in place without retiring or replaying entrance!
+                self._lyric_revision = frame.lyric_revision
+                self._prewarm_queue.clear()
+                self._prewarm_next_key = ()
+            elif self._lyric_revision < 0:
+                self._lyric_revision = frame.lyric_revision
 
         line_idx = int(frame.line_index)
         active = self._active_entry()
         frame_seek = bool(getattr(frame, "seek_detected", False))
-        # Also detect backward seeks before line 0 (line_idx < 0 while active.line_index >= 0).
-        line_rewound = active is not None and active.line_index >= 0 and line_idx < active.line_index
+        # Detect backward seeks to an earlier line, or before line 0 (line_idx < 0 ONLY when
+        # playback position actually moved backward — NOT on forward end-of-song empty frames!).
+        if active is not None and active.line_index >= 0:
+            if line_idx >= 0:
+                line_rewound = line_idx < active.line_index
+            else:
+                line_rewound = (
+                    (active.line_start_ms >= 0.0 and self._position_ms < active.line_start_ms)
+                    or (prev_pos_ms > 0.0 and self._position_ms < prev_pos_ms - 500.0)
+                )
+        else:
+            line_rewound = False
         seek_like = frame_seek or line_rewound
         if seek_like:
             discrete_change = True
+            self._reset_rendered_line_tracking()
 
         primary_text, secondary_text = self._resolve_single_pass_texts(frame, frame_bmode)
         if not primary_text:
@@ -1422,6 +1589,26 @@ class TeleprompterWindow(QWidget):
                     freeze_word_progress=prev_word_progress,
                 )
             else:
+                if self._rendered_line_sig is not None and self._rendered_is_last_line:
+                    at_line_end = (
+                        self._last_rendered_line_end_ms > 0.0
+                        and self._position_ms >= self._last_rendered_line_end_ms
+                    )
+                    at_track_end = (
+                        self._last_rendered_track_duration_ms > 0.0
+                        and float(frame.position_ms) >= max(0.0, self._last_rendered_track_duration_ms - 300.0)
+                    )
+                    no_timing_info = (
+                        self._last_rendered_line_end_ms <= 0.0
+                        and self._last_rendered_track_duration_ms <= 0.0
+                    )
+                    self._faded_line_pos_ms = self._position_ms
+                    if at_line_end or at_track_end:
+                        self._faded_end_line_sig = self._rendered_line_sig
+                        self._faded_end_finished = True
+                    elif no_timing_info:
+                        self._faded_end_line_sig = self._rendered_line_sig
+                        self._faded_end_finished = False
                 self._retire_all_unfaded(now_ms, complete_reveal=True)
             self._current_line_index = -1
             if self.isVisible():
@@ -1430,6 +1617,7 @@ class TeleprompterWindow(QWidget):
                     self._request_dirty_update(full=bmode_changed)
             return
 
+        cur_sig = (track_key, line_idx, primary_text, secondary_text)
         text_changed = (
             active is None
             or active.line_index != line_idx
@@ -1437,8 +1625,41 @@ class TeleprompterWindow(QWidget):
             or active.block.secondary_text != secondary_text
         )
 
+        if text_changed and active is None and not seek_like and self._is_suppressed_end_line_replay(
+            frame, cur_sig, self._position_ms
+        ):
+            # Suppress re-rendering the song's already-rendered final line after end-of-song
+            # fade-out / empty frame; let any retiring entry finish fading naturally.
+            if was_fading_out and self._entries:
+                self._hide_after_fade_out = True
+            self._prune_expired(now_ms)
+            if self.isVisible():
+                self._sync_timers(now_ms)
+                if not self._anim_timer.isActive():
+                    self._request_dirty_update(full=bmode_changed)
+            return
+
         if text_changed:
             discrete_change = True
+            resumed_same_line = (
+                active is None
+                and not seek_like
+                and self._rendered_line_sig is not None
+                and cur_sig == self._rendered_line_sig
+            )
+            if resumed_same_line and self._entries:
+                # Resuming / recovering a line that was mid-fade: drop its retiring duplicate so two
+                # copies of the exact same line never overlap on screen.
+                self._entries = [
+                    e
+                    for e in self._entries
+                    if not (
+                        e.fade_at_ms is not None
+                        and e.line_index == line_idx
+                        and e.block.primary_text == primary_text
+                        and e.block.secondary_text == secondary_text
+                    )
+                ]
             if seek_like:
                 # Real seek: smoothly freeze currently visible glyphs at PRE-SEEK position and fade out immediately!
                 self._retire_all_unfaded(
@@ -1475,7 +1696,11 @@ class TeleprompterWindow(QWidget):
                 )
                 if not self._is_playing:
                     init_reveal = self._initial_paused_reveal_ms(block, line_start_ms, self._position_ms)
-                elif seek_like and line_start_ms >= 0.0:
+                elif (
+                    (seek_like or resumed_same_line)
+                    and line_start_ms >= 0.0
+                    and (seek_like or self._position_ms > line_start_ms)
+                ):
                     anchor_ms = (
                         block.word_base_ms
                         if (block.has_word_timings and block.word_base_ms >= 0.0)
@@ -1509,11 +1734,46 @@ class TeleprompterWindow(QWidget):
                 self._entries.append(entry)
                 self._enforce_visible_subtitle_stack(now_ms)
                 self._enqueue_prewarm_for_block(block)
+                self._rendered_line_sig = cur_sig
+                self._rendered_is_last_line = frame.next_line is None
+                self._last_rendered_line_end_ms = (
+                    float(frame.current_line.end_ms)
+                    if (frame.current_line is not None and frame.current_line.end_ms > 0)
+                    else 0.0
+                )
+                self._last_rendered_track_duration_ms = (
+                    float(frame.track.duration_ms)
+                    if (frame.track is not None and frame.track.duration_ms > 0)
+                    else 0.0
+                )
+                self._faded_end_line_sig = None
+                self._faded_end_finished = False
+                self._faded_line_pos_ms = None
             self._current_line_index = line_idx
         elif active is not None:
             # Same line: update live karaoke progress & timings in place without re-layout churn.
             active.frozen_position_ms = self._position_ms
             active.frozen_word_progress = self._word_progress
+            self._rendered_line_sig = cur_sig
+            self._rendered_is_last_line = frame.next_line is None
+            self._last_rendered_line_end_ms = (
+                float(frame.current_line.end_ms)
+                if (frame.current_line is not None and frame.current_line.end_ms > 0)
+                else 0.0
+            )
+            self._last_rendered_track_duration_ms = (
+                float(frame.track.duration_ms)
+                if (frame.track is not None and frame.track.duration_ms > 0)
+                else 0.0
+            )
+            prev_line_start_ms = active.line_start_ms
+            prev_line_interval_ms = active.line_interval_ms
+            if revision_changed:
+                new_start_ms, new_interval_ms = self._extract_line_timing(frame)
+                active.line_start_ms = new_start_ms
+                active.line_interval_ms = new_interval_ms
+                if new_start_ms != prev_line_start_ms or new_interval_ms != prev_line_interval_ms:
+                    discrete_change = True
             if frame_seek and active.line_start_ms >= 0.0:
                 anchor_ms = (
                     active.block.word_base_ms
@@ -1529,12 +1789,22 @@ class TeleprompterWindow(QWidget):
                 active.pause_accum_ms = 0.0
                 active.paused_since_ms = None if self._is_playing else now_ms
                 active.max_reveal_ms = pos_rel
-            if frame.words and frame_bmode != "translation" and frame.words != active.words:
+            target_words = frame.words if frame_bmode != "translation" else ()
+            if frame_bmode != "translation" and target_words != active.words:
                 discrete_change = True
-                active.words = frame.words
+                active.words = target_words
                 self._apply_word_timings_to_block(
                     active.block,
-                    frame.words,
+                    target_words,
+                    line_start_ms=active.line_start_ms,
+                    line_interval_ms=active.line_interval_ms,
+                )
+            elif revision_changed and (
+                active.line_start_ms != prev_line_start_ms or active.line_interval_ms != prev_line_interval_ms
+            ):
+                self._apply_word_timings_to_block(
+                    active.block,
+                    active.words,
                     line_start_ms=active.line_start_ms,
                     line_interval_ms=active.line_interval_ms,
                 )
@@ -1585,6 +1855,7 @@ class TeleprompterWindow(QWidget):
         self._last_frame = None
         self._track_key = ""
         self._lyric_revision = -1
+        self._reset_rendered_line_tracking()
         self._is_playing = False
         self._smooth_climax = 0.0
         self._target_climax = 0.0
@@ -1612,7 +1883,12 @@ class TeleprompterWindow(QWidget):
                 and not self._entries
                 and self._last_frame.bilingual_mode == self._bilingual_mode
             ):
-                self._rebuild_active_from_frame(self._last_frame, preserve_born_ms=None)
+                lf_track = self._last_frame.track.identity_key if self._last_frame.track else ""
+                lf_prim, lf_sec = self._resolve_single_pass_texts(self._last_frame, self._bilingual_mode)
+                lf_sig = (lf_track, int(self._last_frame.line_index), lf_prim, lf_sec)
+                lf_pos = float(_resolve_lyric_position_ms(self._last_frame))
+                if not self._is_suppressed_end_line_replay(self._last_frame, lf_sig, lf_pos):
+                    self._rebuild_active_from_frame(self._last_frame, preserve_born_ms=None)
             self._request_dirty_update(full=True)
             self._sync_timers()
         else:
@@ -3815,6 +4091,54 @@ class TeleprompterWindow(QWidget):
     ) -> None:
         char_timings = _map_word_timings(block.primary_text, words)
         if char_timings is None:
+            for g in block.glyphs:
+                g.word_start_ms = None
+                g.word_end_ms = None
+            block.has_word_timings = False
+            block.word_base_ms = -1.0
+            base_attack = LyricMotionEngine.attack_duration_ms(block.enter_style)
+            prim_glyphs = [g for g in block.glyphs if not g.is_sub]
+            sub_glyphs = [g for g in block.glyphs if g.is_sub]
+            if block.enter_style == EntranceStyle.TOKEN:
+                for g in block.glyphs:
+                    g.delay_ms = 0
+                block.attack_ms = base_attack
+                block.entry_ms = base_attack
+            elif self._art_style == "classic_bus":
+                n_prim = max(1, len(prim_glyphs))
+                eff_attack = int(base_attack)
+                if self._stagger_ms <= 0:
+                    step_ms = 0.0
+                else:
+                    stagger_factor = _clamp(float(self._stagger_ms) / 48.0, 0.4, 2.2)
+                    step_ms = _classic_char_step_ms(line_interval_ms, n_prim) * stagger_factor
+                for idx, g in enumerate(prim_glyphs):
+                    g.delay_ms = int(round(idx * step_ms))
+                if sub_glyphs:
+                    prim_max = max((g.delay_ms for g in prim_glyphs), default=0)
+                    sub_step = _clamp(max(float(prim_max), 200.0) / float(len(sub_glyphs)), 55.0, 260.0)
+                    for idx, sg in enumerate(sub_glyphs):
+                        sg.delay_ms = int(round(idx * sub_step))
+                if 0.0 < line_interval_ms < 7000.0 and block.glyphs:
+                    _, tail = _classic_span_profile(line_interval_ms, n_prim)
+                    budget = max(80.0, line_interval_ms - tail)
+                    eff_attack = self._enforce_reveal_budget(
+                        block.glyphs, eff_attack, budget, preserve_word_primary=False
+                    )
+                block.attack_ms = eff_attack
+                block.entry_ms = max((g.delay_ms for g in block.glyphs), default=0) + eff_attack
+            else:
+                for idx, g in enumerate(block.glyphs):
+                    g.delay_ms = LyricMotionEngine.glyph_delay_ms(block.enter_style, idx, self._stagger_ms)
+                eff_attack = int(base_attack)
+                if 0.0 < line_interval_ms < 7000.0 and block.glyphs:
+                    _, tail = _classic_span_profile(line_interval_ms, max(1, len(prim_glyphs)))
+                    budget = max(80.0, line_interval_ms - tail)
+                    eff_attack = self._enforce_reveal_budget(
+                        block.glyphs, eff_attack, budget, preserve_word_primary=False
+                    )
+                block.attack_ms = eff_attack
+                block.entry_ms = max((g.delay_ms for g in block.glyphs), default=0) + eff_attack
             return
         clusters = split_graphemes(block.primary_text)
         non_space_spans = [(cs, ce) for txt, cs, ce in clusters if not txt.isspace()]
@@ -3931,11 +4255,20 @@ class TeleprompterWindow(QWidget):
             override_line_index=ov_line_idx,
         )
         pos_ms = float(_resolve_lyric_position_ms(frame))
-        init_reveal = (
-            self._initial_paused_reveal_ms(block, line_start_ms, pos_ms)
-            if not self._is_playing
-            else 0.0
-        )
+        track_key = frame.track.identity_key if frame.track else ""
+        cur_sig = (track_key, int(frame.line_index), primary_text, secondary_text)
+        resumed_same = self._rendered_line_sig is not None and cur_sig == self._rendered_line_sig
+        if not self._is_playing:
+            init_reveal = self._initial_paused_reveal_ms(block, line_start_ms, pos_ms)
+        elif resumed_same and line_start_ms >= 0.0 and pos_ms > line_start_ms:
+            anchor_ms = (
+                block.word_base_ms
+                if (block.has_word_timings and block.word_base_ms >= 0.0)
+                else line_start_ms
+            )
+            init_reveal = max(0.0, pos_ms - anchor_ms)
+        else:
+            init_reveal = 0.0
         entry = _LineEntry(
             entry_id=self._next_entry_id,
             line_index=int(frame.line_index),
@@ -3957,6 +4290,21 @@ class TeleprompterWindow(QWidget):
         self._next_entry_id += 1
         self._entries = [entry]
         self._enqueue_prewarm_for_block(block)
+        self._rendered_line_sig = cur_sig
+        self._rendered_is_last_line = frame.next_line is None
+        self._last_rendered_line_end_ms = (
+            float(frame.current_line.end_ms)
+            if (frame.current_line is not None and frame.current_line.end_ms > 0)
+            else 0.0
+        )
+        self._last_rendered_track_duration_ms = (
+            float(frame.track.duration_ms)
+            if (frame.track is not None and frame.track.duration_ms > 0)
+            else 0.0
+        )
+        self._faded_end_line_sig = None
+        self._faded_end_finished = False
+        self._faded_line_pos_ms = None
         self._current_line_index = int(frame.line_index)
 
     # ------------------------------------------------------------------

@@ -436,27 +436,55 @@ nav a[aria-current]::after {
 .beta-callout > svg.lucide { color: var(--rose); margin-top: 2px; width: 17px; height: 17px }
 .beta-callout div { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
 .beta-callout .text-link { justify-content: flex-start; color: var(--rose); font-size: 13px }
+.lazy-tabs {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px;
+  padding: 4px; margin: 11px 0 10px; border-radius: 13px;
+  background: #07091269; border: 1px solid rgba(var(--rgb),.20)
+}
+.lazy-tabs button {
+  min-height: 36px; padding: 6px 8px; border-radius: 9px; font-size: 12.5px; font-weight: 550;
+  color: var(--muted); border: 1px solid transparent; line-height: 1.3;
+  transition: background-color .16s, border-color .16s, color .16s
+}
+.lazy-tabs button[aria-selected="true"] {
+  background: rgba(var(--rgb),.17); color: #eef9ff; border-color: rgba(var(--rgb),.38)
+}
 .lazy-cmd {
-  margin-top: auto; padding: 14px; border-radius: 15px;
+  padding: 12px; border-radius: 14px;
   border: 1px solid rgba(var(--rgb),.24); background: #07091269
 }
-.lazy-cmd-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  flex-wrap: wrap; margin-bottom: 9px; font-size: 13px; color: var(--accent); font-weight: 600
-}
-.lazy-cmd-head span { display: inline-flex; align-items: center; gap: 6px }
-.lazy-cmd-head svg.lucide { width: 15px; height: 15px }
-.lazy-cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.lazy-cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap }
 .lazy-cmd-row code {
-  flex: 1 1 180px; min-width: 0; overflow-x: auto; white-space: nowrap;
+  flex: 1 1 0; min-width: 0; overflow-x: auto; white-space: nowrap;
   padding: 9px 11px; border-radius: 10px;
   background: #090b14b8; border: 1px solid rgba(var(--rgb),.18);
   font: 500 12px/1.45 ui-monospace, Consolas, monospace; color: #d9f3ff; user-select: all
 }
 .lazy-cmd-row .btn {
+  flex: none; white-space: nowrap;
   min-height: 36px; padding: 6px 12px; font-size: 13px; border-radius: 10px;
   color: var(--accent); border-color: rgba(var(--rgb),.32)
 }
+.downloads .edition .lazy-hint {
+  margin: 9px 0 0; min-height: auto; font-size: 12.5px; line-height: 1.6; color: var(--muted)
+}
+.inline-link { display: inline; font-size: inherit; gap: 0; text-decoration: underline; text-underline-offset: 3px }
+.linux-more {
+  margin-bottom: 14px;
+  border-color: rgba(var(--rgb),.28); background: rgba(127,212,255,.045)
+}
+.linux-more summary { font-size: 13px; line-height: 1.5; color: #dff5ff; font-weight: 550 }
+.linux-more summary span { min-width: 0 }
+.linux-more summary .lucide:first-child { color: var(--cyan) }
+.linux-more-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px }
+.linux-more-body .package { min-height: 46px; padding: 11px 14px; font-size: 13.5px }
+.linux-more-body .package + .package { margin-top: 0 }
+.linux-more-uninstall {
+  padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px
+}
+.linux-more-uninstall > span { font-size: 12.5px; color: var(--muted) }
+.linux-quick-start { margin-top: auto }
+.linux-quick-start li::before { color: var(--cyan); background: rgba(127,212,255,.12) }
 .platform-head { padding-bottom: 21px; border-bottom: 1px solid var(--line) }
 .platform-head h3 { font-size: 22px }
 .platform-head small { color: var(--accent); display: block; margin-top: 3px }
@@ -495,8 +523,72 @@ thead th:last-child { color: var(--violet) }
   display: grid; place-items: center; width: 21px; height: 21px; font-size: 12px
 }
 .community, .notices, .minecraft { margin-top: var(--space) }
-.release-notice { margin-bottom: var(--space) }
-.release-notice .actions { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px }
+.release-notice, .linux-guide { margin-bottom: var(--space) }
+.release-notice .actions, .linux-guide .actions { margin-top: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px }
+.guide-section { margin-top: 6px }
+.guide-section h3 { margin-bottom: 12px; font-size: 17px; color: #eaf7ff }
+.guide-table-wrap {
+  overflow-x: auto; border-radius: 15px; border: 1px solid rgba(var(--rgb),.20); background: #07091266
+}
+.guide-table { table-layout: auto; min-width: 520px }
+.guide-table th:first-child { width: 32%; color: #eef9ff }
+.guide-table th { width: auto }
+.guide-table thead th:last-child { color: var(--cyan) }
+.guide-grid {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-top: 20px
+}
+.guide-step {
+  min-width: 0; padding: 18px; border-radius: 17px;
+  border: 1px solid rgba(var(--rgb),.18); background: #080b1559;
+  display: flex; flex-direction: column; gap: 11px
+}
+.guide-step h3 {
+  display: flex; align-items: center; gap: 9px; font-size: 16px; color: #f2faff
+}
+.guide-step h3 span {
+  width: 24px; height: 24px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; font-size: 13px; font-weight: 700;
+  color: #10202b; background: var(--cyan)
+}
+.guide-step p, .guide-ol { font-size: 13.5px; line-height: 1.75; color: var(--muted) }
+.guide-step code, .guide-tips code {
+  font: 500 12px/1.45 ui-monospace, Consolas, monospace;
+  padding: 2px 6px; border-radius: 6px;
+  background: rgba(var(--rgb),.12); color: #e2f6ff
+}
+.guide-ol { padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px }
+.guide-subnote { font-size: 12.5px; color: var(--quiet) }
+.cmd-box {
+  padding: 10px 12px; border-radius: 12px;
+  border: 1px solid rgba(var(--rgb),.20); background: #090c178f;
+  display: flex; flex-direction: column; gap: 7px
+}
+.cmd-box-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; font-weight: 600; color: #cceeff
+}
+.cmd-box-head small { font-size: 11.5px; font-weight: 400; color: var(--quiet) }
+.cmd-box-row { display: flex; align-items: center; gap: 8px }
+.cmd-box-row code {
+  flex: 1 1 0; min-width: 0; overflow-x: auto; white-space: nowrap;
+  padding: 8px 10px; border-radius: 9px;
+  background: #060811c8; border: 1px solid rgba(var(--rgb),.16);
+  font: 500 12px/1.4 ui-monospace, Consolas, monospace; color: #d9f3ff; user-select: all
+}
+.cmd-box-row .btn {
+  flex: none; white-space: nowrap;
+  min-height: 34px; padding: 5px 11px; font-size: 12.5px; border-radius: 9px;
+  color: var(--cyan); border-color: rgba(var(--rgb),.34)
+}
+.guide-tips {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 18px
+}
+.guide-tips > div {
+  padding: 14px 15px; border-radius: 14px;
+  border: 1px solid rgba(var(--rgb),.16); background: rgba(127,212,255,.045)
+}
+.guide-tips strong { display: block; font-size: 13.5px; color: #dcf4ff; margin-bottom: 6px }
+.guide-tips p { font-size: 13px; line-height: 1.7 }
 .community article { display: flex; flex-direction: column; gap: 15px }
 .community .actions { margin-top: auto; gap: 9px }
 .community .btn { padding: 10px 13px; min-height: 42px; font-size: 14px; gap: 6px }
@@ -706,6 +798,7 @@ thead th:last-child { color: var(--violet) }
   .highlights { gap: 8px }
   .columns { grid-template-columns: minmax(0,1fr) }
   .beta-downloads { grid-template-columns: minmax(0,1fr) }
+  .guide-grid, .guide-tips { grid-template-columns: minmax(0,1fr) }
   .prefer-pc .pc, .prefer-linux .linux, .prefer-android .android { order: -1 }
   .downloads .edition p { min-height: auto }
   .section-head { margin-bottom: 14px }
@@ -749,8 +842,10 @@ thead th:last-child { color: var(--violet) }
   .beta-actions { gap: 10px }
   .beta-actions .btn { flex: 1 1 140px; white-space: nowrap; font-size: 14px; padding-inline: 12px }
   .beta-back-link { flex-basis: 100%; justify-content: center; padding-top: 2px }
-  .release-notice .actions { gap: 10px }
-  .release-notice .actions .btn { flex: 1 1 140px; white-space: nowrap; font-size: 13.5px; padding-inline: 12px }
+  .release-notice .actions, .linux-guide .actions { gap: 10px }
+  .release-notice .actions .btn, .linux-guide .actions .btn { flex: 1 1 140px; white-space: nowrap; font-size: 13.5px; padding-inline: 12px }
+  .guide-step { padding: 15px 13px }
+  .lazy-tabs button { font-size: 12px; padding: 6px 6px }
   .section-head h2 { font-size: 22px }
   .section-head::before { margin-left: 0 }
   .platform-jumps { gap: 12px }
@@ -797,6 +892,9 @@ thead th:last-child { color: var(--violet) }
   .platform-head .pill { margin-left: 0 }
   .hero-cta-row { grid-template-columns: 1fr }
   .hero-cta-row .btn { font-size: 14px }
+  .lazy-tabs { grid-template-columns: 1fr }
+  .lazy-cmd-row, .cmd-box-row { flex-wrap: wrap }
+  .lazy-cmd-row .btn, .cmd-box-row .btn { width: 100% }
   .section-head::before { display: none }
   .versions { font-size: 10px }
   .package { font-size: 13px; padding: 10px }

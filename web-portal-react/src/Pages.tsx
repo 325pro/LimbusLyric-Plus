@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowRight, ArrowUpRight, BatteryCharging, Bell, Box, Check, CircleAlert, FileType2,
+  ArrowRight, ArrowUpRight, BatteryCharging, Bell, BookOpen, Box, Check, CircleAlert, FileType2,
   Github, LoaderCircle, Megaphone, MessageSquare, Send,
   FlaskConical, Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
   Pickaxe, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
 import {
-  allIssues, androidFallback, groupNumber, issues, linuxLog, linuxVersion,
+  allIssues, androidFallback, groupNumber, issues,
+  linuxInstallBundleCmd, linuxInstallCmd, linuxInstallWgetCmd, linuxLog, linuxUninstallCmd, linuxVersion,
   pcBetaPackages, pcBetaRelease, pcBetaVersion, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release,
 } from './data'
@@ -57,9 +58,12 @@ export function Beta() {
       <div className="columns beta-cards">
         <section className="glass card linux">
           <h2><Terminal />Linux 电脑版 v{linuxVersion} 正式版</h2>
-          <span className="release-tag">v{linuxVersion} · Linux 首个正式版（X11 + 原生 Wayland）</span>
-          <p>与 Windows v{pcBetaVersion} 实验版共享同一套 Qt6 跨平台架构：支持 X11 / i3wm 与 KDE 6 / Hyprland / Sway / Niri 原生 Wayland，提供 SPlayer-Next AI 整合包、双版 AppImage 与一行懒人安装命令。</p>
-          <a className="btn secondary" href="#/#linux">前往 Linux 正式版下载区<ArrowRight /></a>
+          <span className="release-tag">v{linuxVersion} · 原生 DEB/RPM、一行全家桶与 X11/Wayland 适配</span>
+          <p>与 Windows v{pcBetaVersion} 实验版共享同一套 Qt6 跨平台架构：支持双击 .deb / .rpm 安装（免 FUSE2）、一行 --bundle 全家桶命令、离线 SPlayer-Next AI 整合包与通用 / 原生 Wayland 双版 AppImage。</p>
+          <div className="actions">
+            <a className="btn secondary" href="#/#linux">前往 Linux 下载区<ArrowRight /></a>
+            <a className="text-link" href="#/notice#linux-guide"><BookOpen />Linux 零基础安装说明<ArrowRight /></a>
+          </div>
         </section>
         <section className="glass card android">
           <h2><Smartphone />稳定正式版通道</h2>
@@ -79,7 +83,7 @@ function Timeline({ platform, items }: { platform: Platform; items: Release[] })
   const meta = platform === 'pc'
     ? { Icon: Monitor, title: 'Windows PC（稳定正式通道）' }
     : platform === 'linux'
-      ? { Icon: Terminal, title: 'Linux 电脑版（v3.0.0 正式版）' }
+      ? { Icon: Terminal, title: `Linux 电脑版（v${linuxVersion} 正式版）` }
       : { Icon: Smartphone, title: 'Android 手机版' }
   return (
     <article className={'glass card timeline ' + platform}>
@@ -138,28 +142,140 @@ const permissions: [LucideIcon, string, string][] = [
   [FileType2, '导入字体与图片', '通过 Android 系统文件选择器（SAF）只打开你选中的文件，无需申请读取整个存储空间的权限。'],
 ]
 
+const linuxChoiceRows: [string, string, string][] = [
+  ['Ubuntu / Mint / Debian / Deepin', '双击 .deb 安装包（或一行命令）', '零终端、免 libfuse2，装完直接从菜单启动'],
+  ['Fedora / openSUSE', '双击 .rpm 安装包（或一行命令）', '内置原生 Wayland 穿透，免 libfuse2'],
+  ['Arch / Manjaro / 其他发行版', '一行懒人安装命令', '自动识别 X11 / Wayland 与 FUSE2 环境'],
+  ['想一步开 SPlayer 超级模式', '一行 --bundle 命令 或 .tar.gz 整合包', '内含 SPlayer-Next + AI 插件 + 双应用图标'],
+]
+
+function CmdBox({ label, cmd, note }: { label: string; cmd: string; note?: string }) {
+  return (
+    <div className="cmd-box">
+      <div className="cmd-box-head">
+        <span>{label}</span>
+        {note && <small>{note}</small>}
+      </div>
+      <div className="cmd-box-row">
+        <code>{cmd}</code>
+        <CopyButton value={cmd}>复制</CopyButton>
+      </div>
+    </div>
+  )
+}
+
 export function Notice() {
+  const debInstallCmd = `sudo apt install ./WuxianLyric_v${linuxVersion}_amd64.deb`
+  const fedoraInstallCmd = `sudo dnf install ./WuxianLyric-${linuxVersion}-1.x86_64.rpm`
+  const suseInstallCmd = `sudo zypper install ./WuxianLyric-${linuxVersion}-1.x86_64.rpm`
+  const appImageFuseCmd = `APPIMAGE_EXTRACT_AND_RUN=1 ./WuxianLyric-v${linuxVersion}-x86_64.AppImage`
   return (
     <>
-      <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Android 权限用途、平台支持情况和社区消息。</PageTitle>
+      <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 跨平台实验性尝试 · Linux 正式发布 · Windows 可选实验版上线</h2>
-        <span className="release-tag">发布日期 2026-12-26 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} 新手友好大升级 · Linux 原生 DEB/RPM 与桌面 3 项热修合流</h2>
+        <span className="release-tag">发布日期 2026-12-27 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　这是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为首个正式版正式发布。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>Linux v{linuxVersion} 正式版全面适配 X11（含 i3wm / 平铺 WM 提示）、原生 Wayland（zwlr_layer_shell_v1 覆盖 KDE Plasma 6 / Hyprland / Sway / Niri）及 GNOME 友好兼容模式，并附带一行懒人安装命令自动选包建图标。</span></li>
-          <li><Monitor /><span>无论 Linux 正式版还是 Windows v{pcBetaVersion} 实验版，均提供「SPlayer-Next AI 整合包」与「单提词器」双形态，开箱支持三态同开、独立双语、120Hz 丝滑退场与严格播放器锁定（看视频不蹦歌词）。</span></li>
-          <li><MessageSquare /><span>欢迎大家多写反馈！新版软件主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速定位实机问题。</span></li>
+          <li><Terminal /><span>Linux v{linuxVersion} 零门槛升级：新增 Ubuntu / Debian / Mint 专用 .deb 与 Fedora / openSUSE 专用 .rpm 双击安装包（免 FUSE2）；一行懒人脚本新增 --bundle 全家桶一键装、无 libfuse2 自动兜底与 --uninstall 一键卸载。</span></li>
+          <li><Monitor /><span>Windows v{pcBetaVersion} 实验版与 Linux v{linuxVersion} 同步合流 3 项实机热修：启动无播放不弹空白黑条灵动岛、Windows 注册表 Run 开机自启同步防双开、v2 自选艺术字体库自动迁移并过滤工程符号字体。</span></li>
+          <li><MessageSquare /><span>欢迎大家多写反馈！新版主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速打磨每一个细节。</span></li>
           <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
         </ul>
         <div className="actions">
-          <a href="#/#linux" className="btn solid">前往 Linux 正式版<ArrowRight /></a>
-          <a href="#/beta" className="btn secondary"><FlaskConical />尝鲜 Windows v{pcBetaVersion} 实验版</a>
+          <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>
+          <a href="#/notice#linux-guide" className="btn secondary"><BookOpen />Linux 零基础安装说明</a>
+          <a href="#/beta" className="btn secondary"><FlaskConical />Windows v{pcBetaVersion} 实验版</a>
           <a href="#/community" className="btn secondary"><Sparkles />去乐友广场看看</a>
           <Feedback className="btn secondary">提交反馈</Feedback>
+        </div>
+      </section>
+
+      <section className="glass card linux linux-guide" id="linux-guide">
+        <h2><BookOpen />Linux 零基础安装与上手说明</h2>
+        <span className="release-tag">v{linuxVersion} · 没用过 Linux 终端也能 1 分钟装好 · 自动适配 X11 / 原生 Wayland / FUSE2</span>
+
+        <div className="guide-section">
+          <h3>5 秒选对安装方式</h3>
+          <div className="guide-table-wrap">
+            <table className="guide-table">
+              <thead>
+                <tr><th>你的系统 / 需求</th><th>推荐安装方式</th><th>特点说明</th></tr>
+              </thead>
+              <tbody>
+                {linuxChoiceRows.map(([sys, method, note]) => (
+                  <tr key={sys}><th scope="row">{sys}</th><td>{method}</td><td>{note}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="guide-grid">
+          <div className="guide-step">
+            <h3><span>1</span>一行懒人命令（推荐 · 全发行版）</h3>
+            <p>按 <code>Ctrl + Alt + T</code> 打开终端，复制下面任意一行命令，在终端右键「粘贴」（或按 <code>Ctrl + Shift + V</code>）回车即可自动校验 SHA-256 并创建图标。</p>
+            <CmdBox label="含 SPlayer AI 全家桶（推荐）" cmd={linuxInstallBundleCmd} note="一步开超级模式" />
+            <CmdBox label="仅安装无限歌词单提词器" cmd={linuxInstallCmd} note="自动选包 + 兜底 FUSE2" />
+            <CmdBox label="系统未装 curl？用 wget 替代" cmd={linuxInstallWgetCmd} />
+            <CmdBox label="一键卸载（默认保留配置）" cmd={linuxUninstallCmd} note="连配置一起删可加 --purge" />
+          </div>
+
+          <div className="guide-step">
+            <h3><span>2</span>双击 .deb / .rpm 安装（零终端）</h3>
+            <p>在下载中心下载对应安装包后，在文件管理器中直接双击用软件中心点「安装」即可，装完直接在应用菜单启动，<strong>不依赖 libfuse2</strong>。</p>
+            <CmdBox label="Ubuntu / Debian / Mint 终端备用" cmd={debInstallCmd} note="卸载：sudo apt remove wuxian-lyric" />
+            <CmdBox label="Fedora 终端备用" cmd={fedoraInstallCmd} note="卸载：sudo dnf remove wuxian-lyric" />
+            <CmdBox label="openSUSE 终端备用" cmd={suseInstallCmd} note="卸载：sudo zypper remove wuxian-lyric" />
+            <p className="guide-subnote">提示：若系统双击无反应，打开安装包所在文件夹右键「在此处打开终端」，粘贴上面对应发行版的一行备用命令回车即可。</p>
+          </div>
+
+          <div className="guide-step">
+            <h3><span>3</span>离线 SPlayer-Next AI 整合包（.tar.gz）</h3>
+            <p>内含 SPlayer-Next Linux + 通用/Wayland 双版无限歌词 AppImage 与两款 AI/桥接插件，离线即可完整部署。</p>
+            <ol className="guide-ol">
+              <li>在下载中心展开「SPlayer AI 离线整合包」，下载 <code>WuxianLyric_Linux_SPlayer_AI_v{linuxVersion}.tar.gz</code> 并右键解压。</li>
+              <li>进入解压后的文件夹，在终端运行 <code>./1-一键初始化并启动.sh</code>，脚本会自动写入插件、配置双应用菜单图标并启动。</li>
+              <li>后续遇到连接异常可运行 <code>./2-修复连接与插件.sh</code>；如需移除菜单图标可运行 <code>./3-移除应用菜单图标.sh</code>。</li>
+            </ol>
+            <p className="guide-subnote">安全提示：整合包默认保留 SPlayer-Next 的 Electron 沙箱安全保护；若在 Ubuntu 24.04 AppArmor 限制下遇到 SPlayer 无法启动，可按需使用 <code>WUXIAN_SPLAYER_NO_SANDBOX=1 splayer-next-wuxian</code>。</p>
+          </div>
+
+          <div className="guide-step">
+            <h3><span>4</span>单提词器 .AppImage（免安装单文件）</h3>
+            <p>适合习惯随下随用的进阶用户：通用版兼容全发行版与 X11 / GNOME，Wayland 增强版适配 KDE 6 / Hyprland / Sway / Niri。</p>
+            <ol className="guide-ol">
+              <li>下载后右键 <code>.AppImage</code> →「属性」→「权限」→ 勾选「允许作为程序执行」（或终端运行 <code>chmod +x WuxianLyric-*.AppImage</code>）。</li>
+              <li>双击即可启动；也可在软件「设置」页一键添加应用菜单与桌面图标。</li>
+            </ol>
+            <CmdBox label="Ubuntu 22.04/24.04 缺 libfuse2 兜底启动" cmd={appImageFuseCmd} note="方式 1 与方式 2 已自动兜底" />
+          </div>
+        </div>
+
+        <div className="guide-tips">
+          <div>
+            <strong>KDE Plasma 6 / Hyprland / Sway / Niri</strong>
+            <p>原生 Wayland <code>zwlr_layer_shell_v1</code> 透明点击穿透开箱即用，一键命令与 RPM 包自动启用，不抢前台窗口焦点。</p>
+          </div>
+          <div>
+            <strong>GNOME Wayland（Ubuntu 默认桌面）</strong>
+            <p>GNOME 暂不支持 wlr-layer-shell，软件会自动以兼容模式平稳运行；推荐使用传统桌面歌词 / 顶部灵动岛，或切回 Xorg 会话。</p>
+          </div>
+          <div>
+            <strong>X11 与 i3wm / bspwm 平铺 WM</strong>
+            <p>悬浮窗透明依赖 X11 合成器；如看到纯黑底框请运行 <code>picom -b</code>，软件「设置」页内置一键复制 i3 / picom 规则。</p>
+          </div>
+        </div>
+
+        <div className="actions">
+          <a href="#/#linux" className="btn solid">回到 Linux 下载卡<ArrowRight /></a>
+          <External href={repo + '/blob/main/docs/LINUX_INSTALL_GUIDE.md'} className="btn secondary">
+            查看完整 GitHub 安装指南<ArrowUpRight />
+          </External>
+          <Feedback className="btn secondary">遇到问题？提交反馈</Feedback>
         </div>
       </section>
       <section className="glass card permissions android" id="permissions">
@@ -203,7 +319,8 @@ const feedbackPlatforms = [
   'Android 手机版',
   'Windows 电脑版（独立安装包）',
   'Windows 电脑版（SPlayer 整合包）',
-  'Windows 电脑版（v3.0.0 实验版）',
+  'Windows 电脑版（v3.0.1 实验版）',
+  'Linux 电脑版（.deb / .rpm 安装包）',
   'Linux 电脑版（单提词器 AppImage）',
   'Linux 电脑版（SPlayer 整合包）',
   '官网 / 其他',
@@ -279,7 +396,7 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
               <label>使用平台
                 <select name="platform" defaultValue={
                   platform === 'linux'
-                    ? 'Linux 电脑版（单提词器 AppImage）'
+                    ? 'Linux 电脑版（.deb / .rpm 安装包）'
                     : platform === 'pc'
                       ? 'Windows 电脑版（独立安装包）'
                       : 'Android 手机版'

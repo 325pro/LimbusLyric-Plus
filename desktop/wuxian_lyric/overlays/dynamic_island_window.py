@@ -700,7 +700,6 @@ class DynamicIslandWindow(QWidget):
         new_track_key = frame.track.identity_key if frame.track is not None else ""
         new_key = (
             new_track_key,
-            frame.lyric_revision,
             frame.line_index,
             new_text,
             new_trans,

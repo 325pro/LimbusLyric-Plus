@@ -897,6 +897,156 @@ class TestLinuxOverlayAndSystem:
         finally:
             w.close()
 
+    def test_linux_fuse2_appimage_exec_fallback_and_system_opt_package(
+        self, isolated_env: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from wuxian_lyric.platform import linux_system
+        from wuxian_lyric.platform.linux_system import _has_fuse2_runtime
+
+        # 1. P2-3: _has_fuse2_runtime() requires char device (S_ISCHR) + R_OK|W_OK + libfuse.so.2
+        fake_dev = tmp_path / "dev_fuse"
+        fake_lib = tmp_path / "libfuse.so.2"
+        chr_stat = lambda _p: SimpleNamespace(st_mode=stat.S_IFCHR | 0o666)
+        reg_stat = lambda _p: SimpleNamespace(st_mode=stat.S_IFREG | 0o666)
+        rw_access = lambda _p, mode: mode == (os.R_OK | os.W_OK)
+
+        # Missing device -> False
+        assert _has_fuse2_runtime(fuse_device=fake_dev, lib_paths=(fake_lib,), ldconfig_runner=lambda: "") is False
+
+        # Existing regular file (not a character device) -> False even when libfuse.so.2 exists
+        fake_dev.write_bytes(b"")
+        fake_lib.write_bytes(b"ELF")
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "libfuse.so.2",
+            )
+            is False
+        )
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                stat_fn=reg_stat,
+                access_fn=rw_access,
+            )
+            is False
+        )
+
+        # Char device WITHOUT read/write permissions -> False even when libfuse.so.2 exists
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                stat_fn=chr_stat,
+                access_fn=lambda _p, _m: False,
+            )
+            is False
+        )
+
+        # Char device WITH read/write permissions: False without lib, True via ldconfig or lib_paths
+        fake_lib.unlink()
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=chr_stat,
+                access_fn=rw_access,
+            )
+            is False
+        )
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "\tlibfuse.so.2 (libc6,x86-64) => /usr/lib/libfuse.so.2\n",
+                stat_fn=chr_stat,
+                access_fn=rw_access,
+            )
+            is True
+        )
+        fake_lib.write_bytes(b"ELF")
+        assert (
+            _has_fuse2_runtime(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=chr_stat,
+                access_fn=rw_access,
+            )
+            is True
+        )
+
+        # 2. APPIMAGE without FUSE2 -> env APPIMAGE_EXTRACT_AND_RUN=1 <appimage>; with FUSE2 -> direct path
+        fake_appimage = tmp_path / "WuxianLyric-v3.0.1-x86_64.AppImage"
+        fake_appimage.write_bytes(b"ELF")
+        monkeypatch.setenv("APPIMAGE", str(fake_appimage))
+
+        sys_int = LinuxSystemIntegration(layer_shell_loaded=False)
+        monkeypatch.setattr(linux_system, "_has_fuse2_runtime", lambda: False)
+        exec_no_fuse, workdir_no_fuse = sys_int._resolve_exec_line()
+        assert exec_no_fuse == f"env APPIMAGE_EXTRACT_AND_RUN=1 {linux_system._quote_desktop_exec_arg(str(fake_appimage))}"
+        assert workdir_no_fuse == ""
+        entry_no_fuse = sys_int._build_desktop_entry()
+        assert f"Exec={exec_no_fuse}\n" in entry_no_fuse
+
+        monkeypatch.setattr(linux_system, "_has_fuse2_runtime", lambda: True)
+        exec_with_fuse, workdir_with_fuse = sys_int._resolve_exec_line()
+        assert exec_with_fuse == linux_system._quote_desktop_exec_arg(str(fake_appimage))
+        assert "APPIMAGE_EXTRACT_AND_RUN" not in exec_with_fuse
+        assert workdir_with_fuse == ""
+
+        # Explicit executable_path MUST remain untouched even when FUSE2 is missing
+        monkeypatch.setattr(linux_system, "_has_fuse2_runtime", lambda: False)
+        exec_explicit, _ = sys_int._resolve_exec_line("/custom/WuxianLyric.AppImage")
+        assert exec_explicit == "/custom/WuxianLyric.AppImage"
+
+        # 3. P0-01: Frozen /opt/wuxian-lyric/ system package (.deb/.rpm) MUST prioritize /usr/bin/wuxian-lyric
+        #    even when an unrelated APPIMAGE env var is inherited from the parent environment!
+        monkeypatch.setenv("APPIMAGE", "/tmp/other.AppImage")
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", "/opt/wuxian-lyric/wuxian-lyric")
+
+        orig_is_file = Path.is_file
+        orig_access = os.access
+        sys_desktop_present = {"val": False}
+        wrapper_present = {"val": True}
+
+        def _fake_is_file(self_p: Path) -> bool:
+            if self_p == linux_system._SYSTEM_WRAPPER_BIN:
+                return wrapper_present["val"]
+            if self_p == linux_system._SYSTEM_APPLICATIONS_DESKTOP:
+                return sys_desktop_present["val"]
+            return orig_is_file(self_p)
+
+        def _fake_access(path: Any, mode: int) -> bool:
+            if str(path) == str(linux_system._SYSTEM_WRAPPER_BIN):
+                return wrapper_present["val"]
+            return orig_access(path, mode)
+
+        monkeypatch.setattr(Path, "is_file", _fake_is_file)
+        monkeypatch.setattr(os, "access", _fake_access)
+
+        exec_opt, workdir_opt = sys_int._resolve_exec_line()
+        assert exec_opt == "/usr/bin/wuxian-lyric"
+        assert "/tmp/other.AppImage" not in exec_opt
+        assert workdir_opt == ""
+        assert "Exec=/usr/bin/wuxian-lyric\n" in sys_int._build_desktop_entry()
+
+        # Even if /usr/bin/wuxian-lyric is missing, /opt/wuxian-lyric MUST NEVER fall back to inherited APPIMAGE!
+        wrapper_present["val"] = False
+        exec_opt_nowrap, _ = sys_int._resolve_exec_line()
+        assert exec_opt_nowrap == "/opt/wuxian-lyric/wuxian-lyric"
+        assert "/tmp/other.AppImage" not in exec_opt_nowrap
+
+        assert sys_int.is_desktop_shortcut_installed() is False
+        sys_desktop_present["val"] = True
+        assert sys_int.is_desktop_shortcut_installed() is True
+
 
 # ===========================================================================
 # 3. windows_overlay.py & windows_system.py
@@ -1748,3 +1898,170 @@ class TestQtCompatPluginsAndUpdater:
         assert "generate-linux-manifest:" in wf_text
         assert "build-linux-wayland-appimage" in wf_text.split("release:", 1)[1]
         assert "generate-linux-manifest" in wf_text.split("release:", 1)[1]
+
+    def test_p0_01_system_opt_blocks_appimage_and_p2_3_fuse2_char_rw_checks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from wuxian_lyric.platform.linux_system import _has_fuse2_runtime as sys_has_fuse2
+        from wuxian_lyric.updater import app_updater as upd_mod
+        from wuxian_lyric.updater.app_updater import _has_linux_fuse2_runtime as upd_has_fuse2
+
+        # 1. P0-01: When running frozen under /opt/wuxian-lyric/ with an inherited APPIMAGE=/tmp/other.AppImage,
+        #    AppUpdater._apply_linux_update() and cleanup_successful_update_backups() MUST NEVER replace
+        #    or delete the external AppImage or its .prev.* backups!
+        ext_dir = tmp_path / "external_appimage"
+        ext_dir.mkdir()
+        other_appimage = ext_dir / "other.AppImage"
+        other_appimage.write_bytes(b"UNRELATED_EXTERNAL_APPIMAGE")
+        other_backup = ext_dir / "other.AppImage.prev.1700000001"
+        other_backup.write_bytes(b"UNRELATED_EXTERNAL_BACKUP")
+
+        updates_dir = tmp_path / "updates"
+        updates_dir.mkdir()
+        artifact = updates_dir / "WuxianLyric-3.1.0.AppImage"
+        artifact_bytes = b"VERIFIED_NEW_WUXIAN_APPIMAGE"
+        artifact.write_bytes(artifact_bytes)
+        candidate = UpdateCandidate(
+            version="3.1.0",
+            name="WuxianLyric v3.1.0",
+            body="Release",
+            download_url="https://aiwuxian.cc/app/WuxianLyric-3.1.0.AppImage",
+            sha256=hashlib.sha256(artifact_bytes).hexdigest(),
+            size=len(artifact_bytes),
+            html_url="https://aiwuxian.cc/app/",
+            filename=artifact.name,
+        )
+
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", "/opt/wuxian-lyric/wuxian-lyric")
+        monkeypatch.setenv("APPIMAGE", str(other_appimage))
+        monkeypatch.setattr(upd_mod, "_open_containing_folder", lambda _p: True)
+
+        updater = AppUpdater(updates_dir=updates_dir, current_version="3.0.1")
+        monkeypatch.setattr(
+            updater,
+            "_atomic_replace_appimage",
+            MagicMock(side_effect=AssertionError("MUST NOT replace external AppImage under /opt/wuxian-lyric!")),
+        )
+
+        ok, msg = updater._apply_linux_update(artifact, candidate)
+        assert ok is True
+        assert ".deb" in msg or "系统安装包" in msg
+        assert other_appimage.is_file() and other_appimage.read_bytes() == b"UNRELATED_EXTERNAL_APPIMAGE"
+        assert other_backup.is_file() and other_backup.read_bytes() == b"UNRELATED_EXTERNAL_BACKUP"
+        assert list(ext_dir.glob("other.AppImage.prev.*")) == [other_backup]
+
+        # cleanup_successful_update_backups() MUST return 0 and preserve external backups (both via env & explicit arg)
+        assert updater.cleanup_successful_update_backups() == 0
+        assert updater.cleanup_successful_update_backups(appimage_path=other_appimage) == 0
+        assert other_appimage.is_file() and other_appimage.read_bytes() == b"UNRELATED_EXTERNAL_APPIMAGE"
+        assert other_backup.is_file() and other_backup.read_bytes() == b"UNRELATED_EXTERNAL_BACKUP"
+
+        # 2. P2-3: Both linux_system._has_fuse2_runtime() and app_updater._has_linux_fuse2_runtime()
+        #    MUST return False when /dev/fuse is missing, not a char device, or lacks R+W permission!
+        fake_dev = tmp_path / "dev_fuse"
+        fake_lib = tmp_path / "libfuse.so.2"
+        fake_lib.write_bytes(b"ELF")
+
+        chr_stat = lambda _p: SimpleNamespace(st_mode=stat.S_IFCHR | 0o666)
+        reg_stat = lambda _p: SimpleNamespace(st_mode=stat.S_IFREG | 0o666)
+        rw_ok = lambda _p, mode: mode == (os.R_OK | os.W_OK)
+        no_rw = lambda _p, _mode: False
+
+        # Missing device -> False on both
+        assert sys_has_fuse2(fuse_device=fake_dev, lib_paths=(fake_lib,), ldconfig_runner=lambda: "") is False
+        assert upd_has_fuse2(fuse_dev=fake_dev, lib_paths=(fake_lib,), check_ldconfig=False) is False
+
+        # Existing regular file (not a character device) -> False on both
+        fake_dev.write_bytes(b"not-a-char-dev")
+        assert sys_has_fuse2(fuse_device=fake_dev, lib_paths=(fake_lib,), ldconfig_runner=lambda: "") is False
+        assert upd_has_fuse2(fuse_dev=fake_dev, lib_paths=(fake_lib,), check_ldconfig=False) is False
+        assert (
+            sys_has_fuse2(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=reg_stat,
+                access_fn=rw_ok,
+            )
+            is False
+        )
+        assert (
+            upd_has_fuse2(
+                fuse_dev=fake_dev,
+                lib_paths=(fake_lib,),
+                check_ldconfig=False,
+                stat_fn=reg_stat,
+                access_fn=rw_ok,
+            )
+            is False
+        )
+
+        # Character device WITHOUT R+W permission -> False on both
+        assert (
+            sys_has_fuse2(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=chr_stat,
+                access_fn=no_rw,
+            )
+            is False
+        )
+        assert (
+            upd_has_fuse2(
+                fuse_dev=fake_dev,
+                lib_paths=(fake_lib,),
+                check_ldconfig=False,
+                stat_fn=chr_stat,
+                access_fn=no_rw,
+            )
+            is False
+        )
+
+        # Character device WITH R+W permission + libfuse.so.2 -> True on both
+        assert (
+            sys_has_fuse2(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=chr_stat,
+                access_fn=rw_ok,
+            )
+            is True
+        )
+        assert (
+            upd_has_fuse2(
+                fuse_dev=fake_dev,
+                lib_paths=(fake_lib,),
+                check_ldconfig=False,
+                stat_fn=chr_stat,
+                access_fn=rw_ok,
+            )
+            is True
+        )
+
+        # Character device WITH R+W permission but missing libfuse.so.2 -> False on both
+        fake_lib.unlink()
+        assert (
+            sys_has_fuse2(
+                fuse_device=fake_dev,
+                lib_paths=(fake_lib,),
+                ldconfig_runner=lambda: "",
+                stat_fn=chr_stat,
+                access_fn=rw_ok,
+            )
+            is False
+        )
+        assert (
+            upd_has_fuse2(
+                fuse_dev=fake_dev,
+                lib_paths=(fake_lib,),
+                check_ldconfig=False,
+                stat_fn=chr_stat,
+                access_fn=rw_ok,
+            )
+            is False
+        )

@@ -1,13 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowRight, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp, Code2, CupSoda,
+  ArrowDown, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Check, ChevronDown, CircleHelp, Code2, CupSoda,
   Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor,
   CirclePlay, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
 import PreviewStage from './PreviewStage'
 import {
-  linuxInstallCmd, linuxPackages, linuxVersion, official, pcBetaVersion, pcPackages, pcVersion,
+  linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
+  official, pcBetaVersion, pcPackages, pcVersion,
   repo, type AndroidInfo, type Platform, type Stats,
 } from './data'
 
@@ -291,6 +292,64 @@ function PlatformHead({ kind, version, suggested }: { kind: Platform; version: s
   )
 }
 
+function LinuxCard({ suggested }: { suggested: boolean }) {
+  const [installKind, setInstallKind] = useState<'bundle' | 'standalone'>('bundle')
+  const activeCmd = installKind === 'bundle' ? linuxInstallBundleCmd : linuxInstallCmd
+  return (
+    <article className="glass card platform linux" id="linux">
+      <PlatformHead kind="linux" version={linuxVersion} suggested={suggested} />
+      <div className="edition linux-lazy-edition">
+        <h4>一行懒人安装命令 <span className="pill">最省心</span></h4>
+        <div className="lazy-tabs" role="tablist" aria-label="选择 Linux 一行安装模式">
+          <button type="button" role="tab" aria-selected={installKind === 'bundle'}
+            onClick={() => setInstallKind('bundle')}>含 SPlayer AI 全家桶 · 推荐</button>
+          <button type="button" role="tab" aria-selected={installKind === 'standalone'}
+            onClick={() => setInstallKind('standalone')}>仅安装无限歌词</button>
+        </div>
+        <div className="lazy-cmd">
+          <div className="lazy-cmd-row">
+            <code>{activeCmd}</code>
+            <CopyButton value={activeCmd}>复制</CopyButton>
+          </div>
+          <p className="lazy-hint">
+            自动选 X11/Wayland 版、无 <code>libfuse2</code> 自动兜底并创建菜单图标 · 需要卸载或 <code>wget</code>？
+            <a className="text-link inline-link" href="#/notice#linux-guide">看下方说明</a>
+          </p>
+        </div>
+      </div>
+      <div className="edition">
+        <h4>原生双击安装包 <span className="pill">免终端</span></h4>
+        <p>像 Windows 一样双击即可安装，无需 FUSE2 且自动建图标；RPM 版额外内置原生 Wayland 穿透支持。</p>
+        <PackageButton primary file={linuxPackages.deb}>Ubuntu / Debian / Mint · DEB</PackageButton>
+        <PackageButton file={linuxPackages.rpm}>Fedora / openSUSE · RPM</PackageButton>
+      </div>
+      <details className="modes linux-more">
+        <summary>
+          <Download />
+          <span>SPlayer AI 离线整合包 (.tar.gz) · 通用 / Wayland AppImage（全发行版）</span>
+          <ChevronDown />
+        </summary>
+        <div className="linux-more-body">
+          <PackageButton primary file={linuxPackages.bundle}>SPlayer-Next AI 离线整合包 · TAR.GZ</PackageButton>
+          <PackageButton file={linuxPackages.universal}>通用单提词器（X11 / GNOME）· AppImage</PackageButton>
+          <PackageButton file={linuxPackages.wayland}>原生 Wayland 增强版（KDE 6 / Hyprland）· AppImage</PackageButton>
+          <div className="linux-more-uninstall">
+            <span>一键卸载（默认保留用户配置）：</span>
+            <div className="lazy-cmd-row">
+              <code>{linuxUninstallCmd}</code>
+              <CopyButton value={linuxUninstallCmd}>复制</CopyButton>
+            </div>
+          </div>
+        </div>
+      </details>
+      <div className="quick-start linux-quick-start">
+        <ol>{['复制命令或双击 DEB/RPM', '按需选全家桶或单提词器', '点应用菜单图标开听'].map(step => <li key={step}>{step}</li>)}</ol>
+        <a className="text-link" href="#/notice#linux-guide"><BookOpen />查看 Linux 零基础安装与排障说明<ArrowUpRight /></a>
+      </div>
+    </article>
+  )
+}
+
 function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
   return (
     <section aria-labelledby="downloads">
@@ -324,30 +383,7 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
             </div>
           </div>
         </article>
-        <article className="glass card platform linux" id="linux">
-          <PlatformHead kind="linux" version={linuxVersion} suggested={platform === 'linux'} />
-          <div className="edition">
-            <h4>Linux SPlayer-Next AI 整合包 <span className="pill">推荐</span></h4>
-            <p>内含 SPlayer-Next Linux + 无限歌词通用 / Wayland 双版 AppImage 与两款插件，解压运行 <code>./1-一键初始化并启动.sh</code> 即可开启超级模式。</p>
-            <PackageButton primary file={linuxPackages.bundle}>下载整合包 · TAR.GZ</PackageButton>
-          </div>
-          <div className="edition">
-            <h4>Linux 单提词器 AppImage</h4>
-            <p>兼容 MPRIS2 播放器，自动屏蔽视频误弹；通用版适配 X11 / i3wm / GNOME 与全发行版，Wayland 版原生支持 KDE 6 / Hyprland / Sway / Niri。</p>
-            <PackageButton file={linuxPackages.universal}>通用版 · AppImage</PackageButton>
-            <PackageButton file={linuxPackages.wayland}>原生 Wayland 版 · AppImage</PackageButton>
-          </div>
-          <div className="lazy-cmd">
-            <div className="lazy-cmd-head">
-              <span><Terminal />一行懒人安装命令</span>
-              <small>自动识别桌面选包并创建图标</small>
-            </div>
-            <div className="lazy-cmd-row">
-              <code>{linuxInstallCmd}</code>
-              <CopyButton value={linuxInstallCmd}>复制</CopyButton>
-            </div>
-          </div>
-        </article>
+        <LinuxCard suggested={platform === 'linux'} />
         <article className="glass card platform android" id="android">
           <PlatformHead kind="android" version={android.version} suggested={platform === 'android'} />
           <div className="edition">

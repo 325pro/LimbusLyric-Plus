@@ -12,9 +12,11 @@ import os
 import platform
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -33,6 +35,69 @@ from .linux_overlay import (
 )
 
 _DESKTOP_FILENAME = "wuxianlyric.desktop"
+_SYSTEM_OPT_PREFIX = "/opt/wuxian-lyric/"
+_SYSTEM_WRAPPER_BIN = Path("/usr/bin/wuxian-lyric")
+_SYSTEM_APPLICATIONS_DESKTOP = Path("/usr/share/applications") / _DESKTOP_FILENAME
+_FUSE2_LIB_PATHS: tuple[Path, ...] = (
+    Path("/usr/lib/x86_64-linux-gnu/libfuse.so.2"),
+    Path("/usr/lib/aarch64-linux-gnu/libfuse.so.2"),
+    Path("/usr/lib64/libfuse.so.2"),
+    Path("/usr/lib/libfuse.so.2"),
+    Path("/lib/x86_64-linux-gnu/libfuse.so.2"),
+    Path("/lib64/libfuse.so.2"),
+    Path("/lib/libfuse.so.2"),
+)
+
+
+def _has_fuse2_runtime(
+    *,
+    fuse_device: Path = Path("/dev/fuse"),
+    lib_paths: tuple[Path, ...] = _FUSE2_LIB_PATHS,
+    ldconfig_runner: Callable[[], str] | None = None,
+    stat_fn: Callable[[Any], Any] | None = None,
+    access_fn: Callable[[Any, int], bool] | None = None,
+) -> bool:
+    """Return True if Linux FUSE2 device (`/dev/fuse`) is a readable/writable char device and `libfuse.so.2` exists."""
+    do_stat = os.stat if stat_fn is None else stat_fn
+    do_access = os.access if access_fn is None else access_fn
+    try:
+        st = do_stat(fuse_device)
+        if not stat.S_ISCHR(st.st_mode):
+            return False
+        if not do_access(fuse_device, os.R_OK | os.W_OK):
+            return False
+    except OSError:
+        return False
+
+    for candidate in lib_paths:
+        try:
+            if candidate.is_file():
+                return True
+        except OSError:
+            continue
+
+    try:
+        if ldconfig_runner is not None:
+            out = str(ldconfig_runner() or "")
+        else:
+            ldconfig_bin = shutil.which("ldconfig") or (
+                "/sbin/ldconfig" if Path("/sbin/ldconfig").is_file() else ""
+            )
+            if not ldconfig_bin:
+                return False
+            proc = subprocess.run(
+                [ldconfig_bin, "-p"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return False
+            out = proc.stdout.decode("utf-8", errors="ignore")
+        return "libfuse.so.2" in out
+    except Exception:
+        return False
 _SAFE_URL_SCHEMES = frozenset(
     {
         "http",
@@ -317,14 +382,63 @@ class LinuxSystemIntegration(SystemIntegration):
             return os.path.abspath(found) if not os.path.isabs(found) else found
         return ""
 
+    def _is_system_opt_install(self) -> bool:
+        """Return True when running as a frozen `.deb`/`.rpm` system install under `/opt/wuxian-lyric/`."""
+        if not getattr(sys, "frozen", False):
+            return False
+        raw_exe = str(sys.executable or "").strip()
+        if raw_exe:
+            norm_raw = os.path.normpath(raw_exe).replace("\\", "/")
+            if norm_raw == "/opt/wuxian-lyric" or norm_raw.startswith(_SYSTEM_OPT_PREFIX):
+                return True
+        try:
+            resolved = str(Path(sys.executable).resolve()).replace("\\", "/")
+            return resolved == "/opt/wuxian-lyric" or resolved.startswith(_SYSTEM_OPT_PREFIX)
+        except OSError:
+            return False
+
+    def _system_wrapper_bin(self) -> Path:
+        return _SYSTEM_WRAPPER_BIN
+
+    def _system_applications_desktop_file(self) -> Path:
+        return _SYSTEM_APPLICATIONS_DESKTOP
+
     def _resolve_exec_line(self, executable_path: str | None = None) -> tuple[str, str]:
         """Return `(exec_line, optional_working_dir)` for FreeDesktop `.desktop` entries."""
         if executable_path and str(executable_path).strip():
             return _quote_desktop_exec_arg(str(executable_path).strip()), ""
+
+        # P0-01: System .deb/.rpm installs under /opt/wuxian-lyric/ take precedence over any
+        # inherited APPIMAGE environment variable so shortcuts never point to an external AppImage.
+        if self._is_system_opt_install():
+            wrapper = self._system_wrapper_bin()
+            try:
+                if wrapper.is_file() and os.access(str(wrapper), os.X_OK):
+                    wrapper_str = (
+                        wrapper.as_posix()
+                        if wrapper == _SYSTEM_WRAPPER_BIN
+                        else str(wrapper)
+                    )
+                    return _quote_desktop_exec_arg(wrapper_str), ""
+            except OSError:
+                pass
+            raw_exe = str(sys.executable or "").strip()
+            norm_raw = os.path.normpath(raw_exe).replace("\\", "/") if raw_exe else ""
+            if norm_raw.startswith(_SYSTEM_OPT_PREFIX):
+                return _quote_desktop_exec_arg(norm_raw), ""
+            return _quote_desktop_exec_arg(str(Path(sys.executable).resolve())), ""
+
         appimage = (os.environ.get("APPIMAGE") or "").strip()
         if appimage:
             abs_ai = os.path.abspath(appimage) if not os.path.isabs(appimage) else appimage
-            return _quote_desktop_exec_arg(abs_ai), ""
+            quoted_ai = _quote_desktop_exec_arg(abs_ai)
+            try:
+                is_real_file = Path(abs_ai).is_file()
+            except OSError:
+                is_real_file = False
+            if is_real_file and not _has_fuse2_runtime():
+                return f"env APPIMAGE_EXTRACT_AND_RUN=1 {quoted_ai}", ""
+            return quoted_ai, ""
         if getattr(sys, "frozen", False):
             return _quote_desktop_exec_arg(str(Path(sys.executable).resolve())), ""
 
@@ -369,7 +483,14 @@ class LinuxSystemIntegration(SystemIntegration):
         return Path(xdg_cfg) / "autostart" / _DESKTOP_FILENAME
 
     def is_desktop_shortcut_installed(self) -> bool:
-        return self._applications_desktop_file().is_file()
+        if self._applications_desktop_file().is_file():
+            return True
+        if self._is_system_opt_install():
+            try:
+                return self._system_applications_desktop_file().is_file()
+            except OSError:
+                return False
+        return False
 
     def install_desktop_shortcut(self, executable_path: str | None = None) -> tuple[bool, str]:
         try:

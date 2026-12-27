@@ -1772,6 +1772,281 @@ class TestOffscreenOverlays:
             isl.set_overlay_visible(False)
             isl.close()
 
+    def test_slice151_end_of_song_last_line_no_replay(
+        self, qapp, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+        from PySide6.QtCore import QRectF
+        from wuxian_lyric.core import splayer_bridge as sp_mod
+        from wuxian_lyric.core.splayer_bridge import SPlayerBridge
+        from wuxian_lyric.models import ParsedLyric
+
+        helper = _StubOverlayHelper()
+        tp = TeleprompterWindow(window_helper=helper)
+        isl = DynamicIslandWindow(overlay_helper=helper)
+
+        song_a = TrackInfo(title="EndSong", artist="Mili", duration_ms=180_000, track_id="end-a")
+        song_b = TrackInfo(title="NextSong", artist="Mili", duration_ms=190_000, track_id="end-b")
+        mid_line = LyricLine(start_ms=80_000, end_ms=85_000, text="中段测试歌词行", translation="Mid-song lyric")
+        last_line = LyricLine(start_ms=170_000, end_ms=176_000, text="曲末最后一句歌词", translation="Final line of song")
+        song_b_line0 = LyricLine(start_ms=1_000, end_ms=5_000, text="下一首新歌开篇", translation="Next track opening")
+
+        def _mk(
+            mode: str,
+            track: TrackInfo,
+            line_idx: int,
+            cur: LyricLine | None,
+            nxt: LyricLine | None,
+            pos_ms: int,
+            *,
+            rev: int = 1,
+            playing: bool = True,
+            paused_hidden: bool = False,
+            seek_detected: bool = False,
+            words: tuple[LyricWord, ...] = (),
+            bmode: str = "bilingual",
+        ) -> ActiveLyricFrame:
+            prim = cur.text if cur is not None else ""
+            sec = (cur.translation if (cur is not None and bmode == "bilingual") else "")
+            return ActiveLyricFrame(
+                mode=mode,
+                track=track,
+                position_ms=pos_ms,
+                lyric_position_ms=pos_ms,
+                is_playing=playing,
+                paused_hidden=paused_hidden,
+                line_index=line_idx,
+                current_line=cur,
+                next_line=nxt,
+                primary_text=prim,
+                secondary_text=sec,
+                words=words,
+                word_progress=0.5,
+                bilingual_mode=bmode,
+                climax_energy=0.0,
+                cover_bytes=b"",
+                lyric_revision=rev,
+                seek_detected=seek_detected,
+            )
+
+        try:
+            tp.set_overlay_visible(True)
+            tp.setGeometry(0, 0, 1280, 720)
+            tp.resize(1280, 720)
+            tp.apply_config(
+                {
+                    "art_style": "classic_bus",
+                    "bilingual_mode": "bilingual",
+                    "entrance_style": "fade",
+                    "exit_style": "fade",
+                    "fade_ms": 800,
+                    "min_stay_ms": 1200,
+                }
+            )
+            isl.apply_config({"bilingual_mode": "bilingual", "karaoke_sweep": True})
+            isl.set_overlay_visible(True)
+
+            # 1. Same-song lyric_revision increment MUST NOT replay Teleprompter entrance or DynamicIsland transition!
+            tp.update_frame(_mk("teleprompter", song_a, 9, last_line, None, 171_000, rev=1))
+            isl.update_frame(_mk("dynamic_island", song_a, 9, last_line, None, 171_000, rev=1))
+            qapp.processEvents()
+            assert len(tp._entries) == 1
+            orig_entry_id = tp._entries[0].entry_id
+            isl.trans_active = False
+            isl.age = 2.5
+
+            wbw_words = (
+                LyricWord(170_000, 171_000, "曲末"),
+                LyricWord(171_000, 173_000, "最后"),
+                LyricWord(173_000, 176_000, "一句歌词"),
+            )
+            tp.update_frame(_mk("teleprompter", song_a, 9, last_line, None, 171_500, rev=2, words=wbw_words))
+            isl.update_frame(_mk("dynamic_island", song_a, 9, last_line, None, 171_500, rev=2, words=wbw_words))
+            qapp.processEvents()
+            assert len(tp._entries) == 1
+            assert tp._entries[0].entry_id == orig_entry_id
+            assert tp._entries[0].fade_at_ms is None
+            assert tp._entries[0].words == wbw_words
+            assert tp._entries[0].block.has_word_timings is True
+            assert isl.trans_active is False
+            assert isl.age >= 2.5
+
+            # P1-03: Same-song revision_changed switching from WBW -> plain LRC (words=()) refreshes
+            #        line_start_ms / line_interval_ms and clears stale word timings IN PLACE (no re-layout / replay)!
+            resynced_last = LyricLine(start_ms=170_200, end_ms=176_800, text="曲末最后一句歌词", translation="Final line of song")
+            orig_born_ms = tp._entries[0].born_ms
+            orig_box = QRectF(tp._entries[0].block.box)
+            tp.update_frame(_mk("teleprompter", song_a, 9, resynced_last, None, 171_800, rev=3, words=()))
+            assert len(tp._entries) == 1
+            act_plain = tp._entries[0]
+            assert act_plain.entry_id == orig_entry_id
+            assert act_plain.born_ms == orig_born_ms
+            assert act_plain.block.box == orig_box
+            assert act_plain.line_start_ms == 170_200.0
+            assert act_plain.line_interval_ms == 6_600.0
+            assert act_plain.words == ()
+            assert act_plain.block.has_word_timings is False
+            assert act_plain.block.word_base_ms == -1.0
+            assert all(g.word_start_ms is None and g.word_end_ms is None for g in act_plain.block.glyphs)
+
+            # 2a. End-of-song graceful_fade_out (pause_hide_seconds=0) + mid-fade residual frame MUST NOT spawn 2nd entry!
+            tp.update_frame(_mk("teleprompter", song_a, 9, last_line, None, 176_500, rev=3, playing=False, paused_hidden=True))
+            assert len(tp._entries) == 1 and tp._entries[0].fade_at_ms is not None
+            tp.update_frame(_mk("teleprompter", song_a, 9, last_line, None, 176_500, rev=3, playing=True, paused_hidden=False))
+            assert len(tp._entries) == 1
+            assert tp._entries[0].entry_id == orig_entry_id
+            assert tp._entries[0].fade_at_ms is not None
+
+            # 2b. After fade completes (_entries empty & hidden), residual end-of-song frame + set_overlay_visible(True)
+            #     MUST NOT re-render the last line!
+            tp._entries[0].fade_at_ms = tp._now_ms() - (tp._entries[0].block.exit_ms + 50.0)
+            tp._on_anim_tick()
+            qapp.processEvents()
+            assert tp._entries == [] and not tp.isVisible()
+
+            tp.set_overlay_visible(True)
+            tp.update_frame(_mk("teleprompter", song_a, 9, last_line, None, 179_000, rev=3, playing=True, paused_hidden=False))
+            assert tp._entries == []
+            tp.set_overlay_visible(True)
+            assert tp._entries == []
+
+            # P1-02 (a): Pause & resume INSIDE final 1500ms while still actively singing (< end_ms - 150 & < dur - 300)
+            #            MUST recover cleanly (with progress reveal), whereas residual past end_ms stays suppressed!
+            late_track = TrackInfo(title="LateSing", artist="Mili", duration_ms=180_000, track_id="late-1")
+            late_last = LyricLine(start_ms=176_000, end_ms=179_500, text="尾声依然在唱最后一句")
+            tp.update_frame(_mk("teleprompter", late_track, 8, late_last, None, 178_800, rev=1, bmode="original"))
+            assert tp._active_entry() is not None
+            # User pauses at 178_800 (only 1200ms before track end, yet 700ms before line end_ms!)
+            tp.update_frame(_mk("teleprompter", late_track, 8, late_last, None, 178_800, rev=1, playing=False, paused_hidden=True, bmode="original"))
+            assert tp._active_entry() is None
+            # User resumes playing at 178_850 -> MUST resume cleanly without retyping from glyph 0!
+            tp.set_overlay_visible(True)
+            tp.update_frame(_mk("teleprompter", late_track, 8, late_last, None, 178_850, rev=1, playing=True, paused_hidden=False, bmode="original"))
+            late_resumed = tp._active_entry()
+            assert late_resumed is not None and late_resumed.block.primary_text == late_last.text
+            assert late_resumed.max_reveal_ms >= 2800.0
+            assert len(tp._entries) == 1  # retiring duplicate cleaned up!
+
+            # Once singing finishes (>= end_ms), pause + residual frame MUST be suppressed!
+            tp.update_frame(_mk("teleprompter", late_track, 8, late_last, None, 179_600, rev=1, playing=False, paused_hidden=True, bmode="original"))
+            tp._entries[0].fade_at_ms = tp._now_ms() - (tp._entries[0].block.exit_ms + 50.0)
+            tp._on_anim_tick()
+            qapp.processEvents()
+            assert tp._entries == []
+            tp.set_overlay_visible(True)
+            tp.update_frame(_mk("teleprompter", late_track, 8, late_last, None, 179_650, rev=1, playing=True, paused_hidden=False, bmode="original"))
+            assert tp._entries == []
+
+            # P1-02 (b): Transient empty-lyric frame mid-singing of final line MUST NOT permanently block recovery!
+            flash_track = TrackInfo(title="FlashEmpty", artist="Mili", duration_ms=180_000, track_id="flash-1")
+            flash_last = LyricLine(start_ms=170_000, end_ms=176_000, text="闪过空帧后仍正常恢复")
+            tp.update_frame(_mk("teleprompter", flash_track, 7, flash_last, None, 172_000, rev=1, bmode="original"))
+            assert tp._active_entry() is not None
+            # Transient empty frame while still playing at 172_050 (< end_ms - 150)
+            tp.update_frame(_mk("teleprompter", flash_track, -1, None, None, 172_050, rev=1, playing=True, bmode="original"))
+            # Immediately recovers on next frame at 172_100 -> MUST display along current progress!
+            tp.update_frame(_mk("teleprompter", flash_track, 7, flash_last, None, 172_100, rev=1, playing=True, bmode="original"))
+            flash_rec = tp._active_entry()
+            assert flash_rec is not None and flash_rec.block.primary_text == flash_last.text
+            assert flash_rec.max_reveal_ms >= 2000.0
+            assert len(tp._entries) == 1
+
+            # 2c. Plain LRC last line without end_ms or duration_ms:
+            #     empty frame during pause MUST NOT set permanent finished flag!
+            #     Non-playing stalled residual is suppressed, while resuming playback (is_playing=True)
+            #     at the SAME or later timestamp MUST render and recover cleanly!
+            tp.clear_lyrics()
+            no_dur_track = TrackInfo(title="NoDur", artist="Mili", duration_ms=0, track_id="nodur-1")
+            no_end_last = LyricLine(start_ms=90_000, end_ms=0, text="无时长尾句")
+            tp.update_frame(_mk("teleprompter", no_dur_track, 4, no_end_last, None, 90_500, rev=1, bmode="original"))
+            assert len(tp._entries) == 1
+            no_dur_id = tp._entries[0].entry_id
+            # Empty lyric frame arrives during pause (playing=False, no end_ms/duration_ms proof)
+            tp.update_frame(_mk("teleprompter", no_dur_track, -1, None, None, 95_000, rev=1, playing=False, bmode="original"))
+            assert tp._faded_end_finished is False
+            tp._entries[0].fade_at_ms = tp._now_ms() - (tp._entries[0].block.exit_ms + 50.0)
+            tp._prune_expired(tp._now_ms())
+            assert tp._entries == []
+            # Non-playing stalled residual frame (playing=False, 95_200 <= 95_000 + 250) -> suppressed!
+            tp.update_frame(_mk("teleprompter", no_dur_track, 4, no_end_last, None, 95_200, rev=1, playing=False, bmode="original"))
+            assert tp._entries == []
+            # Resuming playback (playing=True, even at the exact same timestamp 95_200!) -> MUST recover!
+            tp.update_frame(_mk("teleprompter", no_dur_track, 4, no_end_last, None, 95_200, rev=1, playing=True, bmode="original"))
+            assert tp._active_entry() is not None and tp._active_entry().block.primary_text == no_end_last.text
+            assert tp._active_entry().max_reveal_ms >= 5100.0
+            # Retire & clear again before testing seek_detected=True
+            tp.update_frame(_mk("teleprompter", no_dur_track, -1, None, None, 97_000, rev=1, playing=False, bmode="original"))
+            tp._entries[0].fade_at_ms = tp._now_ms() - (tp._entries[0].block.exit_ms + 50.0)
+            tp._prune_expired(tp._now_ms())
+            assert tp._entries == []
+            no_dur_id = tp._next_entry_id - 1
+
+            # 3. Positive UX: seeking back to the last line (seek_detected=True) DOES re-render normally!
+            tp.update_frame(_mk("teleprompter", no_dur_track, 4, no_end_last, None, 90_200, rev=1, seek_detected=True, bmode="original"))
+            assert len(tp._entries) == 1 and tp._entries[0].entry_id != no_dur_id
+
+            # 4. Positive UX: switching to a new song DOES render normally!
+            tp.update_frame(_mk("teleprompter", song_b, 0, song_b_line0, None, 1_100, rev=1))
+            active_b = tp._active_entry()
+            assert active_b is not None and active_b.block.primary_text == song_b_line0.text
+
+            # 5. Positive UX: mid-song pause (next_line is not None) -> fade out -> resume DOES restore
+            #    with init_reveal >= (position_ms - line_start_ms) so already-sung glyphs don't retype from 0!
+            tp.update_frame(_mk("teleprompter", song_a, 4, mid_line, last_line, 80_200, rev=1))
+            assert tp._active_entry() is not None
+            tp.update_frame(_mk("teleprompter", song_a, 4, mid_line, last_line, 82_400, rev=1, playing=False, paused_hidden=True))
+            for e in tp._entries:
+                e.fade_at_ms = tp._now_ms() - (e.block.exit_ms + 50.0)
+            tp._on_anim_tick()
+            qapp.processEvents()
+            assert tp._entries == []
+
+            tp.set_overlay_visible(True)
+            tp.update_frame(_mk("teleprompter", song_a, 4, mid_line, last_line, 82_400, rev=1, playing=True, paused_hidden=False))
+            resumed = tp._active_entry()
+            assert resumed is not None
+            assert resumed.block.primary_text == mid_line.text
+            assert resumed.max_reveal_ms >= 2300.0
+
+            # 6. SPlayerBridge.poll_snapshot() keeps existing _lyric and lyric_revision when signature matches,
+            #    AND invalidates cache & sets lyric_empty when ONLY lyric_empty flips (P2-1)!
+            payload = {
+                "state": "playing",
+                "position": 175_000,
+                "lyricAvailable": True,
+                "lyricLineCount": 10,
+                "lyric_empty": False,
+                "track": {"id": "sp-151", "name": "EndSong", "artist": "Mili", "duration": 180_000},
+            }
+            monkeypatch.setattr(
+                sp_mod,
+                "_local",
+                lambda method, port, path, **kw: SimpleNamespace(json=lambda: payload),
+            )
+            bridge = SPlayerBridge(api_port=14558, bridge_port=0)
+            snap1 = bridge.poll_snapshot()
+            assert snap1 is not None
+            bridge._lyric = ParsedLyric(lines=[last_line], provider="splayer", source_track_id=snap1.track.identity_key)
+            rev_before = bridge.lyric_revision
+            # Simulate transient cleared _snapshot with matching signature & cached _lyric -> preserved!
+            bridge._snapshot = None
+            snap2 = bridge.poll_snapshot()
+            assert snap2 is not None
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 1
+            assert bridge.lyric_revision == rev_before
+            # P2-1: Flip ONLY lyric_empty False -> True -> MUST invalidate cache & release multi-source search!
+            payload["lyric_empty"] = True
+            snap3 = bridge.poll_snapshot()
+            assert snap3 is not None
+            assert bridge.lyric is None
+            assert bridge.lyric_empty is True
+            assert bridge.lyric_revision > rev_before
+        finally:
+            tp.set_overlay_visible(False)
+            tp.close()
+            isl.set_overlay_visible(False)
+            isl.close()
+
 
 # ===========================================================================
 # 4. OverlayManager (3-mode simultaneous isolation, pause-hide, screenshot suppression)

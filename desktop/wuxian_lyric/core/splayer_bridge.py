@@ -226,9 +226,15 @@ class SPlayerBridge:
             if self._pending and self._pending != key and time.monotonic() < self._pending_until:
                 return None
             self._pending = ""
-            signature = (snapshot.track.identity_key, key, data.get("lyricLineCount"),
-                         data.get("lyricAvailable"), self.show_vocalizations)
-            if signature != self._signature or not self._snapshot:
+            signature = (
+                snapshot.track.identity_key,
+                key,
+                data.get("lyricLineCount"),
+                data.get("lyricAvailable"),
+                bool(data.get("lyric_empty") is True),
+                self.show_vocalizations,
+            )
+            if signature != self._signature or (not self._snapshot and self._lyric is None):
                 self.lyric_offset_ms = 0
                 self._set_lyric(empty=data.get("lyric_empty") is True, force_bump=True)
             self._signature, self._key, self._snapshot = signature, key, snapshot

@@ -5,9 +5,12 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.0'
-export const linuxVersion = '3.0.0'
-export const linuxInstallCmd = 'curl -fsSL https://aiwuxian.cc/app/install_lazy.sh | bash'
+export const pcBetaVersion = '3.0.1'
+export const linuxVersion = '3.0.1'
+export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
+export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
+export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
+export const linuxUninstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --uninstall; rm -f "$f"`
 export type Platform = 'pc' | 'linux' | 'android'
 
 export interface Release {
@@ -42,20 +45,22 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.0.tar.gz', size: '221.5 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.0-x86_64.AppImage', size: '46.0 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.0-wayland-x86_64.AppImage', size: '72.3 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.1_amd64.deb', size: '40.7 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.1-1.x86_64.rpm', size: '60.8 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.1.tar.gz', size: '224.2 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.1-x86_64.AppImage', size: '48.6 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.1-wayland-x86_64.AppImage', size: '72.3 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
-  date: '2026-12-26',
-  title: '全新 Qt6 跨平台架构可选实验重构版（不覆盖 v2.1.1 正式通道）',
+  date: '2026-12-27',
+  title: '全新 Qt6 跨平台架构可选实验重构版 · 合流 4 项实机热修（不覆盖 v2.1.1 正式通道）',
   notes: [
+    '合流 4 项实机反馈热修：启动或开机无播放时不再弹出空白黑条灵动岛；Windows 注册表 Run 旧开机自启项与 Startup 快捷方式自动同步防双开；自动迁移 v2 自选艺术字体库并过滤 AutoCAD / 工程符号字体；彻底修复歌曲播完后最后一句歌词重新渲染一遍的问题。',
     '这是一次实验性质的全新跨平台架构尝试：与 Linux 正式版共享全新 PySide6 / Qt6 渲染与引擎底座，与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
     '丝滑 120Hz 渐隐退场与快节奏自适应：暂停、停止、切歌与手动暂停输出均平滑淡出不硬闪；快节奏歌词自动压缩入场节奏不跳句、不漏字。',
     '严格播放器锁定与视频/浏览器 100% 屏蔽：播放页新增「连接与词源」快捷卡，支持锁定 SPlayer-Next / 网易云 / QQ音乐 / 酷狗 / Spotify 或「通用媒体会话（仅音乐）」，看视频再也不会蹦歌词。',
-    '完整保留经典 3D 艺术提词（单行斜排、三层字号、单曲 DIY、样式预设、弹幕式显示区域）、传统桌面歌词与顶部灵动岛三形态同开与独立双语设置。',
     '非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
   ],
 }
@@ -63,6 +68,17 @@ export const pcBetaRelease: Release = {
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-27',
+    title: 'Linux 新手零门槛安装大升级 · 原生 DEB/RPM 双击安装包、一行全家桶与 4 项桌面热修',
+    notes: [
+      '新增原生双击安装包（免终端、免 FUSE2）：正式推出 Ubuntu / Debian / Mint / Deepin 专用 .deb 与 Fedora / openSUSE 专用 .rpm（内置原生 Wayland 穿透），像 Windows 一样双击即可安装并自动注册应用菜单图标，同时完整保留原有 .tar.gz 离线整合包与双版 AppImage。',
+      '一行懒人安装脚本全面升级：新增 --bundle 参数一行安装完整 Linux SPlayer-Next AI 整合包（自动同步插件与双应用菜单图标），新增 --uninstall / --purge 一键卸载，并在无 libfuse2 环境（如 Ubuntu 22.04/24.04）自动启用 APPIMAGE_EXTRACT_AND_RUN=1 兜底，彻底告别双击无反应。',
+      '合流桌面 4 项实机热修：启动无播放时不弹出空白黑条灵动岛；优化系统包与 AppImage 菜单快捷方式启动路径；随机与自选艺术字体池严格过滤工程符号字体；彻底修复歌曲播完后最后一句歌词重新渲染一遍的问题。',
+      '官网公告页与仓库同步上线《Linux 零基础安装与上手说明》，5 秒选对安装方式，零命令行基础也能 1 分钟轻松开听。',
+    ],
+  },
+  {
+    version: '3.0.0',
     date: '2026-12-26',
     title: 'Linux 首个正式版发布 · 全新 Qt6 跨平台架构、原生 Wayland 与 SPlayer AI 整合包',
     notes: [
@@ -311,8 +327,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.0.zip', size: '194.1 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.0_Setup.exe', size: '31.2 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.1.zip', size: '194.1 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.1_Setup.exe', size: '31.2 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

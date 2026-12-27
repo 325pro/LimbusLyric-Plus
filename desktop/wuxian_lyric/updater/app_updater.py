@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -248,8 +249,84 @@ def _sanitize_download_filename(raw_name: str, download_url: str, version: str) 
     return f"WuxianLyric-v{clean_ver}{ext}"
 
 
+def _has_linux_fuse2_runtime(
+    *,
+    fuse_dev: Path | None = None,
+    lib_paths: tuple[Path, ...] | None = None,
+    check_ldconfig: bool = True,
+    stat_fn: Callable[[Path], os.stat_result] | None = None,
+    access_fn: Callable[[Path, int], bool] | None = None,
+) -> bool:
+    """Return True iff Linux FUSE2 runtime (char dev /dev/fuse with R+W + libfuse.so.2) is usable."""
+    dev = Path("/dev/fuse") if fuse_dev is None else Path(fuse_dev)
+    _stat = os.stat if stat_fn is None else stat_fn
+    _access = os.access if access_fn is None else access_fn
+    try:
+        st = _stat(dev)
+        if not stat.S_ISCHR(st.st_mode):
+            return False
+        if not _access(dev, os.R_OK | os.W_OK):
+            return False
+    except OSError:
+        return False
+
+    candidates = (
+        (
+            Path("/usr/lib/x86_64-linux-gnu/libfuse.so.2"),
+            Path("/usr/lib/aarch64-linux-gnu/libfuse.so.2"),
+            Path("/usr/lib64/libfuse.so.2"),
+            Path("/usr/lib/libfuse.so.2"),
+            Path("/lib/x86_64-linux-gnu/libfuse.so.2"),
+            Path("/lib64/libfuse.so.2"),
+        )
+        if lib_paths is None
+        else lib_paths
+    )
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return True
+        except OSError:
+            continue
+
+    if check_ldconfig:
+        ldconfig = shutil.which("ldconfig")
+        if ldconfig:
+            try:
+                proc = subprocess.run(
+                    [ldconfig, "-p"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    check=False,
+                )
+                if proc.returncode == 0 and "libfuse.so.2" in (proc.stdout or ""):
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def _is_linux_system_package_install(executable: str | Path | None = None) -> bool:
+    """Return True when running from a system .deb / .rpm install under /opt/wuxian-lyric."""
+    if executable is None:
+        if not getattr(sys, "frozen", False):
+            return False
+        raw_exe = sys.executable
+    else:
+        raw_exe = str(executable)
+    if not raw_exe:
+        return False
+    norm = os.path.normpath(raw_exe).replace("\\", "/")
+    return norm == "/opt/wuxian-lyric" or norm.startswith("/opt/wuxian-lyric/")
+
+
 def _clean_appimage_relaunch_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Strip stale AppImage/PyInstaller mount variables before spawning a new AppImage."""
+    """Strip stale AppImage/PyInstaller mount variables before spawning a new AppImage.
+
+    On Linux systems lacking FUSE2 (/dev/fuse or libfuse.so.2, e.g. Ubuntu 22.04/24.04),
+    sets ``APPIMAGE_EXTRACT_AND_RUN=1`` so the relaunched AppImage always starts cleanly.
+    """
     env = dict(os.environ if base_env is None else base_env)
     appdir = env.get("APPDIR", "")
     for key in (
@@ -286,6 +363,9 @@ def _clean_appimage_relaunch_env(base_env: dict[str, str] | None = None) -> dict
     orig_ld = (base_env or os.environ).get("LD_LIBRARY_PATH_ORIG")
     if orig_ld:
         env["LD_LIBRARY_PATH"] = orig_ld
+
+    if sys.platform.startswith("linux") and not _has_linux_fuse2_runtime():
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     return env
 
 
@@ -631,6 +711,26 @@ class AppUpdater:
         *,
         open_url_cb: Callable[[str], bool] | None = None,
     ) -> tuple[bool, str]:
+        # P0-01: Check system package install (/opt/wuxian-lyric) BEFORE reading APPIMAGE!
+        # Never allow an inherited APPIMAGE env var to trigger in-place replacement of an unrelated binary.
+        if _is_linux_system_package_install():
+            if artifact.suffix.lower() == ".appimage":
+                try:
+                    os.chmod(artifact, 0o755)
+                except OSError:
+                    pass
+            opened = _open_containing_folder(artifact)
+            if not opened and candidate is not None and candidate.html_url:
+                if callable(open_url_cb):
+                    open_url_cb(candidate.html_url)
+                else:
+                    webbrowser.open(candidate.html_url)
+            return (
+                True,
+                f"当前为系统安装包（.deb / .rpm）环境，已下载并校验新版本：\n{artifact}\n"
+                "也可前往官网下载最新 .deb / .rpm 安装包双击覆盖升级。",
+            )
+
         appimage_env = os.environ.get("APPIMAGE", "").strip()
         expected_sha = candidate.sha256 if (candidate is not None and candidate.sha256) else ""
         if appimage_env:
@@ -783,6 +883,9 @@ class AppUpdater:
 
     def cleanup_successful_update_backups(self, appimage_path: Path | str | None = None) -> int:
         """Remove ``.prev.<ts>`` sibling backups ONLY after the newly launched AppImage finishes init."""
+        # P0-01: System .deb/.rpm installs under /opt/wuxian-lyric must NEVER clean external AppImage backups.
+        if _is_linux_system_package_install():
+            return 0
         raw = str(appimage_path or os.environ.get("APPIMAGE", "")).strip()
         if not raw:
             return 0
