@@ -199,6 +199,30 @@ class OverlayManager(QObject):
         self._tp_runtime_override = new_ov
         self.apply_settings(changed_mode="teleprompter")
 
+    def on_track_changed(self, new_track_key: str) -> None:
+        """Discard stale cached frames from the previous track and prepare smooth Teleprompter retirement.
+
+        Must be called BEFORE per-track runtime overrides (random font/palette) trigger
+        ``apply_settings()`` so outgoing track lines retire with their original style and
+        stale cached frames from the outgoing track are never replayed.
+        """
+        if self._closed:
+            return
+        key = str(new_track_key or "").strip()
+        stale_modes = [
+            mode_id
+            for mode_id, cached in list(self._last_frames.items())
+            if cached is None
+            or cached.track is None
+            or str(cached.track.identity_key or "") != key
+        ]
+        for mode_id in stale_modes:
+            self._last_frames.pop(mode_id, None)
+        if self._teleprompter is not None and key:
+            self._teleprompter.prepare_track_switch(key)
+
+    discard_stale_track_frames = on_track_changed
+
     def list_available_screens(self) -> list[tuple[str, str]]:
         """Return monitor selector entries ``[(id, label), ...]`` for multi-monitor settings."""
         entries: list[tuple[str, str]] = [("__primary__", "跟随主屏幕")]
@@ -349,6 +373,7 @@ class OverlayManager(QObject):
                 )
                 if tp_needs_apply:
                     tp = self._ensure_teleprompter()
+                    was_visible = tp.isVisible()
                     tp_payload = copy.deepcopy(tp_effective)
                     tp_payload["enabled"] = True
                     tp_payload["exclude_from_capture"] = self._screenshot_auto_hide_enabled
@@ -373,7 +398,8 @@ class OverlayManager(QObject):
                         tp.set_overlay_visible(True)
                         cached = self._last_frames.get("teleprompter")
                         if (
-                            cached is not None
+                            (not was_visible or not was_tp_enabled)
+                            and cached is not None
                             and not cached.paused_hidden
                             and cached.bilingual_mode == new_tp_bi
                             and not tp_bi_changed
@@ -397,10 +423,12 @@ class OverlayManager(QObject):
                             and not self._is_mode_paused_hidden("teleprompter")
                         )
                         if should_show_tp:
+                            was_visible = self._teleprompter.isVisible()
                             self._teleprompter.set_overlay_visible(True)
                             cached = self._last_frames.get("teleprompter")
                             if (
-                                cached is not None
+                                not was_visible
+                                and cached is not None
                                 and not cached.paused_hidden
                                 and cached.bilingual_mode == new_tp_bi
                             ):
@@ -490,7 +518,8 @@ class OverlayManager(QObject):
                         )
                         cached = self._last_frames.get("desktop_bar")
                         if (
-                            cached is not None
+                            (not was_visible or not was_bar_enabled)
+                            and cached is not None
                             and not bar_bi_changed
                             and cached.bilingual_mode == new_bar_bi
                         ):
@@ -508,6 +537,7 @@ class OverlayManager(QObject):
                             and not self._is_mode_paused_hidden("desktop_bar")
                         )
                         if should_show_bar:
+                            was_visible = self._desktop_bar.isVisible()
                             self._show_surface_window(
                                 self._desktop_bar,
                                 click_through=self._desktop_bar.effective_click_through,
@@ -515,7 +545,7 @@ class OverlayManager(QObject):
                                 namespace="wuxian-desktop-bar",
                             )
                             cached = self._last_frames.get("desktop_bar")
-                            if cached is not None and cached.bilingual_mode == new_bar_bi:
+                            if not was_visible and cached is not None and cached.bilingual_mode == new_bar_bi:
                                 self._desktop_bar.update_frame(cached)
                 self._last_bilingual["desktop_bar"] = new_bar_bi
             else:
@@ -579,7 +609,8 @@ class OverlayManager(QObject):
                             )
                         cached = self._last_frames.get("dynamic_island")
                         if (
-                            cached is not None
+                            (not was_visible or not was_isl_enabled)
+                            and cached is not None
                             and not isl_bi_changed
                             and cached.bilingual_mode == new_isl_bi
                         ):
@@ -597,6 +628,7 @@ class OverlayManager(QObject):
                             and not self._is_mode_paused_hidden("dynamic_island")
                         )
                         if should_show_isl and not self._dynamic_island.hover_hidden:
+                            was_visible = self._dynamic_island.isVisible()
                             isl_ct = self._dynamic_island.locked or self._dynamic_island.hover_mode != "expand"
                             self._show_surface_window(
                                 self._dynamic_island,
@@ -605,7 +637,7 @@ class OverlayManager(QObject):
                                 namespace="wuxian-dynamic-island",
                             )
                             cached = self._last_frames.get("dynamic_island")
-                            if cached is not None and cached.bilingual_mode == new_isl_bi:
+                            if not was_visible and cached is not None and cached.bilingual_mode == new_isl_bi:
                                 self._dynamic_island.update_frame(cached)
                 self._last_bilingual["dynamic_island"] = new_isl_bi
             else:

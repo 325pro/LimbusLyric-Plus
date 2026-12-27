@@ -160,6 +160,10 @@ class SPlayerBridge:
         self._pending_until = 0.0
         self._snapshot = self._lyric = None
         self._signature = None
+        self._track_sig = None
+        self._needs_lyric_refresh = False
+        self._lyric_refresh_gen = 0
+        self._last_poll_lyric_empty = False
         self._retry = 0.0
         self._online = False
         self.lyric_empty = False
@@ -176,6 +180,26 @@ class SPlayerBridge:
         with self._lock:
             return replace(self._lyric, lines=list(self._lyric.lines)) if self._lyric else None
 
+    def _status_unlocked(self) -> dict:
+        snap = self._snapshot if self._online else None
+        return dict(
+            ok=True,
+            app=APP_LEGACY_NAME,
+            ext_version=APP_VERSION,
+            protocol=_PROTOCOL,
+            connected=self._online,
+            splayer_online=self._online,
+            splayer_state=("playing" if snap.is_playing else "paused") if snap else "offline",
+            track_switching=bool(self._pending and time.monotonic() < self._pending_until),
+            title=snap.track.title if snap else "",
+            artist=snap.track.artist if snap else "",
+            position_ms=snap.position_ms if snap else 0,
+            lyric_empty=self.lyric_empty,
+            word_timed=bool(self._lyric and self._lyric.is_word_by_word),
+            lyric_revision=self.lyric_revision,
+            lyric_offset_ms=self.lyric_offset_ms,
+        )
+
     def get_atomic_state(self) -> tuple[PlaybackSnapshot | None, ParsedLyric | None, int]:
         """Return (snapshot, lyric, lyric_revision) atomically under a single lock."""
         with self._lock:
@@ -190,14 +214,68 @@ class SPlayerBridge:
                 lyric = replace(self._lyric, lines=list(self._lyric.lines))
             return snap, lyric, self.lyric_revision
 
-    def _set_lyric(self, lyric=None, *, empty=False, force_bump=False):
+    def get_atomic_poll_state(self) -> tuple[dict, PlaybackSnapshot | None, ParsedLyric | None, int]:
+        """Return (status_dict, snapshot, lyric, lyric_revision) atomically under a single lock."""
+        with self._lock:
+            st = self._status_unlocked()
+            snap = self._snapshot if self._online else None
+            lyric = None
+            if snap is not None and self._lyric is not None and (
+                not self._lyric.source_track_id
+                or self._lyric.source_track_id == snap.track.identity_key
+            ):
+                lyric = replace(self._lyric, lines=list(self._lyric.lines))
+            return st, snap, lyric, self.lyric_revision
+
+    @staticmethod
+    def _lyrics_equal(a: ParsedLyric, b: ParsedLyric) -> bool:
+        if (
+            a.source_track_id != b.source_track_id
+            or a.body_sha256 != b.body_sha256
+            or a.is_word_by_word != b.is_word_by_word
+            or a.has_translation != b.has_translation
+            or a.is_instrumental != b.is_instrumental
+            or len(a.lines) != len(b.lines)
+        ):
+            return False
+        for la, lb in zip(a.lines, b.lines):
+            if (
+                la.start_ms != lb.start_ms
+                or la.end_ms != lb.end_ms
+                or la.text != lb.text
+                or la.translation != lb.translation
+                or la.romanization != lb.romanization
+                or la.is_background != lb.is_background
+                or tuple((w.start_ms, w.end_ms, w.text) for w in la.words)
+                != tuple((w.start_ms, w.end_ms, w.text) for w in lb.words)
+            ):
+                return False
+        return True
+
+    def _set_lyric(self, lyric=None, *, empty=False, force_bump=False, expected_refresh_gen=None):
+        if expected_refresh_gen is not None and expected_refresh_gen != self._lyric_refresh_gen:
+            return
+        if expected_refresh_gen is None:
+            self._lyric_refresh_gen += 1
+        if (
+            not force_bump
+            and lyric is not None
+            and self._lyric is not None
+            and self._lyrics_equal(self._lyric, lyric)
+        ):
+            self._needs_lyric_refresh = False
+            self.lyric_empty = False
+            self._retry = 0
+            return
         if not force_bump and empty and self.lyric_empty:
+            self._needs_lyric_refresh = False
             self._retry = time.monotonic() + 10
             return
         self._epoch += 1
         self.lyric_revision += 1
         self._lyric = lyric
         self.lyric_empty = empty
+        self._needs_lyric_refresh = False
         self._retry = time.monotonic() + 10 if empty else 0
 
     def poll_snapshot(self) -> PlaybackSnapshot | None:
@@ -221,22 +299,54 @@ class SPlayerBridge:
                 if self._snapshot:
                     self._set_lyric()
                 self._snapshot, self._key = None, ""
+                self._track_sig = None
+                self._last_poll_lyric_empty = False
                 return None
             key = _track_key(data.get("track") or data) or _track_key(data)
             if self._pending and self._pending != key and time.monotonic() < self._pending_until:
                 return None
             self._pending = ""
+            lyric_empty_flag = bool(data.get("lyric_empty") is True)
+            prev_poll_lyric_empty = self._last_poll_lyric_empty
+            line_count = data.get("lyricLineCount")
+            lyric_avail = data.get("lyricAvailable")
+            track_sig = (snapshot.track.identity_key, key, self.show_vocalizations)
             signature = (
                 snapshot.track.identity_key,
                 key,
-                data.get("lyricLineCount"),
-                data.get("lyricAvailable"),
-                bool(data.get("lyric_empty") is True),
+                line_count,
+                lyric_avail,
+                lyric_empty_flag,
                 self.show_vocalizations,
             )
-            if signature != self._signature or (not self._snapshot and self._lyric is None):
+            if track_sig != self._track_sig or (not self._snapshot and self._lyric is None):
                 self.lyric_offset_ms = 0
-                self._set_lyric(empty=data.get("lyric_empty") is True, force_bump=True)
+                self._set_lyric(empty=lyric_empty_flag, force_bump=True)
+            elif self._lyric is not None:
+                if lyric_empty_flag and not prev_poll_lyric_empty:
+                    # P2-03: Only clear loaded lyrics on a genuine rising edge of lyric_empty!
+                    self._set_lyric(None, empty=True, force_bump=True)
+                elif not lyric_empty_flag and signature != self._signature:
+                    if lyric_avail is True and line_count in (None, 0, len(self._lyric.lines)):
+                        # Metadata caught up to already-loaded lyrics: keep self._lyric intact!
+                        pass
+                    elif (
+                        isinstance(line_count, int)
+                        and not isinstance(line_count, bool)
+                        and line_count > 0
+                        and line_count != len(self._lyric.lines)
+                    ):
+                        # Lyric source changed inside SPlayer: keep old lyrics visible until refresh succeeds!
+                        self._lyric_refresh_gen += 1
+                        self._needs_lyric_refresh = True
+                        self._retry = 0
+            elif signature != self._signature:
+                if lyric_empty_flag != self.lyric_empty:
+                    self._set_lyric(None, empty=lyric_empty_flag, force_bump=True)
+                else:
+                    self._retry = 0
+            self._last_poll_lyric_empty = lyric_empty_flag
+            self._track_sig = track_sig
             self._signature, self._key, self._snapshot = signature, key, snapshot
             if "lyricOffsetMs" in data:
                 self.lyric_offset_ms = round(_num(data["lyricOffsetMs"]))
@@ -247,9 +357,9 @@ class SPlayerBridge:
             snapshot = self.snapshot
             if not snapshot or self._pending:
                 return None
-            if not force and (self._lyric or time.monotonic() < self._retry):
+            if not force and ((self._lyric and not self._needs_lyric_refresh) or time.monotonic() < self._retry):
                 return self.lyric
-            epoch, key = self._epoch, self._key
+            epoch, key, refresh_gen = self._epoch, self._key, self._lyric_refresh_gen
             self._retry = time.monotonic() + 1
         try:
             data = _local("GET", self.api_port, "/api/lyrics").json()
@@ -269,11 +379,17 @@ class SPlayerBridge:
         except _ERRORS:
             return None
         with self._lock:
-            if epoch == self._epoch:
-                empty = not result.lines and not result.is_instrumental
-                self._set_lyric(None if empty else result, empty=empty)
-                if isinstance(data, dict) and "lyricOffsetMs" in data:
-                    self.lyric_offset_ms = round(_num(data["lyricOffsetMs"]))
+            if epoch != self._epoch:
+                return self.lyric if self._snapshot and self._snapshot.track.identity_key == snapshot.track.identity_key else None
+            if refresh_gen != self._lyric_refresh_gen:
+                # P1-02: Superseded by a newer refresh request; keep _needs_lyric_refresh intact and retry promptly!
+                if self._needs_lyric_refresh:
+                    self._retry = 0
+                return self.lyric if self._snapshot and self._snapshot.track.identity_key == snapshot.track.identity_key else None
+            empty = not result.lines and not result.is_instrumental
+            self._set_lyric(None if empty else result, empty=empty, expected_refresh_gen=refresh_gen)
+            if isinstance(data, dict) and "lyricOffsetMs" in data:
+                self.lyric_offset_ms = round(_num(data["lyricOffsetMs"]))
             return self.lyric if self._snapshot and self._snapshot.track.identity_key == snapshot.track.identity_key else None
 
     def poll(self) -> PlaybackSnapshot | None:
@@ -293,14 +409,7 @@ class SPlayerBridge:
 
     def status(self) -> dict:
         with self._lock:
-            snap = self.snapshot
-            return dict(ok=True, app=APP_LEGACY_NAME, ext_version=APP_VERSION,
-                        protocol=_PROTOCOL, connected=self._online, splayer_online=self._online,
-                        splayer_state=("playing" if snap.is_playing else "paused") if snap else "offline",
-                        title=snap.track.title if snap else "", artist=snap.track.artist if snap else "",
-                        position_ms=snap.position_ms if snap else 0, lyric_empty=self.lyric_empty,
-                        word_timed=bool(self._lyric and self._lyric.is_word_by_word),
-                        lyric_revision=self.lyric_revision, lyric_offset_ms=self.lyric_offset_ms)
+            return self._status_unlocked()
 
     def _event(self, client, token, data, push):
         seq, event = data.get("sequence"), data.get("event")
@@ -329,7 +438,12 @@ class SPlayerBridge:
                     self._snapshot = None
                     self._set_lyric()
                 elif event == "lyricChange" and (not key or key == self._key):
-                    self._set_lyric()
+                    if self._lyric is not None:
+                        self._lyric_refresh_gen += 1
+                        self._needs_lyric_refresh = True
+                        self._retry = 0
+                    else:
+                        self._set_lyric()
                 session[1] = seq
                 self._wake.set()
                 return 200, {"ok": True, "sequence": seq}
@@ -393,6 +507,11 @@ class SPlayerBridge:
             self._wake.set()
             self._sessions.clear()
             self._snapshot = None
+            self._signature = None
+            self._track_sig = None
+            self._needs_lyric_refresh = False
+            self._lyric_refresh_gen = 0
+            self._last_poll_lyric_empty = False
             self._pending = ""
             self._online = False
             self._set_lyric()

@@ -752,6 +752,29 @@ class _GlyphShakeState:
     next_target_ms: float = 0.0
 
 
+@dataclass(frozen=True)
+class _EntryRenderStyle:
+    """Immutable effective paint-style snapshot frozen on retiring entries."""
+
+    font_family: str
+    font_bold: bool
+    font_italic: bool
+    font_weight: int
+    lyric_opacity: int
+    text_color: str
+    secondary_color: str
+    highlight_color: str
+    glow_enabled: bool
+    glow_size: int
+    glow_alpha: int
+    glow_color: str
+    stroke_enabled: bool
+    stroke_width: float
+    stroke_color: str
+    shadow_enabled: bool
+    shadow_color: str
+
+
 @dataclass
 class _LineEntry:
     entry_id: int
@@ -774,6 +797,7 @@ class _LineEntry:
     pause_accum_ms: float = 0.0
     paused_since_ms: float | None = None
     depth_level: int = 0
+    frozen_style: _EntryRenderStyle | None = None
 
 
 class TeleprompterWindow(QWidget):
@@ -1214,7 +1238,7 @@ class TeleprompterWindow(QWidget):
             self._target_climax = 0.0
         elif self._entries and self._mode_enabled:
             self._enforce_visible_subtitle_stack(self._now_ms())
-            self._relayout_existing_entries()
+            self._relayout_existing_entries(include_retiring=False)
 
         if self.isVisible():
             self._request_dirty_update(full=True)
@@ -1224,6 +1248,71 @@ class TeleprompterWindow(QWidget):
     def is_fading_out(self) -> bool:
         """True while executing a graceful fade-out toward automatic window hide."""
         return bool(self._hide_after_fade_out and self.isVisible() and bool(self._entries))
+
+    def _capture_current_render_style(self) -> _EntryRenderStyle:
+        """Capture an immutable snapshot of all effective font/color/effect paint settings."""
+        eff_text = str(self._text_color or "").strip() or str(self._palette.lyric_primary or "#FFF3EC")
+        eff_sec = str(self._palette.lyric_secondary or "#E8DCEB")
+        eff_hi = str(self._palette.lyric_highlight or "#F4A8D4")
+        eff_glow = str(self._glow_color or "").strip() or str(self._palette.lyric_glow or "#E6A9CC")
+        return _EntryRenderStyle(
+            font_family=str(self._font_family or ""),
+            font_bold=bool(self._font_bold),
+            font_italic=bool(self._font_italic),
+            font_weight=int(self._font_weight),
+            lyric_opacity=int(self._lyric_opacity),
+            text_color=eff_text,
+            secondary_color=eff_sec,
+            highlight_color=eff_hi,
+            glow_enabled=bool(self._glow_enabled),
+            glow_size=int(self._glow_size),
+            glow_alpha=int(self._glow_alpha),
+            glow_color=eff_glow,
+            stroke_enabled=bool(self._stroke_enabled),
+            stroke_width=float(self._stroke_width),
+            stroke_color=str(self._stroke_color or "#261A30"),
+            shadow_enabled=bool(self._shadow_enabled),
+            shadow_color=str(self._shadow_color or "#000000"),
+        )
+
+    def prepare_track_switch(self, new_track_key: str) -> None:
+        """Smoothly retire active lines of the outgoing track BEFORE new-track styles apply."""
+        key = str(new_track_key or "").strip()
+        if not key or not self._track_key or key == self._track_key:
+            return
+        now_ms = self._now_ms()
+        prev_pos_ms = self._effective_position_ms(now_ms)
+        prev_playing = self._is_playing
+        prev_word_progress = self._word_progress
+        if self._entries:
+            self._retire_all_unfaded(
+                now_ms,
+                immediate=True,
+                freeze_visible=True,
+                freeze_pos_ms=prev_pos_ms,
+                freeze_playing=prev_playing,
+                freeze_word_progress=prev_word_progress,
+            )
+            # Lock complete outgoing render style onto EVERY outgoing entry (both freshly
+            # retired lines and lines that were already fading out before the track switch).
+            style_snap = self._capture_current_render_style()
+            for entry in self._entries:
+                if entry.frozen_style is None:
+                    entry.frozen_style = style_snap
+                if self._font_family:
+                    for g in entry.block.glyphs:
+                        if not g.font_family:
+                            g.font_family = self._font_family
+        self._track_key = key
+        self._prewarm_queue.clear()
+        self._prewarm_next_key = ()
+        self._current_line_index = -1
+        self._last_frame = None
+        self._reset_rendered_line_tracking()
+        self._prune_expired(now_ms)
+        if self.isVisible():
+            self._sync_timers(now_ms)
+            self._request_dirty_update(full=False)
 
     def graceful_fade_out(self, *, hide_when_done: bool = True) -> None:
         """Smoothly freeze current reveal progress, disarm min_stay_ms, and fade out all visible entries."""
@@ -1306,6 +1395,8 @@ class TeleprompterWindow(QWidget):
             entry.frozen_word_progress = max(entry.frozen_word_progress, prev_word_prog)
             if entry.block.exit_style == ExitStyle.INSTANT or entry.block.exit_ms <= 0:
                 continue
+            if entry.frozen_style is None:
+                entry.frozen_style = self._capture_current_render_style()
             entry.fade_at_ms = min(entry.fade_at_ms, now_ms) if entry.fade_at_ms is not None else now_ms
             kept.append(entry)
         self._entries = kept
@@ -1541,6 +1632,10 @@ class TeleprompterWindow(QWidget):
                     freeze_playing=prev_playing,
                     freeze_word_progress=prev_word_progress,
                 )
+                style_snap = self._capture_current_render_style()
+                for entry in self._entries:
+                    if entry.frozen_style is None:
+                        entry.frozen_style = style_snap
             self._current_line_index = -1
         else:
             if not self._track_key and track_key:
@@ -1825,7 +1920,7 @@ class TeleprompterWindow(QWidget):
         self._guide_area = coerce_display_area(area)
         self._display_area = self._guide_area
         if self._mode_enabled and self._entries:
-            self._relayout_existing_entries()
+            self._relayout_existing_entries(include_retiring=True)
         self.show_area_guide(duration_ms=duration_ms)
 
     def show_area_guide(self, duration_ms: int = 2400) -> None:
@@ -1984,7 +2079,7 @@ class TeleprompterWindow(QWidget):
         super().resizeEvent(event)
         self._prev_dirty_rect = QRect()
         if self._entries:
-            self._relayout_existing_entries()
+            self._relayout_existing_entries(include_retiring=True)
 
     def hideEvent(self, event: Any) -> None:
         self._stop_timers()
@@ -2246,21 +2341,22 @@ class TeleprompterWindow(QWidget):
         box = entry.block.box
         bw = float(box.width())
         bh = float(box.height())
+        glow_sz = float(entry.frozen_style.glow_size if entry.frozen_style is not None else self._glow_size)
         motion_density = _clamp(self._base_font_size / 34.0, 0.85, 2.2)
         rise_px = float(self._rise_speed) * 32.0
         emph_x = bw * 0.55 if self._audio_emphasis_enabled else (bw * 0.08 if self._climax_boost_enabled else 0.0)
         emph_y = bh * 0.55 if self._audio_emphasis_enabled else (bh * 0.08 if self._climax_boost_enabled else 0.0)
         pad_x = max(
             150.0,
-            bw * 0.14 + rise_px * 0.65 + motion_density * 55.0 + float(self._shake_intensity) * 2.0 + float(self._glow_size) * 2.2 + emph_x,
+            bw * 0.14 + rise_px * 0.65 + motion_density * 55.0 + float(self._shake_intensity) * 2.0 + glow_sz * 2.2 + emph_x,
         )
         pad_top = max(
             165.0,
-            rise_px * 1.15 + bh * 0.15 + motion_density * 72.0 + float(self._glow_size) * 2.2 + emph_y,
+            rise_px * 1.15 + bh * 0.15 + motion_density * 72.0 + glow_sz * 2.2 + emph_y,
         )
         pad_bot = max(
             185.0,
-            bh * 0.15 + motion_density * 130.0 + float(self._glow_size) * 2.2 + emph_y,
+            bh * 0.15 + motion_density * 130.0 + glow_sz * 2.2 + emph_y,
         )
         return QRect(
             int(math.floor(float(box.left()) - pad_x)),
@@ -2611,12 +2707,17 @@ class TeleprompterWindow(QWidget):
         *,
         is_sub: bool = False,
         family_override: str = "",
+        style: _EntryRenderStyle | None = None,
     ) -> QFont:
-        fam = family_override.strip() if family_override else self._font_family
+        base_fam = style.font_family if style is not None else self._font_family
+        fam = family_override.strip() if family_override else base_fam
         px = max(10, int(round(size_px)))
-        use_bold = self._font_bold if bold is None else bool(bold)
-        weight = self._map_legacy_weight_to_qt6(self._font_weight, force_bold=use_bold, is_sub=is_sub)
-        italic = bool(self._font_italic)
+        base_bold = style.font_bold if style is not None else self._font_bold
+        base_weight = style.font_weight if style is not None else self._font_weight
+        base_italic = style.font_italic if style is not None else self._font_italic
+        use_bold = base_bold if bold is None else bool(bold)
+        weight = self._map_legacy_weight_to_qt6(base_weight, force_bold=use_bold, is_sub=is_sub)
+        italic = bool(base_italic)
         key = (fam, px, int(weight), italic)
         cached = self._font_cache.get(key)
         if cached is not None:
@@ -4210,24 +4311,71 @@ class TeleprompterWindow(QWidget):
                 max_delay = max((g.delay_ms for g in block.glyphs), default=0)
                 block.entry_ms = max_delay + block.attack_ms
 
-    def _relayout_existing_entries(self) -> None:
+    def _relayout_existing_entries(self, *, include_retiring: bool = False) -> None:
         area = self._current_display_bounds(self._display_area)
         if area.is_empty:
             return
         rebuilt: list[_LineEntry] = []
         for entry in self._entries:
+            if not include_retiring and entry.fade_at_ms is not None:
+                rebuilt.append(entry)
+                continue
             ov_idx = entry.override_line_index if entry.override_line_index >= 0 else max(0, entry.line_index)
-            new_block = self._layout_line(
-                line_index=max(0, entry.line_index),
-                primary_text=entry.block.primary_text,
-                secondary_text=entry.block.secondary_text,
-                words=entry.words,
-                area=area,
-                existing_entries=rebuilt,
-                line_start_ms=entry.line_start_ms,
-                line_interval_ms=entry.line_interval_ms,
-                override_line_index=ov_idx,
-            )
+            st = entry.frozen_style
+            if st is not None:
+                saved = (
+                    self._font_family,
+                    self._font_bold,
+                    self._font_italic,
+                    self._font_weight,
+                    self._glow_enabled,
+                    self._glow_size,
+                    self._stroke_enabled,
+                    self._stroke_width,
+                )
+                self._font_family = st.font_family
+                self._font_bold = st.font_bold
+                self._font_italic = st.font_italic
+                self._font_weight = st.font_weight
+                self._glow_enabled = st.glow_enabled
+                self._glow_size = st.glow_size
+                self._stroke_enabled = st.stroke_enabled
+                self._stroke_width = st.stroke_width
+                try:
+                    new_block = self._layout_line(
+                        line_index=max(0, entry.line_index),
+                        primary_text=entry.block.primary_text,
+                        secondary_text=entry.block.secondary_text,
+                        words=entry.words,
+                        area=area,
+                        existing_entries=rebuilt,
+                        line_start_ms=entry.line_start_ms,
+                        line_interval_ms=entry.line_interval_ms,
+                        override_line_index=ov_idx,
+                    )
+                finally:
+                    (
+                        self._font_family,
+                        self._font_bold,
+                        self._font_italic,
+                        self._font_weight,
+                        self._glow_enabled,
+                        self._glow_size,
+                        self._stroke_enabled,
+                        self._stroke_width,
+                    ) = saved
+            else:
+                new_block = self._layout_line(
+                    line_index=max(0, entry.line_index),
+                    primary_text=entry.block.primary_text,
+                    secondary_text=entry.block.secondary_text,
+                    words=entry.words,
+                    area=area,
+                    existing_entries=rebuilt,
+                    line_start_ms=entry.line_start_ms,
+                    line_interval_ms=entry.line_interval_ms,
+                    override_line_index=ov_idx,
+                )
             entry.block = new_block
             rebuilt.append(entry)
         self._entries = rebuilt
@@ -4323,6 +4471,7 @@ class TeleprompterWindow(QWidget):
         scale_y: float,
         rot_deg: float,
         sprite: _GlyphSprite | None = None,
+        style: _EntryRenderStyle | None = None,
     ) -> None:
         if opacity <= 0:
             return
@@ -4364,7 +4513,9 @@ class TeleprompterWindow(QWidget):
                     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                 painter.setOpacity(prev_op)
         else:
-            painter.setFont(self._make_font(glyph.size_px, is_sub=glyph.is_sub, family_override=glyph.font_family))
+            painter.setFont(
+                self._make_font(glyph.size_px, is_sub=glyph.is_sub, family_override=glyph.font_family, style=style)
+            )
             painter.setPen(_with_alpha(color, opacity))
             painter.drawText(QPointF(glyph.x, glyph.baseline), glyph.text)
 
@@ -4449,22 +4600,45 @@ class TeleprompterWindow(QWidget):
             if block_pose.alpha <= 0.002:
                 return
 
-        primary_color = (
-            _parse_color(self._text_color, self._palette.lyric_primary)
-            if self._text_color
-            else _parse_color(self._palette.lyric_primary, "#FFF3EC")
-        )
-        secondary_color = _parse_color(self._palette.lyric_secondary, "#E8DCEB")
-        highlight_color = _parse_color(self._palette.lyric_highlight, "#F4A8D4")
-        glow_color = (
-            _parse_color(self._glow_color, self._palette.lyric_glow)
-            if self._glow_color
-            else _parse_color(self._palette.lyric_glow, "#E6A9CC")
-        )
-        stroke_color = _parse_color(self._stroke_color, "#261A30")
-        shadow_color = _parse_color(self._shadow_color, "#000000")
+        st = entry.frozen_style
+        if st is not None:
+            primary_color = _parse_color(st.text_color, "#FFF3EC")
+            secondary_color = _parse_color(st.secondary_color, "#E8DCEB")
+            highlight_color = _parse_color(st.highlight_color, "#F4A8D4")
+            glow_color = _parse_color(st.glow_color, "#E6A9CC")
+            stroke_color = _parse_color(st.stroke_color, "#261A30")
+            shadow_color = _parse_color(st.shadow_color, "#000000")
+            eff_opacity_pct = st.lyric_opacity
+            eff_glow_enabled = st.glow_enabled
+            eff_glow_size = st.glow_size
+            base_glow_alpha = st.glow_alpha
+            eff_stroke_enabled = st.stroke_enabled
+            eff_stroke_width = st.stroke_width
+            eff_shadow_enabled = st.shadow_enabled
+        else:
+            primary_color = (
+                _parse_color(self._text_color, self._palette.lyric_primary)
+                if self._text_color
+                else _parse_color(self._palette.lyric_primary, "#FFF3EC")
+            )
+            secondary_color = _parse_color(self._palette.lyric_secondary, "#E8DCEB")
+            highlight_color = _parse_color(self._palette.lyric_highlight, "#F4A8D4")
+            glow_color = (
+                _parse_color(self._glow_color, self._palette.lyric_glow)
+                if self._glow_color
+                else _parse_color(self._palette.lyric_glow, "#E6A9CC")
+            )
+            stroke_color = _parse_color(self._stroke_color, "#261A30")
+            shadow_color = _parse_color(self._shadow_color, "#000000")
+            eff_opacity_pct = self._lyric_opacity
+            eff_glow_enabled = self._glow_enabled
+            eff_glow_size = self._glow_size
+            base_glow_alpha = self._glow_alpha
+            eff_stroke_enabled = self._stroke_enabled
+            eff_stroke_width = self._stroke_width
+            eff_shadow_enabled = self._shadow_enabled
 
-        master_opacity = _clamp(float(self._lyric_opacity) / 100.0, 0.10, 1.0)
+        master_opacity = _clamp(float(eff_opacity_pct) / 100.0, 0.10, 1.0)
         depth_scale = (
             self._depth_scale(depth_level, self._depth_layers, self._depth_strength_pct)
             if (self._depth_enabled and depth_level > 0)
@@ -4550,9 +4724,9 @@ class TeleprompterWindow(QWidget):
                 )
             )
             eff_glow_alpha = (
-                self._glow_alpha
+                base_glow_alpha
                 if glow_boost <= 1.02
-                else min(255, int(round(self._glow_alpha * glow_boost / 8.0) * 8))
+                else min(255, int(round(base_glow_alpha * glow_boost / 8.0) * 8))
             )
 
             # Memoize base glyph sprite ONCE per glyph across blur_decay scatter, per_char ghost & core blit!
@@ -4562,22 +4736,22 @@ class TeleprompterWindow(QWidget):
                 cached_pair = _base_sprite_memo.get(g_index)
                 if cached_pair is not None:
                     return cached_pair
-                fnt = self._make_font(g_obj.size_px, is_sub=g_obj.is_sub, family_override=g_obj.font_family)
+                fnt = self._make_font(g_obj.size_px, is_sub=g_obj.is_sub, family_override=g_obj.font_family, style=st)
                 g_col = secondary_color if g_obj.is_sub else primary_color
-                g_glow_sz = max(0, int(round(self._glow_size * (0.75 if g_obj.is_sub else 1.0))))
-                g_stroke_w = self._stroke_width * (0.75 if g_obj.is_sub else 1.0)
+                g_glow_sz = max(0, int(round(eff_glow_size * (0.75 if g_obj.is_sub else 1.0))))
+                g_stroke_w = eff_stroke_width * (0.75 if g_obj.is_sub else 1.0)
                 spr = _get_glyph_sprite(
                     g_obj.text,
                     fnt,
                     text_color=g_col,
-                    glow_enabled=self._glow_enabled,
+                    glow_enabled=eff_glow_enabled,
                     glow_size=g_glow_sz,
                     glow_alpha=eff_glow_alpha,
                     glow_color=glow_color,
-                    stroke_enabled=self._stroke_enabled,
+                    stroke_enabled=eff_stroke_enabled,
                     stroke_width=g_stroke_w,
                     stroke_color=stroke_color,
-                    shadow_enabled=self._shadow_enabled,
+                    shadow_enabled=eff_shadow_enabled,
                     shadow_color=shadow_color,
                 )
                 pair = (fnt, spr)
@@ -4620,7 +4794,17 @@ class TeleprompterWindow(QWidget):
                             painter.translate(ox, oy)
                             for glyph, g_col, scatter_a, edx, edy, escale, b_spr in scatter_items:
                                 self._draw_soft_glyph(
-                                    painter, glyph, g_col, scatter_a, edx, edy, escale, escale, 0.0, sprite=b_spr
+                                    painter,
+                                    glyph,
+                                    g_col,
+                                    scatter_a,
+                                    edx,
+                                    edy,
+                                    escale,
+                                    escale,
+                                    0.0,
+                                    sprite=b_spr,
+                                    style=st,
                                 )
                             painter.restore()
                     finally:
@@ -4701,6 +4885,7 @@ class TeleprompterWindow(QWidget):
                         enter_pose.scale * glyph_exit_pose.ghost_scale_y,
                         glyph_exit_pose.ghost_rot_deg,
                         sprite=base_sprite,
+                        style=st,
                     )
 
                 exit_alpha = (
@@ -4741,9 +4926,11 @@ class TeleprompterWindow(QWidget):
                         painter.translate(-pivot_x, -pivot_y)
 
                 if font is None:
-                    font = self._make_font(glyph.size_px, is_sub=glyph.is_sub, family_override=glyph.font_family)
-                glyph_glow_size = max(0, int(round(self._glow_size * (0.75 if glyph.is_sub else 1.0))))
-                glyph_stroke_w = self._stroke_width * (0.75 if glyph.is_sub else 1.0)
+                    font = self._make_font(
+                        glyph.size_px, is_sub=glyph.is_sub, family_override=glyph.font_family, style=st
+                    )
+                glyph_glow_size = max(0, int(round(eff_glow_size * (0.75 if glyph.is_sub else 1.0))))
+                glyph_stroke_w = eff_stroke_width * (0.75 if glyph.is_sub else 1.0)
 
                 prev_opacity = painter.opacity()
                 painter.setOpacity(prev_opacity * (opacity / 255.0))
@@ -4753,14 +4940,14 @@ class TeleprompterWindow(QWidget):
                             glyph.text,
                             font,
                             text_color=highlight_color,
-                            glow_enabled=self._glow_enabled,
+                            glow_enabled=eff_glow_enabled,
                             glow_size=glyph_glow_size,
                             glow_alpha=eff_glow_alpha,
                             glow_color=highlight_color,
-                            stroke_enabled=self._stroke_enabled,
+                            stroke_enabled=eff_stroke_enabled,
                             stroke_width=glyph_stroke_w,
                             stroke_color=stroke_color,
-                            shadow_enabled=self._shadow_enabled,
+                            shadow_enabled=eff_shadow_enabled,
                             shadow_color=shadow_color,
                         )
                         if hi_sprite is not None:
@@ -4787,14 +4974,14 @@ class TeleprompterWindow(QWidget):
                             glyph.text,
                             font,
                             text_color=highlight_color,
-                            glow_enabled=self._glow_enabled,
+                            glow_enabled=eff_glow_enabled,
                             glow_size=glyph_glow_size,
                             glow_alpha=eff_glow_alpha,
                             glow_color=highlight_color,
-                            stroke_enabled=self._stroke_enabled,
+                            stroke_enabled=eff_stroke_enabled,
                             stroke_width=glyph_stroke_w,
                             stroke_color=stroke_color,
-                            shadow_enabled=self._shadow_enabled,
+                            shadow_enabled=eff_shadow_enabled,
                             shadow_color=shadow_color,
                         )
                         if base_sprite is not None and hi_sprite is not None:
@@ -5173,6 +5360,8 @@ class TeleprompterWindow(QWidget):
         if entry.block.exit_style == ExitStyle.INSTANT or entry.block.exit_ms <= 0:
             self._entries = [e for e in self._entries if e.entry_id != entry.entry_id]
             return
+        if entry.frozen_style is None:
+            entry.frozen_style = self._capture_current_render_style()
         if immediate:
             entry.fade_at_ms = min(entry.fade_at_ms, now_ms) if entry.fade_at_ms is not None else now_ms
         elif entry.fade_at_ms is None:

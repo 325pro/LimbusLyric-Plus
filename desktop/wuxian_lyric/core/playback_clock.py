@@ -361,7 +361,8 @@ class PlaybackClockEngine:
         upcoming = _project(lines[following], display) if following < len(lines) else None
 
         # P2-05: Instrumental / no-lyric song header card for initial `instrumental_card_hold_sec`
-        if not lines and current is None:
+        # Only render when lyric resolution has completed (`lyric is not None`), never while loading (`None`).
+        if lyric is not None and not lines and current is None:
             hold_sec = max(0.0, float(mode_cfg.get("instrumental_card_hold_sec", 0) or 0))
             if (
                 hold_sec > 0.0

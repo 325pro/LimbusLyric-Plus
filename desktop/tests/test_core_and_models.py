@@ -1723,6 +1723,46 @@ class TestLocalLyricsAndClock:
         f3 = engine.build_mode_frame("teleprompter", snap_bwd, lyric, b"", {"bilingual_mode": "original"}, 1, 0.0)
         assert f3.seek_detected is True
 
+    def test_hotfix168_clock_no_fake_instrumental_card_while_lyric_loading(self) -> None:
+        track = TrackInfo(title="Loading Song", artist="Artist", duration_ms=180000, track_id="ld-1")
+        now_box = [100.0]
+        engine = PlaybackClockEngine(min_stay_ms=0, clock=lambda: now_box[0])
+        snap = PlaybackSnapshot(track=track, position_ms=1200, is_playing=True, sampled_monotonic=100.0)
+
+        # lyric=None means async lyric fetch is still in-flight -> MUST NOT flash fake title card!
+        f_loading = engine.build_mode_frame(
+            "teleprompter",
+            snap,
+            None,
+            b"",
+            {"bilingual_mode": "bilingual", "instrumental_card_hold_sec": 8},
+            1,
+            0.0,
+        )
+        assert f_loading.primary_text == ""
+        assert f_loading.secondary_text == ""
+        assert f_loading.current_line is None
+
+        # Once resolution explicitly confirms empty/no-lyric ParsedLyric(lines=[]), render title card!
+        confirmed_empty = ParsedLyric(
+            lines=[],
+            provider="none",
+            is_instrumental=False,
+            source_track_id=track.identity_key,
+        )
+        f_empty = engine.build_mode_frame(
+            "teleprompter",
+            snap,
+            confirmed_empty,
+            b"",
+            {"bilingual_mode": "bilingual", "instrumental_card_hold_sec": 8},
+            2,
+            0.0,
+        )
+        assert f_empty.primary_text == "Loading Song"
+        assert f_empty.secondary_text == "Artist"
+        assert f_empty.current_line is not None
+
 
 # ===========================================================================
 # 5. splayer_bridge.py
@@ -1916,6 +1956,320 @@ class TestSPlayerBridge:
         finally:
             bridge.close()
             blocker.close()
+
+    def test_hotfix168_splayer_bridge_dedup_no_clear_on_metadata_catchup_and_track_switching(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now_playing_state: dict[str, Any] = {
+            "state": "playing",
+            "position": 500,
+            "lyricLineCount": 0,
+            "lyricAvailable": False,
+            "lyric_empty": False,
+            "track": {
+                "id": "track-b",
+                "title": "Song B",
+                "artists": [{"name": "Mili"}],
+                "duration": 180000,
+            },
+        }
+        lyrics_api_state: dict[str, Any] = {
+            "trackId": "track-b",
+            "lines": [
+                {"startTime": 1000, "endTime": 3000, "text": "Line 1", "translatedLyric": "第一句"},
+                {"startTime": 3000, "endTime": 6000, "text": "Line 2", "translatedLyric": "第二句"},
+            ],
+        }
+
+        def fake_local(method: str, port: int, path: str, **kw: Any):
+            if path == "/api/now-playing":
+                return _FakeResponse(json_data=dict(now_playing_state))
+            if path == "/api/lyrics":
+                return _FakeResponse(json_data=dict(lyrics_api_state))
+            raise AssertionError(path)
+
+        monkeypatch.setattr("wuxian_lyric.core.splayer_bridge._local", fake_local)
+        bridge = SPlayerBridge(api_port=14558, bridge_port=0)
+        try:
+            # Pair a local session directly for _event tests
+            client_id = "c" * 32
+            token = "tok-168"
+            bridge._sessions[client_id] = [token, 0]
+
+            # 1. Poll Song B with lyricLineCount=0, lyricAvailable=False
+            snap = bridge.poll_snapshot()
+            assert snap is not None and snap.track.track_id == "track-b"
+            assert bridge.status()["track_switching"] is False
+
+            # 2. Push 2 lines via /push-lyrics
+            push_lines = [
+                {"startTime": 1000, "endTime": 3000, "text": "Line 1", "translatedLyric": "第一句"},
+                {"startTime": 3000, "endTime": 6000, "text": "Line 2", "translatedLyric": "第二句"},
+            ]
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 1, "event": "lyricChange", "trackKey": "id:track-b", "lines": push_lines},
+                push=True,
+            )
+            assert code == 200
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 2
+            rev_after_push = bridge.lyric_revision
+
+            # 3. Subsequent /api/now-playing metadata catches up: lyricLineCount 0 -> 2, lyricAvailable False -> True
+            #    MUST NOT clear bridge.lyric and MUST NOT increment lyric_revision!
+            now_playing_state["lyricLineCount"] = 2
+            now_playing_state["lyricAvailable"] = True
+            bridge.poll_snapshot()
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 2
+            assert bridge.lyric_revision == rev_after_push
+            assert bridge._needs_lyric_refresh is False
+
+            # 4. /notify lyricChange on same track MUST NOT clear existing self._lyric or bump lyric_revision!
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 2, "event": "lyricChange", "trackKey": "id:track-b"},
+                push=False,
+            )
+            assert code == 200
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 2
+            assert bridge.lyric_revision == rev_after_push
+            assert bridge._needs_lyric_refresh is True
+
+            # 5. Duplicate /push-lyrics with identical lines MUST NOT bump lyric_revision and clears refresh flag!
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 3, "event": "lyricChange", "trackKey": "id:track-b", "lines": push_lines},
+                push=True,
+            )
+            assert code == 200
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 2
+            assert bridge.lyric_revision == rev_after_push
+            assert bridge._needs_lyric_refresh is False
+
+            # 6. Different positive lyricLineCount (2 -> 3) preserves old lyric until poll_lyrics() swaps atomically!
+            now_playing_state["lyricLineCount"] = 3
+            bridge.poll_snapshot()
+            assert bridge.lyric is not None and len(bridge.lyric.lines) == 2
+            assert bridge.lyric_revision == rev_after_push
+            assert bridge._needs_lyric_refresh is True
+
+            lyrics_api_state["lines"] = [
+                {"startTime": 1000, "endTime": 2500, "text": "New 1", "translatedLyric": "新一句"},
+                {"startTime": 2500, "endTime": 4500, "text": "New 2", "translatedLyric": "新二句"},
+                {"startTime": 4500, "endTime": 7000, "text": "New 3", "translatedLyric": "新三句"},
+            ]
+            refreshed = bridge.poll_lyrics()
+            assert refreshed is not None and len(refreshed.lines) == 3
+            assert refreshed.lines[0].text == "New 1"
+            assert bridge.lyric_revision == rev_after_push + 1
+            assert bridge._needs_lyric_refresh is False
+
+            # 7. Explicit lyric_empty=True on same track STILL clears bridge.lyric (P2-1 preserved!)
+            rev_before_empty = bridge.lyric_revision
+            now_playing_state["lyric_empty"] = True
+            bridge.poll_snapshot()
+            assert bridge.lyric is None
+            assert bridge.lyric_empty is True
+            assert bridge.lyric_revision == rev_before_empty + 1
+
+            # 8. /notify trackChange sets status()["track_switching"] == True until new track arrives
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 4, "event": "trackChange", "trackKey": "id:track-c"},
+                push=False,
+            )
+            assert code == 200
+            assert bridge.status()["track_switching"] is True
+            now_playing_state["lyric_empty"] = False
+            now_playing_state["lyricLineCount"] = 0
+            now_playing_state["lyricAvailable"] = False
+            now_playing_state["track"] = {
+                "id": "track-c",
+                "title": "Song C",
+                "artists": [{"name": "Mili"}],
+                "duration": 190000,
+            }
+            snap_c = bridge.poll_snapshot()
+            assert snap_c is not None and snap_c.track.track_id == "track-c"
+            assert bridge.status()["track_switching"] is False
+        finally:
+            bridge.close()
+
+    def test_audit172_p1_01_p1_02_p1_03_p2_03_splayer_bridge_regressions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        now_playing_state: dict[str, Any] = {
+            "state": "playing",
+            "position": 1000,
+            "lyricLineCount": 1,
+            "lyricAvailable": True,
+            "lyric_empty": False,
+            "track": {
+                "id": "track-172",
+                "title": "Audit Track",
+                "artists": [{"name": "Mili"}],
+                "duration": 180000,
+            },
+        }
+        poll_started = threading.Event()
+        release_poll1 = threading.Event()
+        lyrics_calls = [0]
+
+        def fake_local(method: str, port: int, path: str, **kw: Any):
+            if path == "/api/now-playing":
+                return _FakeResponse(json_data=dict(now_playing_state))
+            if path == "/api/lyrics":
+                lyrics_calls[0] += 1
+                if lyrics_calls[0] == 1:
+                    poll_started.set()
+                    release_poll1.wait(timeout=3.0)
+                    return _FakeResponse(
+                        json_data={
+                            "trackId": "track-172",
+                            "lines": [
+                                {"startTime": 1000, "endTime": 4000, "text": "Stale Refresh Line"},
+                            ],
+                        }
+                    )
+                return _FakeResponse(
+                    json_data={
+                        "trackId": "track-172",
+                        "lines": [
+                            {"startTime": 1000, "endTime": 4000, "text": "Newest Refresh Line"},
+                        ],
+                    }
+                )
+            raise AssertionError(path)
+
+        monkeypatch.setattr("wuxian_lyric.core.splayer_bridge._local", fake_local)
+        bridge = SPlayerBridge(api_port=14558, bridge_port=0)
+        try:
+            client_id = "d" * 32
+            token = "tok-172"
+            bridge._sessions[client_id] = [token, 0]
+
+            assert bridge.poll_snapshot() is not None
+
+            # P1-01: Same text/start/end/translation with DIFFERENT per-word timings MUST update lyric & revision!
+            words_v1 = [
+                {
+                    "startTime": 1000,
+                    "endTime": 4000,
+                    "text": "Hello world",
+                    "translatedLyric": "你好世界",
+                    "words": [
+                        {"startTime": 1000, "endTime": 2000, "word": "Hello "},
+                        {"startTime": 2000, "endTime": 4000, "word": "world"},
+                    ],
+                }
+            ]
+            words_v2 = [
+                {
+                    "startTime": 1000,
+                    "endTime": 4000,
+                    "text": "Hello world",
+                    "translatedLyric": "你好世界",
+                    "words": [
+                        {"startTime": 1000, "endTime": 1500, "word": "Hello "},
+                        {"startTime": 1500, "endTime": 4000, "word": "world"},
+                    ],
+                }
+            ]
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 1, "event": "lyricChange", "trackKey": "id:track-172", "lines": words_v1},
+                push=True,
+            )
+            assert code == 200
+            rev1 = bridge.lyric_revision
+            assert bridge.lyric is not None and bridge.lyric.lines[0].words[0].end_ms == 2000
+
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 2, "event": "lyricChange", "trackKey": "id:track-172", "lines": words_v2},
+                push=True,
+            )
+            assert code == 200
+            assert bridge.lyric_revision == rev1 + 1, "refined word timings MUST increment lyric_revision"
+            assert bridge.lyric is not None and bridge.lyric.lines[0].words[0].end_ms == 1500
+
+            # P1-02: Two consecutive lyricChange events — late poll #1 MUST NOT clear _needs_lyric_refresh or overwrite!
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 3, "event": "lyricChange", "trackKey": "id:track-172"},
+                push=False,
+            )
+            assert code == 200 and bridge._needs_lyric_refresh is True
+
+            t1 = threading.Thread(target=bridge.poll_lyrics, daemon=True)
+            t1.start()
+            assert poll_started.wait(timeout=2.0)
+
+            # Second lyricChange arrives while poll #1 is in flight!
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 4, "event": "lyricChange", "trackKey": "id:track-172"},
+                push=False,
+            )
+            assert code == 200 and bridge._needs_lyric_refresh is True
+
+            # Release stale poll #1 -> must NOT clear _needs_lyric_refresh and must NOT write stale line!
+            release_poll1.set()
+            t1.join(timeout=2.0)
+            assert bridge._needs_lyric_refresh is True
+            assert bridge.lyric is not None and bridge.lyric.lines[0].text == "Hello world"
+
+            # Next poll #2 succeeds under latest refresh_gen and clears _needs_lyric_refresh!
+            refreshed = bridge.poll_lyrics()
+            assert refreshed is not None and refreshed.lines[0].text == "Newest Refresh Line"
+            assert bridge._needs_lyric_refresh is False
+
+            # P2-03: Stale lyric_empty=True lingering in now-playing after push-lyrics MUST NOT clear loaded lyrics;
+            # only a genuine False -> True rising edge clears them!
+            now_playing_state["lyric_empty"] = True
+            bridge.poll_snapshot()  # rising edge False -> True clears lyric and records _last_poll_lyric_empty=True
+            assert bridge.lyric is None and bridge.lyric_empty is True
+
+            # Fresh lyrics arrive via /push-lyrics while now-playing still carries stale lyric_empty=True
+            code, _ = bridge._event(
+                client_id,
+                token,
+                {"sequence": 5, "event": "lyricChange", "trackKey": "id:track-172", "lines": words_v2},
+                push=True,
+            )
+            assert code == 200 and bridge.lyric is not None
+            rev_pushed = bridge.lyric_revision
+
+            # Stale lyric_empty=True on next poll_snapshot (NOT a rising edge) MUST preserve bridge.lyric!
+            bridge.poll_snapshot()
+            assert bridge.lyric is not None and bridge.lyric.lines[0].text == "Hello world"
+            assert bridge.lyric_revision == rev_pushed
+
+            # Reset to lyric_empty=False, then genuine rising edge lyric_empty=True clears cleanly
+            now_playing_state["lyric_empty"] = False
+            bridge.poll_snapshot()
+            assert bridge.lyric is not None
+            now_playing_state["lyric_empty"] = True
+            bridge.poll_snapshot()
+            assert bridge.lyric is None and bridge.lyric_empty is True
+
+            # P1-03: get_atomic_poll_state() returns consistent (status, snap, lyric, rev) under one lock
+            st, snap_a, lyr_a, rev_a = bridge.get_atomic_poll_state()
+            assert st["connected"] is True and st["track_switching"] is False
+            assert snap_a is not None and snap_a.track.track_id == "track-172"
+            assert lyr_a is None and rev_a == bridge.lyric_revision
+        finally:
+            bridge.close()
 
 
 # ===========================================================================
@@ -2164,5 +2518,404 @@ class TestArtFontSelectionHotfix135:
             ov_picked2 = controller._recompute_track_visual_override(reroll_random=False)
             assert ov_picked2 is not None
             assert ov_picked2.get("font_family") == "手写水墨体"
+        finally:
+            controller.shutdown()
+
+    def test_hotfix168_app_switch_anti_flap_no_blank_refresh_and_overlay_hook_order(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+        from wuxian_lyric.app import WuxianApplication
+
+        monkeypatch.setenv("WUXIAN_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("WUXIAN_DATA_DIR", str(tmp_path))
+        cfg = ConfigManager(path=tmp_path / "hotfix168_app.json")
+        cfg.set("general", "selected_player", "generic_music", save=False)
+        cfg.set("general", "mode_preference", "auto", save=False)
+        cfg.set("splayer", "enabled", True, save=True)
+
+        controller = WuxianApplication(
+            config=cfg,
+            demo_mode=False,
+            show_startup_dialogs=False,
+            start_workers=False,
+        )
+        try:
+            # 1. During SPlayer track_switching=True, _poll_live_media MUST NOT fall back to media_tracker
+            bridge = MagicMock()
+            bridge.status.return_value = {"online": True, "connected": True, "track_switching": True}
+            bridge.get_atomic_state.return_value = (None, None, 1)
+            bridge.lyric_empty = False
+            bridge.resolve_lyrics.return_value = None
+            controller.splayer_bridge = bridge
+
+            tracker = MagicMock()
+            splayer_mirror_snap = PlaybackSnapshot(
+                track=TrackInfo(
+                    title="Mirror Song",
+                    artist="Mili",
+                    player_id="SPlayer.exe",
+                    player_name="SPlayer-Next",
+                    source_platform="splayer",
+                    duration_ms=180000,
+                ),
+                position_ms=1000,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=False,
+                source_backend="gsmtc",
+            )
+            tracker.poll_snapshot.return_value = splayer_mirror_snap
+            tracker.list_players.return_value = []
+            controller.platform.media_tracker = tracker
+
+            controller._poll_live_media(time.monotonic(), poll_players=False)
+            assert tracker.poll_snapshot.call_count == 0, "must not poll media_tracker during SPlayer track_switching"
+
+            # 2. Even when track_switching=False & SPlayer connected in auto mode, SPlayer GSMTC/MPRIS mirror is dropped
+            bridge.status.return_value = {"online": True, "connected": True, "track_switching": False}
+            controller._poll_live_media(time.monotonic(), poll_players=False)
+            assert controller._current_snapshot is None, "must drop SPlayer GSMTC/MPRIS mirror while SPlayerBridge connected"
+
+            # 3. Same-track SPlayer refresh with resolved=None & lyric_empty=False MUST NOT blank _current_lyric!
+            sp_track = TrackInfo(
+                title="Compass",
+                artist="Mili",
+                player_id="splayer",
+                player_name="SPlayer-Next",
+                source_platform="splayer",
+                track_id="sp-168",
+                duration_ms=180000,
+            )
+            sp_snap = PlaybackSnapshot(
+                track=sp_track,
+                position_ms=2000,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=True,
+                source_backend="splayer",
+            )
+            existing_lyr = ParsedLyric(
+                lines=[LyricLine(0, 4000, "Keep Me")],
+                provider="splayer",
+                source_track_id=sp_track.identity_key,
+            )
+            resolve_done = threading.Event()
+            bridge.resolve_lyrics.side_effect = lambda *_a, **_kw: (resolve_done.set(), None)[1]
+            bridge.lyric_empty = False
+            bridge.get_atomic_state.return_value = (sp_snap, None, 2)
+
+            with controller._state_lock:
+                controller._current_snapshot = sp_snap
+                controller._current_track_key = sp_track.identity_key
+                controller._current_lyric = existing_lyr
+            controller._schedule_lyric_fetch(sp_snap, splayer_lyric=None, splayer_rev=2)
+            assert resolve_done.wait(timeout=2.0)
+            time.sleep(0.05)
+            assert controller._current_lyric is existing_lyr, "same-track SPlayer refresh blanked valid _current_lyric!"
+
+            # 4. Confirmed no-lyric in non-SPlayer mode writes explicit empty ParsedLyric(provider="none")
+            ne_track = TrackInfo(
+                title="Pure Piano",
+                artist="Solo",
+                player_id="cloudmusic.exe",
+                player_name="网易云音乐",
+                source_platform="netease",
+                track_id="ne-168",
+                duration_ms=180000,
+            )
+            ne_snap = PlaybackSnapshot(
+                track=ne_track,
+                position_ms=1000,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=False,
+                source_backend="gsmtc",
+            )
+            find_done = threading.Event()
+            controller.lyric_engine = MagicMock()
+            controller.lyric_engine.find.side_effect = lambda *_a, **_kw: (find_done.set(), None)[1]
+            with controller._state_lock:
+                controller._current_snapshot = ne_snap
+                controller._current_track_key = ne_track.identity_key
+                controller._current_lyric = None
+            controller._schedule_lyric_fetch(ne_snap)
+            assert find_done.wait(timeout=2.0)
+            time.sleep(0.05)
+            assert controller._current_lyric is not None
+            assert controller._current_lyric.lines == []
+            assert controller._current_lyric.provider == "none"
+            assert controller._current_lyric.source_track_id == ne_track.identity_key
+
+            # 5. _handle_ui_event("track_changed") invokes overlay_manager.on_track_changed BEFORE _recompute_track_visual_override!
+            call_order: list[str] = []
+            monkeypatch.setattr(
+                controller.overlay_manager,
+                "on_track_changed",
+                lambda key: call_order.append(f"on_track_changed:{key}"),
+                raising=False,
+            )
+            orig_recompute = controller._recompute_track_visual_override
+            monkeypatch.setattr(
+                controller,
+                "_recompute_track_visual_override",
+                lambda **kw: (call_order.append("recompute"), orig_recompute(**kw))[1],
+            )
+            with controller._state_lock:
+                controller._current_track_key = "netease:99|NextSong|Artist"
+                controller._playback_gen = 42
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:99|NextSong|Artist", "playback_gen": 42},
+            )
+            assert call_order[:2] == ["on_track_changed:netease:99|NextSong|Artist", "recompute"]
+        finally:
+            controller.shutdown()
+
+    def test_audit172_p1_03_p1_04_p2_01_p2_02_app_regressions(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+        from wuxian_lyric.app import WuxianApplication
+
+        monkeypatch.setenv("WUXIAN_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("WUXIAN_DATA_DIR", str(tmp_path))
+        cfg = ConfigManager(path=tmp_path / "audit172_app.json")
+        cfg.set("general", "selected_player", "generic_music", save=False)
+        cfg.set("general", "mode_preference", "auto", save=False)
+        cfg.set("general", "pause_hide_enabled", True, save=False)
+        cfg.set("general", "pause_hide_seconds", 0, save=False)
+        cfg.set("splayer", "enabled", True, save=True)
+
+        controller = WuxianApplication(
+            config=cfg,
+            demo_mode=False,
+            show_startup_dialogs=False,
+            start_workers=False,
+        )
+        try:
+            # P1-03 + P2-01: Even with connected=False, track_switching=True blocks media_tracker fallback,
+            # freezes old track in _on_render_tick (zero advancing dispatch_frames / pause_hide_seconds=0),
+            # and does NOT trigger 1.5s disconnect grace clear!
+            old_track = TrackInfo(
+                title="Old Song",
+                artist="Mili",
+                player_id="splayer",
+                player_name="SPlayer-Next",
+                source_platform="splayer",
+                track_id="sp-old",
+                duration_ms=180000,
+            )
+            old_snap = PlaybackSnapshot(
+                track=old_track,
+                position_ms=5000,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=True,
+                source_backend="splayer",
+            )
+            old_lyric = ParsedLyric(
+                lines=[LyricLine(0, 6000, "Old Line 1"), LyricLine(6000, 12000, "Old Line 2")],
+                provider="splayer",
+                source_track_id=old_track.identity_key,
+            )
+            with controller._state_lock:
+                controller._current_snapshot = old_snap
+                controller._current_track_key = old_track.identity_key
+                controller._current_lyric = old_lyric
+                controller._playback_gen = 10
+                controller._rendered_playback_gen = 10
+
+            bridge = MagicMock()
+            bridge.get_atomic_poll_state.return_value = (
+                {"online": False, "connected": False, "track_switching": True},
+                None,
+                None,
+                1,
+            )
+            bridge.lyric_empty = False
+            bridge.lyric_offset_ms = 0
+            controller.splayer_bridge = bridge
+
+            tracker = MagicMock()
+            tracker.poll_snapshot.return_value = PlaybackSnapshot(
+                track=TrackInfo(
+                    title="Old Song",
+                    artist="Mili",
+                    player_id="SPlayer.exe",
+                    player_name="SPlayer-Next",
+                    source_platform="splayer",
+                    duration_ms=180000,
+                ),
+                position_ms=5200,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=False,
+                source_backend="gsmtc",
+            )
+            controller.platform.media_tracker = tracker
+
+            t0 = time.monotonic()
+            controller._poll_live_media(t0, poll_players=False)
+            controller._poll_live_media(t0 + 2.5, poll_players=False)
+            assert tracker.poll_snapshot.call_count == 0, "connected=False + track_switching=True must still block media_tracker"
+            assert controller._splayer_switch_freezing is True
+            assert controller._empty_poll_since is None
+            assert controller._current_snapshot is old_snap
+
+            dispatch_mock = MagicMock()
+            clear_mock = MagicMock()
+            monkeypatch.setattr(controller.overlay_manager, "dispatch_frames", dispatch_mock)
+            monkeypatch.setattr(controller.overlay_manager, "clear_playback", clear_mock)
+            controller._on_render_tick()
+            assert dispatch_mock.call_count == 0, "switch_freezing must NOT dispatch advancing old-track frames"
+            assert clear_mock.call_count == 0, "switch_freezing must NOT clear/hide overlays"
+            assert controller.clock_engine.paused_hidden(seconds=0) is False
+
+            # Residual P1 (#176): When track_switching times out (True -> False) with still NO valid snapshot,
+            # _empty_poll_since starts accumulating for the 1.5s grace window while _splayer_switch_freezing
+            # MUST REMAIN True so _on_render_tick() NEVER replays the retired old track during the grace window!
+            bridge.get_atomic_poll_state.return_value = (
+                {"online": True, "connected": True, "track_switching": False},
+                None,
+                None,
+                1,
+            )
+            t_timeout = t0 + 3.0
+            controller._poll_live_media(t_timeout, poll_players=False)
+            assert controller._empty_poll_since == t_timeout
+            assert controller._splayer_switch_freezing is True
+            controller._on_render_tick()
+            assert dispatch_mock.call_count == 0, "must NOT replay retired old track during post-timeout grace window!"
+
+            # Once the 1.5s grace expires cleanly -> clears snapshot AND releases _splayer_switch_freezing!
+            controller._poll_live_media(t_timeout + 1.6, poll_players=False)
+            assert controller._current_snapshot is None
+            assert controller._splayer_switch_freezing is False
+            assert controller._switch_freeze_retired_gen == -1
+
+            # Also verify receiving a valid new snapshot directly via _poll_live_media releases _splayer_switch_freezing!
+            new_track = TrackInfo(
+                title="New Song",
+                artist="Mili",
+                player_id="splayer",
+                player_name="SPlayer-Next",
+                source_platform="splayer",
+                track_id="sp-new",
+                duration_ms=200000,
+            )
+            new_snap = PlaybackSnapshot(
+                track=new_track,
+                position_ms=500,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=True,
+                source_backend="splayer",
+            )
+            new_lyric = ParsedLyric(
+                lines=[LyricLine(0, 5000, "New Line 1")],
+                provider="splayer",
+                source_track_id=new_track.identity_key,
+            )
+            with controller._state_lock:
+                controller._current_snapshot = old_snap
+                controller._current_track_key = old_track.identity_key
+                controller._splayer_switch_freezing = True
+                controller._switch_freeze_retired_gen = 10
+                controller._empty_poll_since = t_timeout
+            bridge.get_atomic_poll_state.return_value = (
+                {"online": True, "connected": True, "track_switching": False},
+                new_snap,
+                new_lyric,
+                2,
+            )
+            controller._poll_live_media(t_timeout + 0.5, poll_players=False)
+            assert controller._splayer_switch_freezing is False
+            assert controller._switch_freeze_retired_gen == -1
+            assert controller._current_snapshot is new_snap
+            # Drain queued track_changed to test P1-04 _on_render_tick running BEFORE UI-queue track_changed!
+            while not controller._ui_queue.empty():
+                controller._ui_queue.get_nowait()
+
+            # P1-04: New track arrives -> _on_render_tick runs BEFORE UI-queue track_changed drains!
+            # Must STILL invoke on_track_changed -> _recompute_track_visual_override -> dispatch_frames in exact order,
+            # and subsequent delayed track_changed is idempotently skipped!
+
+            events: list[str] = []
+            monkeypatch.setattr(
+                controller.overlay_manager,
+                "on_track_changed",
+                lambda key: events.append(f"on_track_changed:{key}"),
+                raising=False,
+            )
+            orig_recompute = controller._recompute_track_visual_override
+            monkeypatch.setattr(
+                controller,
+                "_recompute_track_visual_override",
+                lambda **kw: (events.append("recompute"), orig_recompute(**kw))[1],
+            )
+            monkeypatch.setattr(
+                controller.overlay_manager,
+                "dispatch_frames",
+                lambda frames: events.append(f"dispatch:{frames['teleprompter'].track.identity_key}"),
+            )
+
+            with controller._state_lock:
+                controller._splayer_switch_freezing = False
+                controller._current_snapshot = new_snap
+                controller._current_track_key = new_track.identity_key
+                controller._current_lyric = new_lyric
+                controller._playback_gen = 11
+
+            # Render tick runs BEFORE track_changed arrives in _ui_queue!
+            controller._on_render_tick()
+            assert events == [
+                f"on_track_changed:{new_track.identity_key}",
+                "recompute",
+                f"dispatch:{new_track.identity_key}",
+            ]
+
+            # Late track_changed for playback_gen=11 is idempotently skipped!
+            events.clear()
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": new_track.identity_key, "playback_gen": 11},
+            )
+            assert events == []
+
+            # P2-02: Exception during lyric fetch MUST keep _current_lyric = None (no fake empty ParsedLyric!)
+            err_track = TrackInfo(
+                title="Network Error Song",
+                artist="Tester",
+                player_id="cloudmusic.exe",
+                player_name="网易云音乐",
+                source_platform="netease",
+                track_id="ne-err",
+                duration_ms=180000,
+            )
+            err_snap = PlaybackSnapshot(
+                track=err_track,
+                position_ms=1000,
+                is_playing=True,
+                sampled_monotonic=time.monotonic(),
+                super_mode=False,
+                source_backend="gsmtc",
+            )
+            err_done = threading.Event()
+
+            def _raise_net(*_a: Any, **_kw: Any) -> None:
+                err_done.set()
+                raise RuntimeError("transient network failure")
+
+            controller.lyric_engine = MagicMock()
+            controller.lyric_engine.find.side_effect = _raise_net
+            with controller._state_lock:
+                controller._current_snapshot = err_snap
+                controller._current_track_key = err_track.identity_key
+                controller._current_lyric = None
+            controller._schedule_lyric_fetch(err_snap)
+            assert err_done.wait(timeout=2.0)
+            time.sleep(0.05)
+            assert controller._current_lyric is None, "fetch exception must NOT write fake empty ParsedLyric!"
         finally:
             controller.shutdown()

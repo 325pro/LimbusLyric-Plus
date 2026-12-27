@@ -473,6 +473,9 @@ class WuxianApplication(QObject):
         self._media_thread: threading.Thread | None = None
         self._empty_poll_since: float | None = None
         self._playback_gen: int = 0
+        self._rendered_playback_gen: int = -1
+        self._splayer_switch_freezing: bool = False
+        self._switch_freeze_retired_gen: int = -1
         self._playback_active_on_overlays: bool = False
         self._consumed_mode_settings_signal: str | None = None
         self._last_lyric_save_error: str = ""
@@ -1121,17 +1124,33 @@ class WuxianApplication(QObject):
 
         if splayer_enabled:
             bridge = self.splayer_bridge
-            splayer_status = bridge.status()
             if strict_splayer or (not strict_specific_sys and mode_pref != "normal"):
-                if hasattr(bridge, "get_atomic_state"):
-                    splayer_snap, splayer_lyric, splayer_rev = bridge.get_atomic_state()
-                else:
-                    splayer_snap = bridge.snapshot
-                    splayer_lyric = bridge.lyric
-                    splayer_rev = bridge.lyric_revision
+                poll_state_fn = getattr(bridge, "get_atomic_poll_state", None)
+                used_atomic_poll = False
+                if callable(poll_state_fn):
+                    raw_poll = poll_state_fn()
+                    if isinstance(raw_poll, tuple) and len(raw_poll) == 4:
+                        splayer_status, splayer_snap, splayer_lyric, splayer_rev = raw_poll
+                        used_atomic_poll = True
+                if not used_atomic_poll:
+                    splayer_status = bridge.status()
+                    if hasattr(bridge, "get_atomic_state"):
+                        splayer_snap, splayer_lyric, splayer_rev = bridge.get_atomic_state()
+                    else:
+                        splayer_snap = bridge.snapshot
+                        splayer_lyric = bridge.lyric
+                        splayer_rev = bridge.lyric_revision
+            else:
+                splayer_status = bridge.status()
+
+        splayer_connected = bool(splayer_enabled and splayer_status.get("connected"))
+        # P1-03: Respect track_switching independently of transient splayer_connected dips!
+        splayer_track_switching = bool(splayer_enabled and splayer_status.get("track_switching"))
+        splayer_eligible = bool(splayer_enabled and not strict_specific_sys and mode_pref != "normal")
+        skip_sys_for_splayer_switch = bool(splayer_eligible and splayer_track_switching)
 
         sys_snap: PlaybackSnapshot | None = None
-        if not strict_splayer:
+        if not strict_splayer and not skip_sys_for_splayer_switch:
             if strict_specific_sys or mode_pref == "normal" or (
                 mode_pref != "super" and (splayer_snap is None or not splayer_snap.is_playing)
             ):
@@ -1142,6 +1161,18 @@ class WuxianApplication(QObject):
                     sys_snap = None
                 if sys_snap is not None and not self._snapshot_matches_selected_player(
                     sys_snap, selected_player, mode_preference=mode_pref
+                ):
+                    sys_snap = None
+                if (
+                    sys_snap is not None
+                    and (splayer_connected or splayer_track_switching)
+                    and mode_pref == "auto"
+                    and not strict_specific_sys
+                    and (
+                        str(sys_snap.track.source_platform or "").strip().lower() == "splayer"
+                        or "splayer" in str(sys_snap.track.player_id or "").lower()
+                        or "splayer" in str(sys_snap.track.player_name or "").lower()
+                    )
                 ):
                     sys_snap = None
 
@@ -1184,6 +1215,12 @@ class WuxianApplication(QObject):
                 if sel_gen != self._player_selection_gen or self._live_player_mode_pair() != (selected_player, mode_pref):
                     return
                 self._splayer_status_cache = splayer_status
+                if splayer_track_switching and (strict_splayer or splayer_eligible):
+                    # P2-01: Freeze old track during SPlayer track-switch gap without advancing
+                    # disconnect grace or triggering pause_hide_seconds=0!
+                    self._splayer_switch_freezing = True
+                    self._empty_poll_since = None
+                    return
                 if self._current_snapshot is not None or self._current_track_key:
                     mismatched_active = (
                         self._current_snapshot is not None
@@ -1203,6 +1240,8 @@ class WuxianApplication(QObject):
                         self._lyric_revision += 1
                         self._last_splayer_lyric_rev = -1
                         self._empty_poll_since = None
+                        self._splayer_switch_freezing = False
+                        self._switch_freeze_retired_gen = -1
                         self._playback_gen += 1
                         cleared_gen = self._playback_gen
                     elif self._empty_poll_since is None:
@@ -1219,8 +1258,13 @@ class WuxianApplication(QObject):
                         self._lyric_revision += 1
                         self._last_splayer_lyric_rev = -1
                         self._empty_poll_since = None
+                        self._splayer_switch_freezing = False
+                        self._switch_freeze_retired_gen = -1
                         self._playback_gen += 1
                         cleared_gen = self._playback_gen
+                else:
+                    self._splayer_switch_freezing = False
+                    self._switch_freeze_retired_gen = -1
             if cleared_gen is not None:
                 self._playback_cleared_sig.emit(cleared_gen)
             return
@@ -1234,6 +1278,8 @@ class WuxianApplication(QObject):
                 return
             was_empty = self._current_snapshot is None or not self._current_track_key
             self._splayer_status_cache = splayer_status
+            self._splayer_switch_freezing = False
+            self._switch_freeze_retired_gen = -1
             self._empty_poll_since = None
             self._current_snapshot = chosen
             new_key = chosen.track.identity_key
@@ -1324,6 +1370,7 @@ class WuxianApplication(QObject):
 
         def _worker() -> None:
             resolved: ParsedLyric | None = None
+            fetch_failed = False
             try:
                 # 1. Manual user override ALWAYS wins (unless explicitly restoring online)
                 if not force_online:
@@ -1397,6 +1444,7 @@ class WuxianApplication(QObject):
                     ):
                         resolved = None
             except Exception as exc:
+                fetch_failed = True
                 self.logger.warning("Lyric resolution failed for %s: %s", track.title, exc)
                 resolved = None
 
@@ -1409,6 +1457,28 @@ class WuxianApplication(QObject):
                     or self._current_track_key != track.identity_key
                 ):
                     return
+                if resolved is None:
+                    if (
+                        splayer_rev is not None
+                        and self._current_lyric is not None
+                        and self._current_lyric.source_track_id == track.identity_key
+                        and not getattr(self.splayer_bridge, "lyric_empty", False)
+                    ):
+                        return
+                    if (
+                        not fetch_failed
+                        and (
+                            not snapshot.super_mode
+                            or force_online
+                            or bool(getattr(self.splayer_bridge, "lyric_empty", False))
+                        )
+                    ):
+                        resolved = ParsedLyric(
+                            lines=[],
+                            provider="none",
+                            is_instrumental=False,
+                            source_track_id=track.identity_key,
+                        )
                 self._current_lyric = resolved
                 self._lyric_revision += 1
 
@@ -1492,6 +1562,7 @@ class WuxianApplication(QObject):
             cover_bytes = self._current_cover_bytes
             lyric_rev = self._lyric_revision
             playback_gen = self._playback_gen
+            switch_freezing = self._splayer_switch_freezing
             splayer_status = dict(self._splayer_status_cache)
 
         snap_cfg = self._get_config_snapshot()
@@ -1551,44 +1622,62 @@ class WuxianApplication(QObject):
 
         frames: dict[OverlayModeId, ActiveLyricFrame] = {}
         if has_active_playback and snapshot is not None:
-            identity = snapshot.track.identity_key
-            track_offset = int(track_offsets.get(identity, 0))
-            splayer_offset = int(self.splayer_bridge.lyric_offset_ms) if snapshot.super_mode else 0
-            combined_offset = global_offset_ms + track_offset + splayer_offset
+            if switch_freezing:
+                # P2-01: While waiting for SPlayer's next track during a track switch, stop
+                # extrapolating old-track lines and smoothly retire outgoing active lines once.
+                if self._switch_freeze_retired_gen != playback_gen:
+                    self._switch_freeze_retired_gen = playback_gen
+                    tp_win = getattr(self.overlay_manager, "_teleprompter", None)
+                    prep_fn = getattr(tp_win, "prepare_track_switch", None) if tp_win is not None else None
+                    if callable(prep_fn):
+                        try:
+                            prep_fn(f"__splayer_switch__:{playback_gen}")
+                        except Exception as exc:
+                            self.logger.warning("Teleprompter switch-freeze retire failed: %s", exc)
+            else:
+                # P1-04: Synchronously run track-switch cleanup & new-track random style BEFORE
+                # building/dispatching the first frame of a new `playback_gen`!
+                if playback_gen != self._rendered_playback_gen:
+                    self._prepare_overlays_for_track_change(snapshot.track.identity_key, playback_gen)
 
-            instrumental_hold_sec = int(lyrics_cfg.get("instrumental_card_hold_sec", 8))
+                identity = snapshot.track.identity_key
+                track_offset = int(track_offsets.get(identity, 0))
+                splayer_offset = int(self.splayer_bridge.lyric_offset_ms) if snapshot.super_mode else 0
+                combined_offset = global_offset_ms + track_offset + splayer_offset
 
-            for mode_id in ALL_OVERLAY_MODES:
-                m_cfg = overlays_cfg.get(mode_id, {}) or {}
-                frame_cfg = {
-                    "bilingual_mode": m_cfg.get("bilingual_mode", "bilingual"),
-                    "min_stay_ms": 0,
-                    "offset_ms": combined_offset,
-                    "pause_hide_enabled": pause_hide_enabled,
-                    "pause_hide_seconds": pause_hide_seconds,
-                    "instrumental_card_hold_sec": instrumental_hold_sec,
-                }
-                frames[mode_id] = self.clock_engine.build_mode_frame(
-                    mode_id,
-                    snapshot,
-                    projected_lyric,
-                    cover_bytes,
-                    frame_cfg,
-                    lyric_rev,
-                    climax_energy,
-                )
+                instrumental_hold_sec = int(lyrics_cfg.get("instrumental_card_hold_sec", 8))
 
-            if not self._manual_output_paused:
-                self._playback_active_on_overlays = True
-                self.overlay_manager.dispatch_frames(frames)
-            elif self._playback_active_on_overlays:
-                self._hide_overlays_for_manual_pause()
+                for mode_id in ALL_OVERLAY_MODES:
+                    m_cfg = overlays_cfg.get(mode_id, {}) or {}
+                    frame_cfg = {
+                        "bilingual_mode": m_cfg.get("bilingual_mode", "bilingual"),
+                        "min_stay_ms": 0,
+                        "offset_ms": combined_offset,
+                        "pause_hide_enabled": pause_hide_enabled,
+                        "pause_hide_seconds": pause_hide_seconds,
+                        "instrumental_card_hold_sec": instrumental_hold_sec,
+                    }
+                    frames[mode_id] = self.clock_engine.build_mode_frame(
+                        mode_id,
+                        snapshot,
+                        projected_lyric,
+                        cover_bytes,
+                        frame_cfg,
+                        lyric_rev,
+                        climax_energy,
+                    )
+
+                if not self._manual_output_paused:
+                    self._playback_active_on_overlays = True
+                    self.overlay_manager.dispatch_frames(frames)
+                elif self._playback_active_on_overlays:
+                    self._hide_overlays_for_manual_pause()
         elif self._playback_active_on_overlays:
             self._on_playback_cleared(playback_gen)
 
         # Throttled MainWindow hero card & SPlayer status refresh
         now = time.monotonic()
-        if now - self._last_ui_sync_mono >= _UI_SYNC_INTERVAL_SEC:
+        if not switch_freezing and now - self._last_ui_sync_mono >= _UI_SYNC_INTERVAL_SEC:
             self._last_ui_sync_mono = now
             hero_frame = (
                 frames.get("teleprompter")
@@ -1684,8 +1773,31 @@ class WuxianApplication(QObject):
             self._lyric_revision += 1
             self._last_splayer_lyric_rev = -1
             self._empty_poll_since = None
+            self._splayer_switch_freezing = False
             self._playback_gen += 1
+        self._switch_freeze_retired_gen = -1
         self._clear_playback_surfaces()
+
+    def _prepare_overlays_for_track_change(self, track_key: str, playback_gen: int) -> None:
+        """Synchronously clear stale frames, retire outgoing lines, and apply new-track styles (P1-04)."""
+        if not track_key or playback_gen == self._rendered_playback_gen:
+            return
+        self._rendered_playback_gen = playback_gen
+        on_track_fn = getattr(self.overlay_manager, "on_track_changed", None) or getattr(
+            self.overlay_manager, "discard_stale_track_frames", None
+        )
+        if callable(on_track_fn):
+            try:
+                on_track_fn(track_key)
+            except Exception as exc:
+                self.logger.warning("Overlay track switch hook failed: %s", exc)
+        preserve_manual = bool(self._manual_font_override_track_key == track_key)
+        if preserve_manual and self._last_random_track_key == track_key:
+            return
+        self._recompute_track_visual_override(
+            reroll_random=not preserve_manual or (self._last_random_track_key != track_key),
+            preserve_manual_font=preserve_manual,
+        )
 
     def _drain_ui_queue(self) -> None:
         while not self._ui_queue.empty():
@@ -1706,14 +1818,20 @@ class WuxianApplication(QObject):
                 return
             if ev_gen is not None and int(ev_gen) != cur_gen:
                 return
-            preserve_manual = bool(cur_key and self._manual_font_override_track_key == cur_key)
-            if preserve_manual and self._last_random_track_key == cur_key:
+            target_gen = int(ev_gen) if ev_gen is not None else cur_gen
+            if target_gen == self._rendered_playback_gen:
                 return
-            self._recompute_track_visual_override(
-                reroll_random=not preserve_manual or (self._last_random_track_key != cur_key),
-                preserve_manual_font=preserve_manual,
-            )
+            self._prepare_overlays_for_track_change(cur_key, target_gen)
         elif event_type == "cover_updated":
+            with self._state_lock:
+                cur_key = self._current_track_key
+                cur_gen = self._playback_gen
+            ev_key = str(payload.get("track_key") or "") if isinstance(payload, dict) else ""
+            if ev_key and ev_key != cur_key:
+                return
+            if cur_key and cur_gen != self._rendered_playback_gen:
+                self._prepare_overlays_for_track_change(cur_key, cur_gen)
+                return
             self._recompute_track_visual_override(reroll_random=False)
         elif event_type == "playback_cleared":
             gen = payload.get("generation")
@@ -2272,6 +2390,8 @@ class WuxianApplication(QObject):
                     self._lyric_revision += 1
                     self._last_splayer_lyric_rev = -1
                     self._empty_poll_since = None
+                    self._splayer_switch_freezing = False
+                    self._switch_freeze_retired_gen = -1
                     self._playback_gen += 1
                     need_clear = True
             if need_clear:

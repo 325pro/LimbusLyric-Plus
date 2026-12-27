@@ -2464,3 +2464,228 @@ class TestOverlayManager:
         finally:
             mgr.shutdown()
             qapp.processEvents()
+
+    def test_slice169_track_switch_random_style_no_replay_and_retiring_layout_preserved(
+        self, qapp, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFont
+        from wuxian_lyric.overlays import teleprompter_window as tp_mod
+
+        cm = ConfigManager(path=tmp_path / "track_sw_169.json")
+        cm.set("overlays", "teleprompter", "enabled", True)
+        cm.set("overlays", "teleprompter", "fade_ms", 1800)
+        cm.set("overlays", "teleprompter", "min_stay_ms", 0)
+        cm.set("overlays", "teleprompter", "visible_subtitle_count", 1)
+        cm.set("overlays", "teleprompter", "art_style", "classic_bus")
+        cm.set("overlays", "teleprompter", "bilingual_mode", "original")
+        cm.set("overlays", "teleprompter", "font_family", "FontA")
+        cm.set("overlays", "teleprompter", "font_bold", True)
+        cm.set("overlays", "teleprompter", "font_italic", True)
+        cm.set("overlays", "teleprompter", "font_weight", 80)
+        cm.set("overlays", "teleprompter", "lyric_opacity", 92)
+        cm.set("overlays", "teleprompter", "text_color", "#FF2244")
+        cm.set("overlays", "teleprompter", "glow_color", "#FF6688")
+        cm.set("overlays", "desktop_bar", "enabled", True)
+        cm.set("overlays", "dynamic_island", "enabled", True)
+
+        helper = _StubOverlayHelper()
+        mgr = OverlayManager(cm, helper)
+        song_a = TrackInfo(title="TrackA", artist="Mili", duration_ms=200_000, track_id="sw-a")
+        song_b = TrackInfo(title="TrackB", artist="Mili", duration_ms=210_000, track_id="sw-b")
+        line_a9 = LyricLine(start_ms=164_000, end_ms=170_000, text="甲乙丙")
+        line_a10 = LyricLine(start_ms=170_000, end_ms=178_000, text="丁戊己")
+        line_b0 = LyricLine(start_ms=1_000, end_ms=5_000, text="庚辛壬")
+
+        def _mk_f(mode: str, track: TrackInfo, idx: int, line: LyricLine, pos_ms: int) -> ActiveLyricFrame:
+            return ActiveLyricFrame(
+                mode=mode,
+                track=track,
+                position_ms=pos_ms,
+                lyric_position_ms=pos_ms,
+                is_playing=True,
+                paused_hidden=False,
+                line_index=idx,
+                current_line=line,
+                next_line=None,
+                primary_text=line.text,
+                secondary_text="",
+                words=(),
+                word_progress=0.4,
+                bilingual_mode="original",
+                climax_energy=0.0,
+                cover_bytes=b"",
+                lyric_revision=1,
+            )
+
+        try:
+            tp = mgr.teleprompter
+            bar = mgr.desktop_bar
+            isl = mgr.dynamic_island
+            assert tp is not None and bar is not None and isl is not None
+            tp.setGeometry(0, 0, 1280, 720)
+            tp.resize(1280, 720)
+
+            # 1. Song A renders line 9, then advances to line 10 so line 9 is already fading out BEFORE track switch!
+            mgr.dispatch_frames(
+                {
+                    "teleprompter": _mk_f("teleprompter", song_a, 9, line_a9, 165_000),
+                    "desktop_bar": _mk_f("desktop_bar", song_a, 9, line_a9, 165_000),
+                    "dynamic_island": _mk_f("dynamic_island", song_a, 9, line_a9, 165_000),
+                }
+            )
+            mgr.dispatch_frames(
+                {
+                    "teleprompter": _mk_f("teleprompter", song_a, 10, line_a10, 172_000),
+                    "desktop_bar": _mk_f("desktop_bar", song_a, 10, line_a10, 172_000),
+                    "dynamic_island": _mk_f("dynamic_island", song_a, 10, line_a10, 172_000),
+                }
+            )
+            qapp.processEvents()
+            assert tp.isVisible() and bar.isVisible() and isl.isVisible()
+            assert len(tp._entries) == 2
+            entry_a9, entry_a10 = tp._entries[0], tp._entries[1]
+            assert entry_a9.fade_at_ms is not None and entry_a9.frozen_style is not None
+            assert entry_a10.fade_at_ms is None and entry_a10.frozen_style is None
+            # Also verify prepare_track_switch backfills frozen_style on already-retiring entries if None
+            entry_a9.frozen_style = None
+            # Line 10 has been playing & fully revealed for 3s prior to switching tracks
+            entry_a10.born_ms = tp._now_ms() - 3000.0
+            entry_a10.max_reveal_ms = 3000.0
+
+            orig_a10_id = entry_a10.entry_id
+            orig_a10_block = entry_a10.block
+            orig_a10_box = QRectF(entry_a10.block.box)
+            orig_a10_angle = entry_a10.block.angle_deg
+
+            # Already-visible style update on Bar/Island/TP must NOT replay cached frames!
+            tp_upd_spy = MagicMock(wraps=tp.update_frame)
+            bar_upd_spy = MagicMock(wraps=bar.update_frame)
+            isl_upd_spy = MagicMock(wraps=isl.update_frame)
+            tp.update_frame = tp_upd_spy  # type: ignore[method-assign]
+            bar.update_frame = bar_upd_spy  # type: ignore[method-assign]
+            isl.update_frame = isl_upd_spy  # type: ignore[method-assign]
+
+            cm.set("overlays", "desktop_bar", "backdrop", "glow")
+            mgr.apply_settings(changed_mode="desktop_bar")
+            assert bar_upd_spy.call_count == 0
+            assert tp_upd_spy.call_count == 0
+            assert isl_upd_spy.call_count == 0
+
+            # Track switches from Song A -> Song B:
+            # on_track_changed() discards stale Song A frames, retires Song A active lines,
+            # and freezes complete Song A render style onto BOTH retiring entries!
+            assert mgr.discard_stale_track_frames == mgr.on_track_changed
+            mgr.on_track_changed(song_b.identity_key)
+            assert mgr._last_frames == {}
+            assert len(tp._entries) == 2
+            for retiring_a in tp._entries:
+                assert retiring_a.fade_at_ms is not None
+                st_a = retiring_a.frozen_style
+                assert st_a is not None
+                assert st_a.font_family == "FontA"
+                assert st_a.font_bold is True and st_a.font_italic is True and st_a.font_weight == 80
+                assert st_a.lyric_opacity == 92
+                assert st_a.text_color.lower() == "#ff2244"
+                assert st_a.glow_color.lower() == "#ff6688"
+
+            # Apply Song B random font/weight/italic & color override -> MUST NOT replay Song A cached frame
+            # and MUST NOT relayout/teleport Song A's retiring entries!
+            mgr.set_teleprompter_runtime_override(
+                {
+                    "font_family": "FontB",
+                    "font_bold": False,
+                    "font_italic": False,
+                    "font_weight": 35,
+                    "lyric_opacity": 100,
+                    "text_color": "#00EEAA",
+                    "glow_color": "#22FFCC",
+                    "angle_min": -12,
+                    "angle_max": 12,
+                }
+            )
+            qapp.processEvents()
+            assert tp_upd_spy.call_count == 0
+            assert len(tp._entries) == 2
+            assert tp._entries[1].entry_id == orig_a10_id
+            assert tp._entries[1].block is orig_a10_block
+            assert tp._entries[1].block.box == orig_a10_box
+            assert tp._entries[1].block.angle_deg == orig_a10_angle
+
+            # 2. Song B line 0 arrives -> creates EXACTLY ONE Song B entry (with new style),
+            #    while BOTH Song A retiring entries keep Song A's exact paint style during actual draw!
+            mgr.dispatch_frames(
+                {
+                    "teleprompter": _mk_f("teleprompter", song_b, 0, line_b0, 1_100),
+                    "desktop_bar": _mk_f("desktop_bar", song_b, 0, line_b0, 1_100),
+                    "dynamic_island": _mk_f("dynamic_island", song_b, 0, line_b0, 1_100),
+                }
+            )
+            qapp.processEvents()
+            assert len(tp._entries) == 3
+            a_entries = [e for e in tp._entries if e.block.primary_text in (line_a9.text, line_a10.text)]
+            b_entries = [e for e in tp._entries if e.block.primary_text == line_b0.text]
+            assert len(a_entries) == 2 and a_entries[1].entry_id == orig_a10_id and a_entries[1].block is orig_a10_block
+            assert len(b_entries) == 1 and b_entries[0].fade_at_ms is None and b_entries[0].frozen_style is None
+            assert tp._font_family == "FontB" and tp._text_color == "#00EEAA"
+
+            # Actual paint verification: spy _get_glyph_sprite during tp.grab() with all 3 lines visible!
+            now_paint = tp._now_ms()
+            for e in tp._entries:
+                e.born_ms = now_paint - 3000.0
+                e.max_reveal_ms = 3000.0
+                if e in a_entries:
+                    e.fade_at_ms = now_paint - 200.0  # actively mid-fade (exit_progress ~ 0.11)
+            drawn_calls: dict[str, list[tuple[str, int, bool, str, str]]] = {}
+            orig_sprite_fn = tp_mod._get_glyph_sprite
+
+            def _spy_sprite(text: str, font: QFont, **kwargs):
+                drawn_calls.setdefault(text, []).append(
+                    (
+                        font.family(),
+                        int(font.weight()),
+                        bool(font.italic()),
+                        kwargs["text_color"].name().lower(),
+                        kwargs["glow_color"].name().lower(),
+                    )
+                )
+                return orig_sprite_fn(text, font, **kwargs)
+
+            monkeypatch.setattr(tp_mod, "_get_glyph_sprite", _spy_sprite)
+            pix = tp.grab()
+            assert not pix.isNull()
+            monkeypatch.undo()
+
+            # Every glyph of Song A (both pre-switch line 9 and switch-time line 10) MUST paint with Song A style!
+            for ch in line_a9.text + line_a10.text:
+                assert ch in drawn_calls, f"Expected retiring Song A glyph {ch!r} to be drawn"
+                for fam, wt, ital, tcol, gcol in drawn_calls[ch]:
+                    assert fam == "FontA"
+                    assert wt >= int(QFont.Weight.Bold)
+                    assert ital is True
+                    assert tcol == "#ff2244"
+                    assert gcol == "#ff6688"
+
+            # Every glyph of Song B MUST paint with Song B style!
+            for ch in line_b0.text:
+                assert ch in drawn_calls, f"Expected active Song B glyph {ch!r} to be drawn"
+                for fam, wt, ital, tcol, gcol in drawn_calls[ch]:
+                    assert fam == "FontB"
+                    assert wt < int(QFont.Weight.Bold)
+                    assert ital is False
+                    assert tcol == "#00eeaa"
+                    assert gcol == "#22ffcc"
+
+            # 3. set_area_preview() and resizeEvent() still relayout retiring entries (include_retiring=True)
+            #    while preserving Song B's active window font settings cleanly!
+            tp.set_area_preview(DisplayAreaConfig(DisplayAreaAnchor.TOP, 40), duration_ms=800)
+            assert tp._entries[1].block is not orig_a10_block
+            assert tp._font_family == "FontB" and tp._font_bold is False and tp._font_italic is False and tp._font_weight == 35
+            block_after_preview = tp._entries[1].block
+            tp.resize(1600, 900)
+            qapp.processEvents()
+            assert tp._entries[1].block is not block_after_preview
+            assert tp._font_family == "FontB" and tp._font_bold is False and tp._font_italic is False and tp._font_weight == 35
+        finally:
+            mgr.shutdown()
+            qapp.processEvents()
