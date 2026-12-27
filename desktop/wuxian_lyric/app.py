@@ -356,6 +356,35 @@ _SYMBOL_FONT_PREFIXES: tuple[str, ...] = (
     "apple color emoji",
     "twemoji",
     "openmoji",
+    # AutoCAD / engineering drafting / blueprint symbol fonts
+    "acade",
+    "aigdt",
+    "amgdt",
+    "gothice",
+    "gothicg",
+    "gothici",
+    "romanc",
+    "romand",
+    "romans",
+    "romant",
+    "scriptc",
+    "scripts",
+    "simplex",
+    "complex",
+    "italict",
+    "italicc",
+    "monotxt",
+    "isocp",
+    "isoct",
+    "cityblueprint",
+    "countryblueprint",
+    "syastro",
+    "symap",
+    "symath",
+    "symeteo",
+    "symusic",
+    "technic",
+    "proxy ",
 )
 
 
@@ -453,6 +482,9 @@ class WuxianApplication(QObject):
         self._random_track_font_override: dict[str, Any] = {}
         self._random_track_palette_override: ThemePalette | None = None
         self._last_random_track_key: str = ""
+        self._manual_font_override_track_key: str | None = None
+        self._last_configured_tp_font: tuple[str, bool, bool, str] = self._read_configured_tp_font()
+        self._last_random_font_pool_key: tuple[str, tuple[str, ...]] = self._read_random_font_pool_key()
         self._active_tp_runtime_override: dict[str, Any] | None = None
         self._intro_filter_cache_key: tuple[int, str, str] | None = None
         self._intro_filter_cache_doc: ParsedLyric | None = None
@@ -466,7 +498,7 @@ class WuxianApplication(QObject):
         self._cover_fetch_inflight_key: str = ""
 
         # Active palette & registered custom fonts
-        load_registered_custom_fonts(self.config)
+        self._registered_custom_font_families: list[str] = list(load_registered_custom_fonts(self.config) or [])
         self._active_palette: ThemePalette = resolve_palette(self.config)
         self._track_palette_override: ThemePalette | None = None
         try:
@@ -589,6 +621,7 @@ class WuxianApplication(QObject):
             with self._state_lock:
                 self._demo_last_mono = time.monotonic()
                 self._playback_gen += 1
+                demo_gen = self._playback_gen
                 self._current_track_key = self._demo_track.identity_key
                 self._current_lyric = self._demo_lyric
                 self._current_cover_bytes = self._demo_cover_bytes
@@ -602,7 +635,9 @@ class WuxianApplication(QObject):
                     super_mode=False,
                     source_backend="demo",
                 )
-            self._ui_queue.put(("track_changed", {"track_key": self._demo_track.identity_key}))
+            self._ui_queue.put(
+                ("track_changed", {"track_key": self._demo_track.identity_key, "playback_gen": demo_gen})
+            )
         else:
             self._start_splayer_bridge_if_enabled()
 
@@ -1191,6 +1226,7 @@ class WuxianApplication(QObject):
             return
 
         track_changed = False
+        track_changed_gen = 0
         splayer_lyric_updated = False
         with self._state_lock:
             # P1-04: Discard stale in-flight poll results if player/mode selection changed mid-poll!
@@ -1213,6 +1249,7 @@ class WuxianApplication(QObject):
                 self._lyric_revision += 1
                 self._last_splayer_lyric_rev = -1
                 track_changed = bool(new_key)
+                track_changed_gen = self._playback_gen
             elif (
                 chosen.super_mode
                 and splayer_rev != self._last_splayer_lyric_rev
@@ -1226,7 +1263,9 @@ class WuxianApplication(QObject):
                 splayer_rev=splayer_rev,
                 expected_sel_gen=sel_gen,
             )
-            self._ui_queue.put(("track_changed", {"track_key": chosen.track.identity_key}))
+            self._ui_queue.put(
+                ("track_changed", {"track_key": chosen.track.identity_key, "playback_gen": track_changed_gen})
+            )
         elif splayer_lyric_updated:
             self._schedule_lyric_fetch(
                 chosen,
@@ -1658,7 +1697,22 @@ class WuxianApplication(QObject):
 
     def _handle_ui_event(self, event_type: str, payload: dict[str, Any]) -> None:
         if event_type == "track_changed":
-            self._recompute_track_visual_override(reroll_random=True)
+            with self._state_lock:
+                cur_key = self._current_track_key
+                cur_gen = self._playback_gen
+            ev_key = str(payload.get("track_key") or "") if isinstance(payload, dict) else ""
+            ev_gen = payload.get("playback_gen") if isinstance(payload, dict) else None
+            if ev_key and ev_key != cur_key:
+                return
+            if ev_gen is not None and int(ev_gen) != cur_gen:
+                return
+            preserve_manual = bool(cur_key and self._manual_font_override_track_key == cur_key)
+            if preserve_manual and self._last_random_track_key == cur_key:
+                return
+            self._recompute_track_visual_override(
+                reroll_random=not preserve_manual or (self._last_random_track_key != cur_key),
+                preserve_manual_font=preserve_manual,
+            )
         elif event_type == "cover_updated":
             self._recompute_track_visual_override(reroll_random=False)
         elif event_type == "playback_cleared":
@@ -1770,7 +1824,28 @@ class WuxianApplication(QObject):
         else:
             self.overlay_manager.apply_settings()
 
-    def _pick_random_teleprompter_font_override(self) -> dict[str, Any]:
+    def _read_configured_tp_font(self, snap: dict[str, Any] | None = None) -> tuple[str, bool, bool, str]:
+        data = snap if isinstance(snap, dict) else self.config.snapshot()
+        tp = (data.get("overlays") or {}).get("teleprompter") or {}
+        fl = data.get("font_library") or {}
+        return (
+            str(tp.get("font_family") or "").strip(),
+            bool(tp.get("font_bold", False)),
+            bool(tp.get("font_italic", False)),
+            str(fl.get("active_preset") or "").strip(),
+        )
+
+    def _read_random_font_pool_key(self, snap: dict[str, Any] | None = None) -> tuple[str, tuple[str, ...]]:
+        data = snap if isinstance(snap, dict) else self.config.snapshot()
+        fl = data.get("font_library") or {}
+        scope = str(fl.get("random_font_scope", "all") or "all").strip().lower()
+        raw_fams = fl.get("random_font_families") or []
+        fams = tuple(str(f).strip() for f in raw_fams if isinstance(f, str) and str(f).strip())
+        return scope, fams
+
+    def _resolve_random_font_candidates(
+        self,
+    ) -> tuple[list[str], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         font_lib = self.config.get("font_library", default={}) or {}
         if not isinstance(font_lib, dict):
             font_lib = {}
@@ -1796,25 +1871,109 @@ class WuxianApplication(QObject):
             installed_list = []
             installed_families = set()
 
+        try:
+            cjk_list = [
+                f
+                for f in QFontDatabase.families(QFontDatabase.WritingSystem.SimplifiedChinese)
+                if not _is_symbol_font_family(f)
+            ]
+        except Exception:
+            cjk_list = []
+
+        custom_fams = [
+            f
+            for f in getattr(self, "_registered_custom_font_families", ())
+            if isinstance(f, str) and f.strip() and not _is_symbol_font_family(f)
+        ]
+        custom_fams_set = set(custom_fams)
+        available_families = installed_families | custom_fams_set | set(cjk_list)
+
         candidates: list[str] = []
         if font_scope == "picked":
-            # P1-06: strictly honor picked pool; if empty, do NOT silently pick unrelated presets!
+            # P1-06 & P1-1: strictly honor picked pool while rejecting symbol/CAD fonts and
+            # presets/families resolving to uninstalled fonts when available_families is populated.
             if not picked_pool:
-                return {}
-            preferred = [f for f in picked_pool if f in installed_families or f in preset_by_family]
-            candidates = preferred if preferred else picked_pool
-        else:
-            # P1-06: "all" draws from usable system + registered custom fonts (excluding symbol/dingbat fonts)
-            seen: set[str] = set()
-            for fam in list(preset_by_family.keys()) + installed_list:
-                f_clean = str(fam).strip()
-                if not f_clean or f_clean in seen or _is_symbol_font_family(f_clean):
+                return [], presets, preset_by_family
+            seen_picked: set[str] = set()
+            for fam in picked_pool:
+                if not fam or fam in seen_picked:
                     continue
-                if f_clean in installed_families or f_clean in preset_by_family:
-                    seen.add(f_clean)
-                    candidates.append(f_clean)
+                matched = presets.get(fam) if isinstance(presets.get(fam), dict) else preset_by_family.get(fam)
+                resolved_family = (
+                    str(matched.get("font_family") or "").strip() or fam
+                    if isinstance(matched, dict)
+                    else fam
+                )
+                if not resolved_family or _is_symbol_font_family(resolved_family):
+                    continue
+                if available_families and resolved_family not in available_families:
+                    continue
+                seen_picked.add(fam)
+                candidates.append(fam)
+            return candidates, presets, preset_by_family
 
+        # Scope "all": prioritize Simplified Chinese system fonts + user presets + registered custom
+        # fonts so Chinese lyrics do not fall back to generic YaHei from Latin-only/CAD fonts.
+        # Falls back to all non-symbol system fonts only when no CJK system fonts exist (e.g. EN CI).
+        sys_pool = cjk_list if cjk_list else installed_list
+
+        seen: set[str] = set()
+        for fam in list(preset_by_family.keys()) + custom_fams + sys_pool:
+            f_clean = str(fam).strip()
+            if not f_clean or f_clean in seen:
+                continue
+            matched = presets.get(f_clean) if isinstance(presets.get(f_clean), dict) else preset_by_family.get(f_clean)
+            resolved_family = (
+                str(matched.get("font_family") or "").strip() or f_clean
+                if isinstance(matched, dict)
+                else f_clean
+            )
+            if not resolved_family or _is_symbol_font_family(resolved_family):
+                continue
+            if resolved_family not in available_families:
+                continue
+            seen.add(f_clean)
+            candidates.append(f_clean)
+        return candidates, presets, preset_by_family
+
+    def _is_font_override_in_current_pool(self, override: dict[str, Any]) -> bool:
+        fam = str(override.get("font_family") or "").strip()
+        if not fam or _is_symbol_font_family(fam):
+            return False
+        candidates, presets, preset_by_family = self._resolve_random_font_candidates()
         if not candidates:
+            return False
+        valid_families: set[str] = set()
+        for cand in candidates:
+            matched = presets.get(cand) if isinstance(presets.get(cand), dict) else preset_by_family.get(cand)
+            resolved = (
+                str(matched.get("font_family") or "").strip() or cand
+                if isinstance(matched, dict)
+                else cand
+            )
+            if resolved and not _is_symbol_font_family(resolved):
+                valid_families.add(resolved)
+                if not _is_symbol_font_family(cand):
+                    valid_families.add(cand)
+        return fam in valid_families
+
+    def _pick_random_teleprompter_font_override(self) -> dict[str, Any]:
+        candidates, presets, preset_by_family = self._resolve_random_font_candidates()
+        if not candidates:
+            return {}
+
+        valid_entries: list[tuple[str, dict[str, Any] | None, str]] = []
+        for cand in candidates:
+            matched = presets.get(cand) if isinstance(presets.get(cand), dict) else preset_by_family.get(cand)
+            resolved = (
+                str(matched.get("font_family") or "").strip() or cand
+                if isinstance(matched, dict)
+                else cand
+            )
+            if not resolved or _is_symbol_font_family(resolved):
+                continue
+            valid_entries.append((cand, matched if isinstance(matched, dict) else None, resolved))
+        if not valid_entries:
             return {}
 
         current_fam = str(
@@ -1823,17 +1982,11 @@ class WuxianApplication(QObject):
             or ""
         ).strip()
         pick_pool = (
-            [c for c in candidates if c != current_fam]
-            if len(candidates) > 1 and current_fam
-            else candidates
+            [entry for entry in valid_entries if entry[2] != current_fam]
+            if len(valid_entries) > 1 and current_fam
+            else valid_entries
         )
-        chosen = random.choice(pick_pool or candidates)
-        matched_preset = presets.get(chosen) if isinstance(presets.get(chosen), dict) else preset_by_family.get(chosen)
-        chosen_family = (
-            str(matched_preset.get("font_family") or "").strip() or chosen
-            if isinstance(matched_preset, dict)
-            else chosen
-        )
+        _chosen_cand, matched_preset, chosen_family = random.choice(pick_pool or valid_entries)
         result: dict[str, Any] = {"font_family": chosen_family}
         if isinstance(matched_preset, dict):
             if "bold" in matched_preset:
@@ -1847,6 +2000,7 @@ class WuxianApplication(QObject):
         *,
         reroll_random: bool = False,
         apply: bool = True,
+        preserve_manual_font: bool = False,
     ) -> dict[str, Any] | None:
         """Compute effective per-track Teleprompter visual override with strict precedence:
 
@@ -1908,12 +2062,39 @@ class WuxianApplication(QObject):
         else:
             self._random_track_palette_override = None
 
+        cur_tp_font = self._read_configured_tp_font(snap)
+        cur_font_pool_key = self._read_random_font_pool_key(snap)
+        manual_font_changed = cur_tp_font != self._last_configured_tp_font
+        pool_changed = cur_font_pool_key != self._last_random_font_pool_key
+        self._last_configured_tp_font = cur_tp_font
+        self._last_random_font_pool_key = cur_font_pool_key
+
+        if manual_font_changed and not reroll_random:
+            self._random_track_font_override = {}
+            self._manual_font_override_track_key = track_key
+        elif track_switched or reroll_random:
+            if not (preserve_manual_font and self._manual_font_override_track_key == track_key):
+                self._manual_font_override_track_key = None
+        elif pool_changed:
+            self._manual_font_override_track_key = None
+
         if bool(theme_cfg.get("random_font_per_song", False)):
-            if reroll_random or track_switched or not self._random_track_font_override:
-                self._random_track_font_override = self._pick_random_teleprompter_font_override()
+            manual_holds_this_track = (
+                self._manual_font_override_track_key is not None
+                and self._manual_font_override_track_key == track_key
+            )
+            if manual_holds_this_track:
+                self._random_track_font_override = {}
+            else:
+                need_pick = reroll_random or track_switched or not self._random_track_font_override
+                if not need_pick and not self._is_font_override_in_current_pool(self._random_track_font_override):
+                    need_pick = True
+                if need_pick:
+                    self._random_track_font_override = self._pick_random_teleprompter_font_override()
             tp_override.update(self._random_track_font_override)
         else:
             self._random_track_font_override = {}
+            self._manual_font_override_track_key = None
 
         self._last_random_track_key = track_key
 
@@ -2387,15 +2568,22 @@ class WuxianApplication(QObject):
         dlg = FontLibraryDialog(
             self.config,
             palette=self._active_palette,
-            on_apply_preset=lambda _name, _data: self._on_font_library_updated(),
+            on_apply_preset=lambda _name, _data: self._on_font_library_updated(preset_applied=True),
             parent=self.main_window,
         )
-        dlg.fonts_changed.connect(self._on_font_library_updated)
+        dlg.fonts_changed.connect(lambda: self._on_font_library_updated(preset_applied=False))
         dlg.exec()
         self.main_window.refresh_font_library_view()
 
-    def _on_font_library_updated(self) -> None:
+    def _on_font_library_updated(self, *, preset_applied: bool = False) -> None:
+        self._registered_custom_font_families = list(load_registered_custom_fonts(self.config) or [])
+        if preset_applied:
+            with self._state_lock:
+                cur_key = self._current_track_key
+            self._random_track_font_override = {}
+            self._manual_font_override_track_key = cur_key
         self.main_window.refresh_font_library_view()
+        self.on_settings_changed(changed_mode="teleprompter")
         self.overlay_manager.apply_settings()
 
     def open_linux_welcome_dialog(self) -> None:

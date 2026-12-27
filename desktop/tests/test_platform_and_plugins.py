@@ -934,6 +934,174 @@ class TestWindowsOverlayAndSystem:
             assert win_sys.unprotect_secret("wrong_key", token) == ""
             assert win_sys.unprotect_secret("session_key", "invalid_blob") == ""
 
+    def test_windows_autostart_registry_and_startup_lnk_lifecycle(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from wuxian_lyric.platform import windows_system
+
+        reg_store: dict[str, str] = {}
+
+        class _FakeRegKey:
+            def __enter__(self) -> "_FakeRegKey":
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+        class _FakeWinreg:
+            HKEY_CURRENT_USER = 0x80000001
+            KEY_READ = 0x20019
+            KEY_SET_VALUE = 0x0002
+
+            @staticmethod
+            def OpenKey(hkey: int, sub_key: str, reserved: int = 0, access: int = 0) -> _FakeRegKey:
+                assert hkey == _FakeWinreg.HKEY_CURRENT_USER
+                assert sub_key == r"Software\Microsoft\Windows\CurrentVersion\Run"
+                return _FakeRegKey()
+
+            @staticmethod
+            def QueryValueEx(_key: _FakeRegKey, name: str) -> tuple[str, int]:
+                if name not in reg_store:
+                    raise FileNotFoundError(name)
+                return reg_store[name], 1
+
+            @staticmethod
+            def DeleteValue(_key: _FakeRegKey, name: str) -> None:
+                if name not in reg_store:
+                    raise FileNotFoundError(name)
+                del reg_store[name]
+
+        created_calls: list[tuple[Path, str, str, str]] = []
+
+        def _fake_create_lnk(shortcut_path: Path, target: str, arguments: str, workdir: str) -> tuple[bool, str]:
+            shortcut_path.parent.mkdir(parents=True, exist_ok=True)
+            shortcut_path.write_bytes(b"FAKE_LNK")
+            created_calls.append((shortcut_path, target, arguments, workdir))
+            return True, ""
+
+        monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+        monkeypatch.setattr(windows_system, "winreg", _FakeWinreg)
+
+        win_sys = WindowsSystemIntegration()
+        monkeypatch.setattr(win_sys, "_create_windows_lnk", _fake_create_lnk)
+        lnk = win_sys._startup_shortcut_path()
+
+        # 1. Clean state -> disabled
+        assert win_sys.is_autostart_enabled() is False
+
+        # 2. Legacy LimbusLyric or WuxianLyric HKCU\...\Run value alone counts as enabled
+        reg_store["LimbusLyric"] = r'"C:\Old\LimbusLyric.exe"'
+        assert win_sys.is_autostart_enabled() is True
+
+        reg_store.clear()
+        reg_store["WuxianLyric"] = r'"C:\App\WuxianLyric.exe"'
+        assert win_sys.is_autostart_enabled() is True
+
+        # 3. set_autostart(True) creates Startup .lnk with --minimized AND cleans legacy Run keys (no double launch!)
+        reg_store["LimbusLyric"] = r'"C:\Old\LimbusLyric.exe"'
+        ok_on, _msg_on = win_sys.set_autostart(True, str(tmp_path / "WuxianLyric.exe"))
+        assert ok_on is True
+        assert lnk.is_file()
+        assert len(created_calls) == 1
+        assert "--minimized" in created_calls[0][2].split()
+        assert "WuxianLyric" not in reg_store
+        assert "LimbusLyric" not in reg_store
+        assert win_sys.is_autostart_enabled() is True
+
+        # 4. set_autostart(False) removes BOTH Startup .lnk AND any HKCU\...\Run entries
+        reg_store["WuxianLyric"] = r'"C:\App\WuxianLyric.exe"'
+        reg_store["LimbusLyric"] = r'"C:\Old\LimbusLyric.exe"'
+        ok_off, _msg_off = win_sys.set_autostart(False)
+        assert ok_off is True
+        assert not lnk.exists()
+        assert reg_store == {}
+        assert win_sys.is_autostart_enabled() is False
+
+        # 5. Calling set_autostart(False) again when nothing exists succeeds silently
+        ok_off2, _ = win_sys.set_autostart(False)
+        assert ok_off2 is True
+
+        # 6. P2-2: If clearing legacy HKCU\...\Run fails while Run entry still exists, roll back Startup .lnk
+        #    so boot never double-launches, and return clear error preserving legacy autostart.
+        reg_store["LimbusLyric"] = r'"C:\Old\LimbusLyric.exe"'
+
+        def _deny_delete(_key: _FakeRegKey, name: str) -> None:
+            if name in reg_store:
+                raise PermissionError(f"access denied deleting {name}")
+            raise FileNotFoundError(name)
+
+        monkeypatch.setattr(_FakeWinreg, "DeleteValue", staticmethod(_deny_delete))
+        ok_rb, msg_rb = win_sys.set_autostart(True, str(tmp_path / "WuxianLyric.exe"))
+        assert ok_rb is False
+        assert not lnk.exists(), "Newly created Startup .lnk MUST be rolled back to prevent double-launch!"
+        assert "LimbusLyric" in reg_store
+        assert "避免开机重复启动" in msg_rb and "access denied" in msg_rb
+        assert win_sys.is_autostart_enabled() is True
+
+        # 6b. P2-2: If rolling back the newly created Startup .lnk ALSO fails, explicitly report duplicate-launch risk!
+        orig_unlink = Path.unlink
+
+        def _deny_lnk_unlink(self_path: Path, *a: Any, **kw: Any) -> None:
+            if self_path == lnk:
+                raise PermissionError("lnk locked by antivirus")
+            orig_unlink(self_path, *a, **kw)
+
+        monkeypatch.setattr(Path, "unlink", _deny_lnk_unlink)
+        ok_rb_fail, msg_rb_fail = win_sys.set_autostart(True, str(tmp_path / "WuxianLyric.exe"))
+        assert ok_rb_fail is False
+        assert lnk.is_file()
+        assert "重复启动风险" in msg_rb_fail
+        assert "避免开机重复启动" not in msg_rb_fail
+        assert "lnk locked by antivirus" in msg_rb_fail
+        monkeypatch.setattr(Path, "unlink", orig_unlink)
+        lnk.unlink()
+
+        # 7. P2-2 partial-warning case: OpenKey(KEY_SET_VALUE) fails while no Run values actually exist ->
+        #    keep Startup .lnk enabled and include warning hint in message.
+        reg_store.clear()
+        orig_open = _FakeWinreg.OpenKey
+
+        def _open_read_only(hkey: int, sub_key: str, reserved: int = 0, access: int = 0) -> _FakeRegKey:
+            if access == _FakeWinreg.KEY_SET_VALUE:
+                raise PermissionError("write denied on Run key")
+            return orig_open(hkey, sub_key, reserved, access)
+
+        monkeypatch.setattr(_FakeWinreg, "OpenKey", staticmethod(_open_read_only))
+        ok_warn, msg_warn = win_sys.set_autostart(True, str(tmp_path / "WuxianLyric.exe"))
+        assert ok_warn is True
+        assert lnk.is_file()
+        assert "write denied" in msg_warn and "告警" in msg_warn
+
+    def test_windows_overlay_configure_skips_redundant_set_window_flags(self, qapp) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QWidget
+
+        from wuxian_lyric.platform.windows_overlay import WindowsOverlayHelper
+
+        helper = WindowsOverlayHelper()
+        helper._api.available = False  # Pure Qt-level flag-guard test
+
+        w = QWidget()
+        flag_calls: list[Any] = []
+        orig_set_flags = w.setWindowFlags
+
+        def _spy_set_flags(f: Any) -> None:
+            flag_calls.append(f)
+            orig_set_flags(f)
+
+        w.setWindowFlags = _spy_set_flags  # type: ignore[method-assign]
+        try:
+            helper.configure_overlay_window(w, click_through=True)
+            assert len(flag_calls) == 1
+            # Re-configuring with identical flags must NOT invoke setWindowFlags() again (prevents visible flicker)
+            helper.configure_overlay_window(w, click_through=True)
+            assert len(flag_calls) == 1
+            helper.configure_overlay_window(w, click_through=False)
+            assert len(flag_calls) == 1
+            assert bool(w.windowFlags() & Qt.WindowType.FramelessWindowHint) is True
+        finally:
+            w.close()
+
 
 # ===========================================================================
 # 4. logging_util.py

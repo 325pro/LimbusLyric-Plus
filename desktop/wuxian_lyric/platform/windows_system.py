@@ -17,6 +17,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+try:
+    import winreg  # type: ignore[import-not-found]
+except ImportError:
+    winreg = None  # type: ignore[assignment]
+
 from ..logging_util import get_logger
 from ..models import DesktopEnvironmentInfo
 from ..version import APP_EN_NAME, APP_NAME, APP_VERSION
@@ -24,6 +29,8 @@ from .base import AudioClimaxMeter, SystemIntegration
 
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
 CREATE_NO_WINDOW = 0x08000000
+_WIN_RUN_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_WIN_RUN_VALUE_NAMES: tuple[str, ...] = ("WuxianLyric", "LimbusLyric")
 
 _SAFE_URL_SCHEMES = frozenset(
     {
@@ -365,24 +372,120 @@ class WindowsSystemIntegration(SystemIntegration):
         except Exception as exc:
             return False, str(exc)
 
+    def _has_run_registry_autostart(self) -> bool:
+        """Check HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run for WuxianLyric / LimbusLyric."""
+        if winreg is None:
+            return False
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WIN_RUN_SUBKEY, 0, winreg.KEY_READ) as key:
+                for name in _WIN_RUN_VALUE_NAMES:
+                    try:
+                        val, _ = winreg.QueryValueEx(key, name)
+                        if val is not None and str(val).strip():
+                            return True
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        continue
+        except (FileNotFoundError, OSError):
+            return False
+        return False
+
+    def _clear_run_registry_autostart(self) -> tuple[bool, list[str], str]:
+        """Remove WuxianLyric / LimbusLyric values from HKCU\\...\\Run; missing entries are ignored."""
+        if winreg is None:
+            return True, [], ""
+        removed: list[str] = []
+        errors: list[str] = []
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                _WIN_RUN_SUBKEY,
+                0,
+                winreg.KEY_SET_VALUE,
+            ) as key:
+                for name in _WIN_RUN_VALUE_NAMES:
+                    try:
+                        winreg.DeleteValue(key, name)
+                        removed.append(name)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        errors.append(f"{name}: {exc}")
+        except FileNotFoundError:
+            return True, [], ""
+        except OSError as exc:
+            return False, removed, str(exc)
+        return (len(errors) == 0), removed, "; ".join(errors)
+
     def is_autostart_enabled(self) -> bool:
-        return self._startup_shortcut_path().is_file()
+        return self._startup_shortcut_path().is_file() or self._has_run_registry_autostart()
 
     def set_autostart(self, enabled: bool, executable_path: str | None = None) -> tuple[bool, str]:
         lnk = self._startup_shortcut_path()
         if enabled:
             target, args, workdir = self._resolve_target_and_args(executable_path)
-            ok, err = self._create_windows_lnk(lnk, target, args, workdir)
+            arg_tokens = args.split() if args else []
+            startup_args = f"{args} --minimized".strip() if "--minimized" not in arg_tokens else args
+            ok, err = self._create_windows_lnk(lnk, target, startup_args, workdir)
             if ok:
+                reg_ok, _removed, reg_err = self._clear_run_registry_autostart()
+                if not reg_ok:
+                    if self._has_run_registry_autostart():
+                        rb_err = ""
+                        try:
+                            if lnk.exists():
+                                lnk.unlink()
+                            if lnk.exists():
+                                rb_err = "快捷方式文件仍存在"
+                        except OSError as rb_exc:
+                            rb_err = str(rb_exc)
+                            get_logger().warning("Rollback of startup shortcut failed: %s", rb_exc)
+                        if rb_err:
+                            get_logger().warning(
+                                "Startup .lnk rollback failed (%s) after Run cleanup failure (%s); duplicate launch risk",
+                                rb_err,
+                                reg_err,
+                            )
+                            return (
+                                False,
+                                f"清理旧注册表自启项失败（{reg_err}），且回滚 Startup 快捷方式失败（{rb_err}），"
+                                "当前可能存在重复启动风险，请检查任务管理器启动项",
+                            )
+                        get_logger().warning(
+                            "Rolled back Startup .lnk because legacy Run registry cleanup failed: %s",
+                            reg_err,
+                        )
+                        return (
+                            False,
+                            f"清理旧注册表自启项失败（{reg_err}），已保留原有自启设置以避免开机重复启动",
+                        )
+                    get_logger().warning(
+                        "Startup shortcut enabled with legacy Run registry cleanup warning: %s",
+                        reg_err,
+                    )
+                    return (
+                        True,
+                        f"已开启 Windows 开机自启动（Startup 快捷方式；旧注册表清理告警：{reg_err}）",
+                    )
                 return True, "已开启 Windows 开机自启动（Startup 快捷方式）"
             get_logger().warning("Failed creating Windows startup shortcut: %s", err)
             return False, f"设置开机自启动失败：{err}"
+
+        errors: list[str] = []
         try:
             if lnk.exists():
                 lnk.unlink()
-            return True, "已关闭 Windows 开机自启动"
         except OSError as exc:
-            return False, f"移除开机自启动失败：{exc}"
+            errors.append(str(exc))
+
+        reg_ok, _removed, reg_err = self._clear_run_registry_autostart()
+        if not reg_ok and reg_err:
+            errors.append(reg_err)
+
+        if errors:
+            return False, f"移除开机自启动失败：{'; '.join(errors)}"
+        return True, "已关闭 Windows 开机自启动"
 
     def is_desktop_shortcut_installed(self) -> bool:
         return self._desktop_shortcut_path().is_file()

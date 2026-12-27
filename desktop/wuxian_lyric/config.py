@@ -80,6 +80,7 @@ def default_settings() -> dict[str, Any]:
             "legacy_v2_migrated": False,
             "legacy_v2_extended_migrated": False,
             "legacy_v2_player_migrated": False,
+            "legacy_v2_font_scope_migrated": False,
         },
         "overlays": {
             # Strict 3-mode simultaneous independent toggles & bilingual configs
@@ -479,6 +480,8 @@ class ConfigManager:
                 self.migrate_legacy_v2_extended_if_present(raw_parsed=raw_parsed)
             if not self.corrupt_detected and not self._data["general"].get("legacy_v2_player_migrated", False):
                 self.migrate_legacy_v2_player_if_present(raw_parsed=raw_parsed)
+            if not self.corrupt_detected and not self._data["general"].get("legacy_v2_font_scope_migrated", False):
+                self.migrate_legacy_v2_font_scope_if_present()
             return copy.deepcopy(self._data)
 
     @classmethod
@@ -624,13 +627,18 @@ class ConfigManager:
                         }
 
             # 3. Import `ext_settings.json`
+            raw_dict = raw_parsed if isinstance(raw_parsed, dict) else {}
+            raw_font_lib = raw_dict.get("font_library") if isinstance(raw_dict.get("font_library"), dict) else {}
+            raw_has_font_scope = "random_font_scope" in raw_font_lib
+            raw_has_font_families = "random_font_families" in raw_font_lib
+
             ext_data = self._read_json_dict(ext_settings_path)
             if ext_data is not None:
                 rf = ext_data.get("random_font")
                 if isinstance(rf, dict):
-                    if isinstance(rf.get("scope"), str):
+                    if isinstance(rf.get("scope"), str) and not raw_has_font_scope:
                         font_lib["random_font_scope"] = "picked" if rf["scope"].strip().lower() == "picked" else "all"
-                    if isinstance(rf.get("families"), list):
+                    if isinstance(rf.get("families"), list) and not raw_has_font_families:
                         fams = [str(f).strip() for f in rf["families"] if isinstance(f, str) and str(f).strip()]
                         font_lib["random_font_families"] = list(dict.fromkeys(fams))
 
@@ -1297,6 +1305,52 @@ class ConfigManager:
             self.save()
             return True
 
+    def migrate_legacy_v2_font_scope_if_present(self) -> bool:
+        """One-time idempotent repair of `font_library.random_font_scope` from legacy `ext_settings.json`.
+
+        Recovers `scope="picked"` for users whose v3 settings previously saved default `"all"`
+        alongside migrated `random_font_families`, without ever overwriting a later user switch
+        back to `"all"`.
+        """
+        with self._lock:
+            if self.corrupt_detected or self._data["general"].get("legacy_v2_font_scope_migrated", False):
+                return False
+            ext_settings_path = self.path.parent / "ext_settings.json"
+            ext_status, ext_data = self._read_json_dict_status(ext_settings_path)
+            if ext_status != "ok" or ext_data is None:
+                return False
+
+            rf = ext_data.get("random_font")
+            font_lib = self._data["font_library"]
+            if isinstance(rf, dict):
+                legacy_scope = str(rf.get("scope") or "").strip().lower()
+                raw_legacy_fams = rf.get("families")
+                legacy_fams = (
+                    list(dict.fromkeys(str(f).strip() for f in raw_legacy_fams if isinstance(f, str) and str(f).strip()))
+                    if isinstance(raw_legacy_fams, list)
+                    else []
+                )
+                raw_cur_fams = font_lib.get("random_font_families")
+                cur_fams = (
+                    list(dict.fromkeys(str(f).strip() for f in raw_cur_fams if isinstance(f, str) and str(f).strip()))
+                    if isinstance(raw_cur_fams, list)
+                    else []
+                )
+                if (
+                    legacy_scope == "picked"
+                    and font_lib.get("random_font_scope") == "all"
+                    and len(legacy_fams) > 0
+                    and len(cur_fams) > 0
+                    and (cur_fams == legacy_fams or set(cur_fams) == set(legacy_fams))
+                ):
+                    font_lib["random_font_scope"] = "picked"
+
+            self._data["general"]["legacy_v2_font_scope_migrated"] = True
+            self._sanitize_in_place()
+            self._revision += 1
+            self.save()
+            return True
+
     def _sanitize_in_place(self, *, player_mode_changed_key: str = "") -> None:
         gen = self._data["general"]
         normalize_player_and_mode_settings(self._data, changed_key=player_mode_changed_key)
@@ -1305,6 +1359,7 @@ class ConfigManager:
         gen["legacy_v2_migrated"] = bool(gen.get("legacy_v2_migrated", False))
         gen["legacy_v2_extended_migrated"] = bool(gen.get("legacy_v2_extended_migrated", False))
         gen["legacy_v2_player_migrated"] = bool(gen.get("legacy_v2_player_migrated", False))
+        gen["legacy_v2_font_scope_migrated"] = bool(gen.get("legacy_v2_font_scope_migrated", False))
         for mode_id in ("teleprompter", "desktop_bar", "dynamic_island"):
             cfg = self._data["overlays"][mode_id]
             if cfg.get("bilingual_mode") not in ALL_BILINGUAL_MODES:

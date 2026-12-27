@@ -78,7 +78,7 @@ class OverlayManager(QObject):
         self._last_frames: dict[OverlayModeId, ActiveLyricFrame] = {}
         self._last_applied_mode_cfg: dict[OverlayModeId, tuple[Any, ...]] = {}
         self._tp_runtime_override: dict[str, Any] = {}
-        self._playback_cleared: bool = False
+        self._playback_cleared: bool = True
         self._manually_faded_out: bool = False
 
         # Desktop bar centered-resize state
@@ -380,7 +380,11 @@ class OverlayManager(QObject):
                         ):
                             tp.update_frame(cached)
                     else:
-                        if self.is_screenshot_suppressed or not tp.is_fading_out:
+                        active_temp_guide = (
+                            bool(getattr(tp, "_preview_temp_shown", False))
+                            and tp._now_ms() < float(getattr(tp, "_guide_until_ms", 0.0))
+                        )
+                        if self.is_screenshot_suppressed or (not tp.is_fading_out and not active_temp_guide):
                             tp.set_overlay_visible(False)
                 elif self._teleprompter is not None:
                     if screenshot_setting_changed:
@@ -621,6 +625,7 @@ class OverlayManager(QObject):
             return
 
         valid_received = False
+        has_active_frame = False
         for mode_id, frame in frames.items():
             if mode_id not in ALL_OVERLAY_MODES:
                 continue
@@ -628,11 +633,14 @@ class OverlayManager(QObject):
             self._last_frames[mode_id] = frame
             effective_paused = bool(frame.paused_hidden) and self._pause_hide_enabled
             self._mode_paused_hidden[mode_id] = effective_paused
+            if not effective_paused:
+                has_active_frame = True
 
         if not valid_received:
             return
-        self._playback_cleared = False
-        self._manually_faded_out = False
+        if has_active_frame:
+            self._playback_cleared = False
+            self._manually_faded_out = False
 
         if self._enabled_modes:
             self._paused_hidden = all(
@@ -836,7 +844,7 @@ class OverlayManager(QObject):
         self._last_frames.clear()
         self._last_applied_mode_cfg.clear()
         self._tp_runtime_override.clear()
-        self._playback_cleared = False
+        self._playback_cleared = True
         self._manually_faded_out = False
 
     # ------------------------------------------------------------------

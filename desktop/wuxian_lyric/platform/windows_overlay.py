@@ -224,7 +224,9 @@ class WindowsOverlayHelper(OverlayWindowHelper):
                 | Qt.WindowType.Tool
                 | Qt.WindowType.WindowDoesNotAcceptFocus
             )
-            widget.setWindowFlags(flags)
+            cur_flags = widget.windowFlags() if hasattr(widget, "windowFlags") else None
+            if cur_flags != flags:
+                widget.setWindowFlags(flags)
             widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
             widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(click_through))

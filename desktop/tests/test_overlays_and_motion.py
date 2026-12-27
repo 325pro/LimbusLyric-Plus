@@ -1794,10 +1794,46 @@ class TestOverlayManager:
         mgr = OverlayManager(cm, helper)
         try:
             assert mgr.enabled_modes == frozenset({"teleprompter", "desktop_bar", "dynamic_island"})
-            assert mgr.teleprompter is not None and mgr.teleprompter.isVisible()
-            assert mgr.desktop_bar is not None and mgr.desktop_bar.isVisible()
-            assert mgr.dynamic_island is not None and mgr.dynamic_island.isVisible()
+            # Cold start (Bug 1 fix): all 3 enabled overlays are instantiated & preconfigured,
+            # but MUST remain strictly hidden until a real non-paused playback frame arrives!
+            assert mgr.teleprompter is not None and not mgr.teleprompter.isVisible()
+            assert mgr.desktop_bar is not None and not mgr.desktop_bar.isVisible()
+            assert mgr.dynamic_island is not None and not mgr.dynamic_island.isVisible()
 
+            # Repeated apply_settings() & screenshot suppression toggles during cold-start idle MUST keep all 3 hidden
+            mgr.apply_settings()
+            mgr.set_screenshot_suppressed(True)
+            mgr.set_screenshot_suppressed(False)
+            qapp.processEvents()
+            assert not mgr.teleprompter.isVisible()
+            assert not mgr.desktop_bar.isVisible()
+            assert not mgr.dynamic_island.isVisible()
+
+            # preview_display_area() bright guide box still works on cold start & survives config save, then auto-hides
+            mgr.preview_display_area(DisplayAreaConfig(DisplayAreaAnchor.TOP, 50), duration_ms=800)
+            qapp.processEvents()
+            assert mgr.teleprompter.isVisible()
+            assert not mgr.desktop_bar.isVisible()
+            assert not mgr.dynamic_island.isVisible()
+            mgr.teleprompter._guide_until_ms = mgr.teleprompter._now_ms() - 50.0
+            mgr.teleprompter._finish_temp_preview()
+            qapp.processEvents()
+            assert not mgr.teleprompter.isVisible()
+
+            # First frame arriving in paused_hidden=True MUST stay hidden without flickering
+            cold_paused_frames = {
+                "teleprompter": _sample_frame("teleprompter", bilingual_mode="bilingual", paused_hidden=True),
+                "desktop_bar": _sample_frame("desktop_bar", bilingual_mode="original", paused_hidden=True),
+                "dynamic_island": _sample_frame("dynamic_island", bilingual_mode="translation", paused_hidden=True),
+            }
+            mgr.dispatch_frames(cold_paused_frames)
+            qapp.processEvents()
+            assert mgr.is_paused_hidden is True
+            assert not mgr.teleprompter.isVisible()
+            assert not mgr.desktop_bar.isVisible()
+            assert not mgr.dynamic_island.isVisible()
+
+            # Only when real non-paused playback frames arrive do all 3 enabled surfaces appear simultaneously
             frames = {
                 "teleprompter": _sample_frame("teleprompter", bilingual_mode="bilingual"),
                 "desktop_bar": _sample_frame("desktop_bar", bilingual_mode="original"),
@@ -1805,6 +1841,9 @@ class TestOverlayManager:
             }
             mgr.dispatch_frames(frames)
             qapp.processEvents()
+            assert mgr.teleprompter.isVisible()
+            assert mgr.desktop_bar.isVisible()
+            assert mgr.dynamic_island.isVisible()
 
             assert mgr.teleprompter._entries and mgr.teleprompter._entries[-1].block.secondary_text == "展翅飞翔吧残翼"
             assert mgr.desktop_bar._cur_main == "Fly broken wings"

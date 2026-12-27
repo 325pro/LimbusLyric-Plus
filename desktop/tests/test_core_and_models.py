@@ -756,6 +756,189 @@ class TestConfigManager:
         assert cm_auto.get("general", "mode_preference") == "super"
         assert cm_auto.get("general", "legacy_v2_player_migrated") is True
 
+    def test_hotfix135_legacy_v2_font_scope_migration_and_idempotency(self, tmp_path: Path) -> None:
+        # 1. Clean install without ext_settings.json -> no-op, no disk write
+        fresh_dir = tmp_path / "fresh_font_scope"
+        fresh_dir.mkdir()
+        fresh_cfg = fresh_dir / "settings.json"
+        cm_fresh = ConfigManager(path=fresh_cfg)
+        assert cm_fresh.get("general", "legacy_v2_font_scope_migrated") is False
+        assert not fresh_cfg.exists()
+
+        # 2. Existing v3 settings with default random_font_scope="all" + non-empty random_font_families
+        #    and legacy ext_settings.json random_font.scope="picked" -> repairs to "picked" once!
+        mig_dir = tmp_path / "repair_font_scope"
+        mig_dir.mkdir()
+        mig_cfg = mig_dir / "settings.json"
+        mig_cfg.write_text(
+            json.dumps(
+                {
+                    "general": {
+                        "legacy_v2_migrated": True,
+                        "legacy_v2_extended_migrated": True,
+                        "legacy_v2_player_migrated": True,
+                        "legacy_v2_font_scope_migrated": False,
+                    },
+                    "font_library": {
+                        "random_font_scope": "all",
+                        "random_font_families": ["汉标西红市首字体", "正楷"],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (mig_dir / "ext_settings.json").write_text(
+            json.dumps(
+                {"random_font": {"scope": "picked", "families": ["汉标西红市首字体", "正楷"]}},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        cm = ConfigManager(path=mig_cfg)
+        assert cm.get("general", "legacy_v2_font_scope_migrated") is True
+        assert cm.get("font_library", "random_font_scope") == "picked"
+
+        # 3. Once migrated, if the user explicitly switches back to "all", reload NEVER overwrites it
+        cm.set("font_library", "random_font_scope", "all")
+        reloaded = ConfigManager(path=mig_cfg)
+        assert reloaded.get("general", "legacy_v2_font_scope_migrated") is True
+        assert reloaded.migrate_legacy_v2_font_scope_if_present() is False
+        assert reloaded.get("font_library", "random_font_scope") == "all"
+
+        # 4. Empty random_font_families stays "all" (never strands user in an empty picked pool)
+        empty_dir = tmp_path / "empty_pool_scope"
+        empty_dir.mkdir()
+        empty_cfg = empty_dir / "settings.json"
+        empty_cfg.write_text(
+            json.dumps(
+                {
+                    "general": {
+                        "legacy_v2_migrated": True,
+                        "legacy_v2_extended_migrated": True,
+                        "legacy_v2_player_migrated": True,
+                        "legacy_v2_font_scope_migrated": False,
+                    },
+                    "font_library": {"random_font_scope": "all", "random_font_families": []},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (empty_dir / "ext_settings.json").write_text(
+            json.dumps({"random_font": {"scope": "picked", "families": []}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        cm_empty = ConfigManager(path=empty_cfg)
+        assert cm_empty.get("general", "legacy_v2_font_scope_migrated") is True
+        assert cm_empty.get("font_library", "random_font_scope") == "all"
+
+        # 5. Corrupt ext_settings.json does NOT flip legacy_v2_font_scope_migrated -> retries cleanly
+        corrupt_dir = tmp_path / "corrupt_font_scope"
+        corrupt_dir.mkdir()
+        corrupt_cfg = corrupt_dir / "settings.json"
+        corrupt_cfg.write_text(
+            json.dumps(
+                {
+                    "general": {
+                        "legacy_v2_migrated": True,
+                        "legacy_v2_extended_migrated": True,
+                        "legacy_v2_player_migrated": True,
+                        "legacy_v2_font_scope_migrated": False,
+                    },
+                    "font_library": {
+                        "random_font_scope": "all",
+                        "random_font_families": ["汉标西红市首字体"],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (corrupt_dir / "ext_settings.json").write_text("{ broken :::", encoding="utf-8")
+        cm_bad = ConfigManager(path=corrupt_cfg)
+        assert cm_bad.get("general", "legacy_v2_font_scope_migrated") is False
+        assert cm_bad.get("font_library", "random_font_scope") == "all"
+
+        (corrupt_dir / "ext_settings.json").write_text(
+            json.dumps({"random_font": {"scope": "picked", "families": ["汉标西红市首字体"]}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        cm_fixed = ConfigManager(path=corrupt_cfg)
+        assert cm_fixed.get("general", "legacy_v2_font_scope_migrated") is True
+        assert cm_fixed.get("font_library", "random_font_scope") == "picked"
+
+        # 6. P1-2: If user already edited v3 random_font_families (differs from legacy ext_settings)
+        #    and chose "all", DO NOT force-rewrite random_font_scope back to "picked"!
+        edited_dir = tmp_path / "edited_pool_keep_all"
+        edited_dir.mkdir()
+        edited_cfg = edited_dir / "settings.json"
+        edited_cfg.write_text(
+            json.dumps(
+                {
+                    "general": {
+                        "legacy_v2_migrated": True,
+                        "legacy_v2_extended_migrated": True,
+                        "legacy_v2_player_migrated": True,
+                        "legacy_v2_font_scope_migrated": False,
+                    },
+                    "font_library": {
+                        "random_font_scope": "all",
+                        "random_font_families": ["微软雅黑", "楷体"],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (edited_dir / "ext_settings.json").write_text(
+            json.dumps(
+                {"random_font": {"scope": "picked", "families": ["汉标西红市首字体", "正楷"]}},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        cm_edited = ConfigManager(path=edited_cfg)
+        assert cm_edited.get("general", "legacy_v2_font_scope_migrated") is True
+        assert cm_edited.get("font_library", "random_font_scope") == "all"
+
+        # 7. P2 (#142): Even if legacy_v2_migrated flag is missing, migrate_legacy_v2_if_present()
+        #    MUST NOT overwrite explicitly set v3 random_font_scope / random_font_families!
+        base_dir = tmp_path / "missing_base_flag_preserve_v3_pool"
+        base_dir.mkdir()
+        base_cfg = base_dir / "settings.json"
+        base_cfg.write_text(
+            json.dumps(
+                {
+                    "general": {
+                        "legacy_v2_migrated": False,
+                        "legacy_v2_extended_migrated": False,
+                        "legacy_v2_player_migrated": True,
+                        "legacy_v2_font_scope_migrated": False,
+                    },
+                    "font_library": {
+                        "random_font_scope": "all",
+                        "random_font_families": ["微软雅黑", "楷体"],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (base_dir / "ext_settings.json").write_text(
+            json.dumps(
+                {"random_font": {"scope": "picked", "families": ["汉标西红市首字体", "正楷"]}},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        cm_base = ConfigManager(path=base_cfg)
+        assert cm_base.get("general", "legacy_v2_migrated") is True
+        assert cm_base.get("general", "legacy_v2_font_scope_migrated") is True
+        assert cm_base.get("font_library", "random_font_scope") == "all"
+        assert cm_base.get("font_library", "random_font_families") == ["微软雅黑", "楷体"]
+
 
 # ===========================================================================
 # 2. lyric_parser.py
@@ -1733,3 +1916,253 @@ class TestSPlayerBridge:
         finally:
             bridge.close()
             blocker.close()
+
+
+# ===========================================================================
+# 6. Bug 3 Hotfix (#135): Art Font Filtering, CJK Priority & Manual Override
+# ===========================================================================
+
+
+class TestArtFontSelectionHotfix135:
+    def test_hotfix135_autocad_symbol_filter_and_cjk_priority_in_all_scope(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from PySide6.QtGui import QFontDatabase
+        from wuxian_lyric.app import WuxianApplication, _is_symbol_font_family
+
+        # 1. AutoCAD / engineering drafting / symbol fonts blocked; real CJK & art fonts preserved
+        for blocked in (
+            "GothicI",
+            "GothicE",
+            "GothicG",
+            "RomanS",
+            "RomanC",
+            "Simplex",
+            "Complex",
+            "AcadEref",
+            "AIGDT",
+            "AMGDT",
+            "ISOCP",
+            "ISOCT",
+            "CityBlueprint",
+            "CountryBlueprint",
+            "Syastro",
+            "Symath",
+            "TechnicBold",
+            "Proxy 1",
+            "Monotxt",
+            "ItalicC",
+            "Wingdings",
+        ):
+            assert _is_symbol_font_family(blocked) is True, f"expected {blocked!r} to be filtered"
+
+        for allowed in (
+            "汉仪尚巍手书W",
+            "微软雅黑",
+            "SimSun",
+            "Century Gothic",
+            "Times New Roman",
+        ):
+            assert _is_symbol_font_family(allowed) is False, f"expected {allowed!r} to be allowed"
+
+        # 2. In random_font_scope == "all", prefer SimplifiedChinese + presets + custom fonts over Latin-only
+        monkeypatch.setenv("WUXIAN_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("WUXIAN_DATA_DIR", str(tmp_path))
+        cfg = ConfigManager(path=tmp_path / "art_font_all.json")
+        cfg.set("theme", "random_font_per_song", True, save=False)
+        cfg.set("font_library", "random_font_scope", "all", save=False)
+        cfg.set(
+            "font_library",
+            "presets",
+            {
+                "手写水墨": {"font_family": "汉标西红市首字体", "bold": True},
+                "工程预设": {"font_family": "GothicI"},
+                "图标预设": {"font_family": "Wingdings"},
+                "未安装预设": {"font_family": "NonExistentGhostFont"},
+            },
+            save=True,
+        )
+
+        all_fonts = [
+            "Footlight MT",
+            "Arial",
+            "Calibri",
+            "GothicI",
+            "RomanS",
+            "Proxy 3",
+            "微软雅黑",
+            "楷体",
+            "汉标西红市首字体",
+        ]
+        cjk_fonts = ["微软雅黑", "楷体", "GothicI"]
+
+        def _fake_families(*args: Any) -> list[str]:
+            if args and args[0] == QFontDatabase.WritingSystem.SimplifiedChinese:
+                return list(cjk_fonts)
+            return list(all_fonts)
+
+        monkeypatch.setattr(QFontDatabase, "families", staticmethod(_fake_families))
+
+        controller = WuxianApplication(
+            config=cfg,
+            demo_mode=False,
+            show_startup_dialogs=False,
+            start_workers=False,
+        )
+        try:
+            controller._registered_custom_font_families = ["自定义行楷"]
+            candidates, _presets, _pbf = controller._resolve_random_font_candidates()
+            assert "Footlight MT" not in candidates
+            assert "Arial" not in candidates
+            assert "GothicI" not in candidates
+            assert "Proxy 3" not in candidates
+            # P1-1: benign preset names resolving to CAD/symbol or uninstalled fonts MUST be excluded!
+            assert "工程预设" not in candidates
+            assert "图标预设" not in candidates
+            assert "未安装预设" not in candidates
+            assert "NonExistentGhostFont" not in candidates
+            assert "微软雅黑" in candidates
+            assert "楷体" in candidates
+            assert "汉标西红市首字体" in candidates
+            assert "自定义行楷" in candidates
+
+            for _ in range(25):
+                picked = controller._pick_random_teleprompter_font_override()
+                assert picked["font_family"] in {"微软雅黑", "楷体", "汉标西红市首字体", "自定义行楷"}
+
+            # P1-1: Even in picked mode, presets resolving to CAD/symbol OR uninstalled fonts MUST be excluded!
+            cfg.set("font_library", "random_font_scope", "picked", save=False)
+            cfg.set(
+                "font_library",
+                "random_font_families",
+                ["工程预设", "图标预设", "未安装预设", "NonExistentGhostFont", "楷体"],
+                save=True,
+            )
+            picked_cands, _, _ = controller._resolve_random_font_candidates()
+            assert picked_cands == ["楷体"]
+            for _ in range(15):
+                picked_safe = controller._pick_random_teleprompter_font_override()
+                assert picked_safe["font_family"] == "楷体"
+            cfg.set("font_library", "random_font_families", ["工程预设", "图标预设", "未安装预设"], save=True)
+            assert controller._resolve_random_font_candidates()[0] == []
+            assert controller._pick_random_teleprompter_font_override() == {}
+            cfg.set("font_library", "random_font_scope", "all", save=True)
+
+            # 3. English CI fallback: when SimplifiedChinese returns [], falls back to non-symbol system fonts
+            cjk_fonts.clear()
+            fallback_candidates, _p2, _pbf2 = controller._resolve_random_font_candidates()
+            assert "Arial" in fallback_candidates
+            assert "Footlight MT" in fallback_candidates
+            assert "GothicI" not in fallback_candidates
+            assert "RomanS" not in fallback_candidates
+            assert "Proxy 3" not in fallback_candidates
+        finally:
+            controller.shutdown()
+
+    def test_hotfix135_manual_font_override_and_pool_membership_validation(
+        self, qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from PySide6.QtGui import QFontDatabase
+        from wuxian_lyric.app import WuxianApplication
+
+        monkeypatch.setenv("WUXIAN_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("WUXIAN_DATA_DIR", str(tmp_path))
+        cfg = ConfigManager(path=tmp_path / "art_font_override.json")
+        cfg.set("theme", "random_font_per_song", True, save=False)
+        cfg.set("font_library", "random_font_scope", "all", save=False)
+        cfg.set("font_library", "random_font_families", ["汉标西红市首字体", "手写水墨体"], save=False)
+        cfg.set("overlays", "teleprompter", "font_family", "微软雅黑", save=True)
+
+        cjk_pool = ["宋体", "黑体", "汉标西红市首字体", "手写水墨体"]
+        monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: list(cjk_pool)))
+
+        controller = WuxianApplication(
+            config=cfg,
+            demo_mode=False,
+            show_startup_dialogs=False,
+            start_workers=False,
+        )
+        try:
+            # Start Song A with a cached random font ("宋体")
+            controller._current_track_key = "netease:1|SongA|Artist"
+            controller._last_random_track_key = "netease:1|SongA|Artist"
+            controller._random_track_font_override = {"font_family": "宋体"}
+            ov0 = controller._recompute_track_visual_override(reroll_random=False)
+            assert ov0 is not None and ov0.get("font_family") == "宋体"
+
+            # 1. Manual font switch during Song A MUST clear cached random override and honor user's font!
+            cfg.set("overlays", "teleprompter", "font_family", "手写水墨体")
+            controller.on_settings_changed(changed_mode="teleprompter")
+            assert controller._random_track_font_override == {}
+            assert not (controller._active_tp_runtime_override or {}).get("font_family")
+
+            # Unrelated setting change (e.g. glow_size) during the SAME Song A must keep respecting manual font!
+            cfg.set("overlays", "teleprompter", "glow_size", 20)
+            controller.on_settings_changed(changed_mode="teleprompter")
+            assert controller._random_track_font_override == {}
+            assert not (controller._active_tp_runtime_override or {}).get("font_family")
+
+            # P2-1: Delayed/duplicate track_changed for Song A (same track_key & playback_gen)
+            # MUST NOT clear manual font protection or re-roll a random font!
+            controller._playback_gen = 5
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:1|SongA|Artist", "playback_gen": 5},
+            )
+            assert controller._manual_font_override_track_key == "netease:1|SongA|Artist"
+            assert controller._random_track_font_override == {}
+            assert not (controller._active_tp_runtime_override or {}).get("font_family")
+
+            # P2-1: User changes font BEFORE delayed track_changed drains for a newly-polled track (Song C)
+            controller._current_track_key = "netease:3|SongC|Artist"
+            controller._playback_gen = 6
+            cfg.set("overlays", "teleprompter", "font_family", "汉标西红市首字体")
+            controller.on_settings_changed(changed_mode="teleprompter")
+            assert controller._manual_font_override_track_key == "netease:3|SongC|Artist"
+            assert controller._random_track_font_override == {}
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:3|SongC|Artist", "playback_gen": 6},
+            )
+            assert controller._manual_font_override_track_key == "netease:3|SongC|Artist"
+            assert controller._random_track_font_override == {}
+
+            # P2-1: Stale track_changed (old track_key or superseded playback_gen) is discarded!
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:1|SongA|Artist", "playback_gen": 5},
+            )
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:3|SongC|Artist", "playback_gen": 5},
+            )
+            assert controller._manual_font_override_track_key == "netease:3|SongC|Artist"
+            assert controller._random_track_font_override == {}
+
+            # 2. Next song (Song B) resumes normal per-song random font selection!
+            controller._current_track_key = "netease:2|SongB|Artist"
+            controller._playback_gen = 7
+            controller._handle_ui_event(
+                "track_changed",
+                {"track_key": "netease:2|SongB|Artist", "playback_gen": 7},
+            )
+            ov_b = controller._active_tp_runtime_override
+            assert ov_b is not None and ov_b.get("font_family") in cjk_pool
+
+            # 3. Pool membership check: cached random font ("宋体") becomes out-of-pool when switching
+            #    to scope="picked" (["汉标西红市首字体"]) -> immediately re-rolls into the new valid pool!
+            controller._random_track_font_override = {"font_family": "宋体"}
+            cfg.set("font_library", "random_font_scope", "picked", save=False)
+            cfg.set("font_library", "random_font_families", ["汉标西红市首字体"], save=True)
+            ov_picked = controller._recompute_track_visual_override(reroll_random=False)
+            assert ov_picked is not None
+            assert ov_picked.get("font_family") == "汉标西红市首字体"
+            assert controller._random_track_font_override.get("font_family") == "汉标西红市首字体"
+
+            # Modifying picked pool to another font immediately re-rolls out-of-pool cached override too!
+            cfg.set("font_library", "random_font_families", ["手写水墨体"], save=True)
+            ov_picked2 = controller._recompute_track_visual_override(reroll_random=False)
+            assert ov_picked2 is not None
+            assert ov_picked2.get("font_family") == "手写水墨体"
+        finally:
+            controller.shutdown()
