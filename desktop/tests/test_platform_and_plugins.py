@@ -657,6 +657,468 @@ class TestLinuxMpris:
         mpris_props[stopped_bus]["PlaybackStatus"] = "Stopped"
         assert lmt._target_bus(conn=fake_conn, deadline=time.monotonic() + 1.0) == ""
 
+    def test_jeepney_090_bounded_connect_filters_name_acquired_and_cleanup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+        from wuxian_lyric.platform import linux_mpris as lm_mod
+
+        class _FakeMsgType:
+            method_return = "method_return"
+            signal = "signal"
+            error = "error"
+
+        class _FakeMessageFilters:
+            def __init__(self) -> None:
+                self.matched_signals: list[Any] = []
+
+            def matches(self, msg: Any):
+                self.matched_signals.append(msg)
+                return []
+
+        class _FakeSelector:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        class _FakeSocket:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        created_conns: list[Any] = []
+        prep_calls: list[tuple[Any, Any, Any]] = []
+        hello_mode = {"state": "ok"}  # "ok" | "timeout" | "error_reply"
+        std_open_calls: list[tuple[str, Any]] = []
+        prep_type_error = {"enabled": False}
+
+        class _FakeDBusConnectionBase:
+            def __init__(self, sock: Any, enable_fds: bool = False) -> None:
+                self.sock = sock
+                self.enable_fds = enable_fds
+                self.selector = _FakeSelector()
+                self.close_calls = 0
+                created_conns.append(self)
+
+            def close(self) -> None:
+                self.close_calls += 1
+                self.selector.close()
+                self.sock.close()
+
+        class _FakeDBusConnection(_FakeDBusConnectionBase):
+            def __init__(self, sock: Any, enable_fds: bool = False) -> None:
+                super().__init__(sock, enable_fds=enable_fds)
+                self._filters = _FakeMessageFilters()
+                self.unique_name = ":1.std"
+
+            def send_and_get_reply(self, msg: Any, timeout: float | None = None) -> Any:
+                method = getattr(msg, "method", "")
+                if method == "Hello":
+                    if hello_mode["state"] == "timeout":
+                        raise TimeoutError("Hello timed out")
+                    if hello_mode["state"] == "error_reply":
+                        return SimpleNamespace(
+                            header=SimpleNamespace(message_type=_FakeMsgType.error),
+                            body=("org.freedesktop.DBus.Error.AccessDenied",),
+                        )
+                    return SimpleNamespace(
+                        header=SimpleNamespace(message_type=_FakeMsgType.method_return),
+                        body=(":1.42",),
+                    )
+                if method == "ListNames":
+                    # Mimic real jeepney 0.9.0 receiving queued NameAcquired signal before ListNames reply:
+                    # MUST iterate self._filters.matches(msg_in) — crashes with AttributeError if _filters missing!
+                    name_acquired = SimpleNamespace(
+                        header=SimpleNamespace(
+                            message_type=_FakeMsgType.signal,
+                            fields={"member": "NameAcquired"},
+                        ),
+                        body=(":1.42",),
+                    )
+                    for _flt in self._filters.matches(name_acquired):
+                        pass
+                    return SimpleNamespace(
+                        header=SimpleNamespace(message_type=_FakeMsgType.method_return),
+                        body=(
+                            [
+                                ":1.42",
+                                "org.freedesktop.DBus",
+                                "org.mpris.MediaPlayer2.musicfox.instance4242",
+                            ],
+                        ),
+                    )
+                raise AssertionError(f"Unexpected D-Bus method: {method}")
+
+        def _fake_prep_socket(addr: str, enable_fds: bool = False, timeout: float = 2.0) -> _FakeSocket:
+            if prep_type_error["enabled"]:
+                raise TypeError("legacy prep_socket signature")
+            assert isinstance(enable_fds, bool), f"enable_fds must be bool, got {enable_fds!r}"
+            prep_calls.append((addr, enable_fds, timeout))
+            return _FakeSocket()
+
+        def _fake_open_dbus_connection(bus: str = "SESSION", auth_timeout: float | None = None) -> Any:
+            std_open_calls.append((bus, auth_timeout))
+            return _FakeDBusConnection(_FakeSocket(), enable_fds=False)
+
+        fake_jeepney = types.ModuleType("jeepney")
+        fake_bus = types.ModuleType("jeepney.bus")
+        fake_bus.get_bus = lambda addr: "/run/user/1000/bus" if addr == "SESSION" else addr  # type: ignore[attr-defined]
+        fake_bm = types.ModuleType("jeepney.bus_messages")
+        fake_bm.message_bus = SimpleNamespace(Hello=lambda: SimpleNamespace(method="Hello"))  # type: ignore[attr-defined]
+        fake_io = types.ModuleType("jeepney.io")
+        fake_common = types.ModuleType("jeepney.io.common")
+        fake_common.MessageFilters = _FakeMessageFilters  # type: ignore[attr-defined]
+        fake_blocking = types.ModuleType("jeepney.io.blocking")
+        fake_blocking.prep_socket = _fake_prep_socket  # type: ignore[attr-defined]
+        fake_blocking.DBusConnection = _FakeDBusConnection  # type: ignore[attr-defined]
+        fake_blocking.Proxy = lambda bus_addr, conn: SimpleNamespace(bus_addr=bus_addr, conn=conn)  # type: ignore[attr-defined]
+        fake_blocking.MessageFilters = _FakeMessageFilters  # type: ignore[attr-defined]
+        fake_blocking.open_dbus_connection = _fake_open_dbus_connection  # type: ignore[attr-defined]
+
+        monkeypatch.setitem(sys.modules, "jeepney", fake_jeepney)
+        monkeypatch.setitem(sys.modules, "jeepney.bus", fake_bus)
+        monkeypatch.setitem(sys.modules, "jeepney.bus_messages", fake_bm)
+        monkeypatch.setitem(sys.modules, "jeepney.io", fake_io)
+        monkeypatch.setitem(sys.modules, "jeepney.io.common", fake_common)
+        monkeypatch.setitem(sys.modules, "jeepney.io.blocking", fake_blocking)
+
+        monkeypatch.setattr(lm_mod, "open_dbus_connection", _fake_open_dbus_connection)
+        monkeypatch.setattr(lm_mod, "_REAL_OPEN_DBUS_CONNECTION", _fake_open_dbus_connection)
+        monkeypatch.setattr(lm_mod, "MessageType", _FakeMsgType)
+        monkeypatch.setattr(
+            lm_mod,
+            "DBusAddress",
+            lambda path, bus_name="", interface="": SimpleNamespace(path=path, bus_name=bus_name, interface=interface),
+        )
+        monkeypatch.setattr(
+            lm_mod,
+            "new_method_call",
+            lambda addr, method, sig=None, body=(): SimpleNamespace(addr=addr, method=method, sig=sig, body=body),
+        )
+
+        # 1. Fast path passes explicit enable_fds=False & timeout=..., initializes _filters, and survives NameAcquired signal!
+        conn = lm_mod._open_bounded_dbus_connection(0.65)
+        assert prep_calls == [("/run/user/1000/bus", False, 0.65)]
+        assert std_open_calls == []
+        assert conn.unique_name == ":1.42"
+        assert conn.enable_fds is False
+        assert isinstance(conn._filters, _FakeMessageFilters)
+
+        tracker = LinuxMprisMediaTracker(poll_budget_s=1.2, per_call_timeout_s=0.3)
+        buses = tracker._list_mpris_buses(conn, timeout=0.3)
+        assert buses == ["org.mpris.MediaPlayer2.musicfox.instance4242"]
+        assert len(conn._filters.matched_signals) == 1
+        assert conn._filters.matched_signals[0].header.fields["member"] == "NameAcquired"
+
+        # 2. MessageFilters resolved from jeepney.io.common when not exported on jeepney.io.blocking
+        delattr(fake_blocking, "MessageFilters")
+        conn_common = lm_mod._open_bounded_dbus_connection(0.55)
+        assert isinstance(conn_common._filters, _FakeMessageFilters)
+        assert prep_calls[-1] == ("/run/user/1000/bus", False, 0.55)
+        assert std_open_calls == []
+        fake_blocking.MessageFilters = _FakeMessageFilters  # type: ignore[attr-defined]
+
+        # 3. Hello() timeout MUST call conn.close() (closing both selector and sock) and NOT leak fd or double-connect
+        hello_mode["state"] = "timeout"
+        before_count = len(created_conns)
+        with pytest.raises(TimeoutError):
+            lm_mod._open_bounded_dbus_connection(0.5)
+        assert len(created_conns) == before_count + 1
+        failed_timeout_conn = created_conns[-1]
+        assert failed_timeout_conn.close_calls == 1
+        assert failed_timeout_conn.selector.closed is True
+        assert failed_timeout_conn.sock.closed is True
+        assert std_open_calls == []
+
+        # 4. Hello() error reply MUST also close conn (selector + sock) and propagate RuntimeError cleanly
+        hello_mode["state"] = "error_reply"
+        with pytest.raises(RuntimeError, match="Hello"):
+            lm_mod._open_bounded_dbus_connection(0.5)
+        failed_err_conn = created_conns[-1]
+        assert failed_err_conn.close_calls == 1
+        assert failed_err_conn.selector.closed is True
+        assert failed_err_conn.sock.closed is True
+        assert std_open_calls == []
+
+        # 5. P1-01: In real runtime (open_dbus_connection is _REAL_OPEN_DBUS_CONNECTION), prep_socket TypeError
+        #    or missing MessageFilters MUST raise RuntimeError and NEVER fall back to unbounded open_dbus_connection!
+        hello_mode["state"] = "ok"
+        prep_type_error["enabled"] = True
+        with pytest.raises(RuntimeError, match="jeepney bounded D-Bus handshake API unavailable"):
+            lm_mod._open_bounded_dbus_connection(0.45)
+        assert std_open_calls == []
+        prep_type_error["enabled"] = False
+
+        delattr(fake_blocking, "MessageFilters")
+        delattr(fake_common, "MessageFilters")
+        with pytest.raises(RuntimeError, match="jeepney bounded D-Bus handshake API unavailable"):
+            lm_mod._open_bounded_dbus_connection(0.45)
+        assert std_open_calls == []
+        fake_common.MessageFilters = _FakeMessageFilters  # type: ignore[attr-defined]
+        fake_blocking.MessageFilters = _FakeMessageFilters  # type: ignore[attr-defined]
+
+        # 6. P2-03: Stale primary_addr raising OSError triggers ONE bounded fallback to /run/user/<uid>/bus
+        stale_addr = "/tmp/stale-dbus-session.sock"
+        live_fb_addr = "/run/user/1000/bus"
+        monkeypatch.setattr(
+            fake_bus,
+            "get_bus",
+            lambda spec: stale_addr
+            if spec == "SESSION"
+            else (live_fb_addr if spec == f"unix:path={live_fb_addr}" else spec),
+        )
+        monkeypatch.setattr(lm_mod, "_fallback_session_bus_spec", lambda **kw: f"unix:path={live_fb_addr}")
+        stale_prep_seen: list[str] = []
+
+        def _stale_then_live_prep(addr: str, enable_fds: bool = False, timeout: float = 2.0) -> _FakeSocket:
+            stale_prep_seen.append(addr)
+            if addr == stale_addr:
+                raise ConnectionRefusedError(f"stale socket: {addr}")
+            return _FakeSocket()
+
+        monkeypatch.setattr(fake_blocking, "prep_socket", _stale_then_live_prep)
+        fb_bounded_conn = lm_mod._open_bounded_dbus_connection(0.5)
+        assert fb_bounded_conn.unique_name == ":1.42"
+        assert isinstance(fb_bounded_conn._filters, _FakeMessageFilters)
+        assert stale_prep_seen == [stale_addr, live_fb_addr]
+        assert std_open_calls == []
+
+        # Restore primary fake_bus/prep_socket for remaining subtests
+        monkeypatch.setattr(fake_bus, "get_bus", lambda addr: live_fb_addr if addr == "SESSION" else addr)
+        monkeypatch.setattr(fake_blocking, "prep_socket", _fake_prep_socket)
+
+        # 7. No silent exception swallowing + P2-01/P2-02/P2-04 throttled diagnostic logging & 128-key cap
+        warn_logs: list[str] = []
+        info_logs: list[str] = []
+        fake_logger = SimpleNamespace(
+            warning=lambda msg, *a: warn_logs.append(msg % a if a else str(msg)),
+            info=lambda msg, *a: info_logs.append(msg % a if a else str(msg)),
+            error=lambda msg, *a: warn_logs.append(msg % a if a else str(msg)),
+        )
+        monkeypatch.setattr(lm_mod, "get_logger", lambda: fake_logger)
+
+        t_log = LinuxMprisMediaTracker(poll_budget_s=1.2, per_call_timeout_s=0.3)
+        t_log._available = True
+        monkeypatch.setattr(t_log, "_list_mpris_buses", MagicMock(side_effect=AttributeError("simulated _filters bug")))
+        assert t_log.poll_snapshot() is None
+        assert any("AttributeError" in line and "ListNames" in line for line in warn_logs)
+        assert any("connected" in line and ":1.42" in line for line in info_logs)
+
+        # P2-01: _ensure_connection failure warning is throttled for 30s (no 2s spam when bus is down)
+        fake_now = {"t": 100.0}
+        monkeypatch.setattr(lm_mod.time, "monotonic", lambda: fake_now["t"])
+        warn_logs.clear()
+        t_conn_err = LinuxMprisMediaTracker(poll_budget_s=1.2, per_call_timeout_s=0.3)
+        t_conn_err._available = True
+        monkeypatch.setattr(
+            lm_mod,
+            "_open_bounded_dbus_connection",
+            MagicMock(side_effect=OSError("no session bus")),
+        )
+        assert t_conn_err._ensure_connection() is None
+        assert len(warn_logs) == 1
+        fake_now["t"] += 5.0  # past 2s connect backoff, STILL inside 30s log throttle
+        assert t_conn_err._ensure_connection() is None
+        assert len(warn_logs) == 1
+        fake_now["t"] += 31.0  # past 30s log throttle -> logs once again
+        assert t_conn_err._ensure_connection() is None
+        assert len(warn_logs) == 2
+
+        # P2-02: _timeout_log_ts evicts expired keys & enforces <= 128 capacity cap
+        t_cap = LinuxMprisMediaTracker()
+        for i in range(200):
+            fake_now["t"] += 0.01
+            t_cap._log_throttled(f"k:{i}", "msg %d", i, interval_s=30.0)
+        assert len(t_cap._timeout_log_ts) <= 128
+        assert "k:199" in t_cap._timeout_log_ts
+        assert "k:0" not in t_cap._timeout_log_ts
+
+        # Expired keys (> max(interval_s * 2, 60)) are purged when len exceeds 128
+        fake_now["t"] += 120.0
+        t_cap._log_throttled("k:fresh", "fresh msg", interval_s=30.0)
+        assert len(t_cap._timeout_log_ts) == 1
+        assert "k:fresh" in t_cap._timeout_log_ts
+
+        # P2-04: Non-method_return D-Bus error replies, Position fetch error, and _bus_passes_full_filter error log warnings
+        warn_logs.clear()
+        t_p204 = LinuxMprisMediaTracker(poll_budget_s=1.2, per_call_timeout_s=0.3)
+
+        class _ErrReplyConn:
+            def send_and_get_reply(self, msg: Any, timeout: float | None = None) -> Any:
+                if msg.method == "ListNames":
+                    return SimpleNamespace(
+                        header=SimpleNamespace(
+                            message_type=_FakeMsgType.error,
+                            fields={"error_name": "org.freedesktop.DBus.Error.AccessDenied"},
+                        ),
+                        body=("denied",),
+                    )
+                if msg.method == "GetAll":
+                    return SimpleNamespace(
+                        header=SimpleNamespace(
+                            message_type=_FakeMsgType.method_return,
+                            fields={},
+                        ),
+                        body=({"PlaybackStatus": "Playing"},),
+                    )
+                if msg.method == "Get":
+                    raise RuntimeError("Position property unsupported")
+                raise AssertionError(msg.method)
+
+        assert t_p204._list_mpris_buses(_ErrReplyConn(), timeout=0.3) == []
+        assert any("AccessDenied" in line and "ListNames" in line for line in warn_logs)
+
+        props_no_pos = t_p204._fetch_player_props(_ErrReplyConn(), "org.mpris.MediaPlayer2.test", timeout=0.3)
+        assert props_no_pos == {"PlaybackStatus": "Playing"}
+        assert any("Get(Position)" in line and "RuntimeError" in line for line in warn_logs)
+
+        warn_logs.clear()
+        monkeypatch.setattr(t_p204, "_fetch_player_props", MagicMock(side_effect=RuntimeError("filter boom")))
+        assert t_p204._bus_passes_full_filter(
+            _ErrReplyConn(),
+            "org.mpris.MediaPlayer2.test",
+            "generic_music",
+            deadline=fake_now["t"] + 1.0,
+        ) is False
+        assert any("filter check failed" in line and "filter boom" in line for line in warn_logs)
+
+    def test_go_musicfox_real_mpris_payload_and_session_bus_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+        from wuxian_lyric.platform import linux_mpris as lm_mod
+
+        # 1. Real go-musicfox MPRIS2 payload parsing & filter acceptance (generic_music + netease)
+        bus = "org.mpris.MediaPlayer2.musicfox.instance4242"
+        lrc_text = "[00:00.00]作词 : 周杰伦\n[00:28.50]故事的小黄花\n[01:17.00]刮风这天我试过握着你手"
+        musicfox_props = {
+            "PlaybackStatus": ("s", "Playing"),
+            "Position": ("x", 77_000_000),
+            "Rate": ("d", 1.0),
+            "Metadata": (
+                "a{sv}",
+                {
+                    "mpris:trackid": ("o", "/org/mpd/Tracks/123456"),
+                    "mpris:length": ("x", 243_000_000),
+                    "mpris:artUrl": ("s", "https://p2.music.126.net/cover123.jpg"),
+                    "xesam:title": ("s", "晴天"),
+                    "xesam:artist": ("as", ["周杰伦"]),
+                    "xesam:album": ("s", "叶惠美"),
+                    "xesam:asText": ("s", lrc_text),
+                },
+            ),
+        }
+
+        assert map_mpris_player(bus, identity="musicfox") == ("musicfox", "netease", False)
+        snap = parse_mpris_metadata(bus, musicfox_props, identity="musicfox")
+        assert snap.is_playing is True
+        assert snap.position_ms == 77000
+        assert snap.playback_rate == 1.0
+        assert snap.source_backend == "mpris"
+        assert snap.track.title == "晴天"
+        assert snap.track.artist == "周杰伦"
+        assert snap.track.album == "叶惠美"
+        assert snap.track.duration_ms == 243000
+        assert snap.track.player_name == "musicfox"
+        assert snap.track.player_id == bus
+        assert snap.track.source_platform == "netease"
+        assert snap.track.track_id == "123456"
+        assert snap.track.cover_url == "https://p2.music.126.net/cover123.jpg"
+        assert snap.track.identity_key.startswith("netease:123456|")
+
+        tracker = LinuxMprisMediaTracker(poll_budget_s=1.2, per_call_timeout_s=0.3)
+        tracker._available = True
+        fake_conn = MagicMock()
+        monkeypatch.setattr(tracker, "_ensure_connection", lambda max_timeout_s=None: fake_conn)
+        monkeypatch.setattr(tracker, "_list_mpris_buses", lambda conn, timeout: [bus])
+        monkeypatch.setattr(tracker, "_fetch_identity", lambda conn, b, timeout: "musicfox")
+        monkeypatch.setattr(tracker, "_fetch_player_props", lambda conn, b, *, timeout: musicfox_props)
+
+        tracker.set_player_filter("generic_music")
+        snap_gm = tracker.poll_snapshot()
+        assert snap_gm is not None
+        assert snap_gm.track.title == "晴天"
+        assert snap_gm.track.track_id == "123456"
+        assert snap_gm.position_ms == 77000
+
+        tracker.set_player_filter("netease")
+        snap_ne = tracker.poll_snapshot()
+        assert snap_ne is not None
+        assert snap_ne.track.player_name == "musicfox"
+        assert snap_ne.track.source_platform == "netease"
+        assert snap_ne.position_ms == 77000
+
+        tracker.set_player_filter("spotify")
+        assert tracker.poll_snapshot() is None
+
+        # 2. /run/user/<uid>/bus fallback session bus resolution
+        seen_specs: list[str] = []
+
+        class _FakeJBus:
+            def __init__(self, fail_session: bool) -> None:
+                self.fail_session = fail_session
+
+            def get_bus(self, addr: str) -> str:
+                seen_specs.append(addr)
+                if addr == "SESSION" and self.fail_session:
+                    raise KeyError("DBUS_SESSION_BUS_ADDRESS")
+                return addr
+
+        # Primary SESSION succeeds -> never falls back
+        assert lm_mod._resolve_session_bus_addr(
+            _FakeJBus(fail_session=False),
+            getuid_fn=lambda: 1000,
+            stat_fn=lambda _p: (_ for _ in ()).throw(AssertionError("stat should not be called")),
+        ) == "SESSION"
+
+        # SESSION missing + /run/user/1000/bus is Unix socket -> returns unix:path=/run/user/1000/bus
+        seen_specs.clear()
+        resolved = lm_mod._resolve_session_bus_addr(
+            _FakeJBus(fail_session=True),
+            getuid_fn=lambda: 1000,
+            stat_fn=lambda p: SimpleNamespace(st_mode=stat.S_IFSOCK | 0o666)
+            if p == "/run/user/1000/bus"
+            else (_ for _ in ()).throw(FileNotFoundError(p)),
+        )
+        assert resolved == "unix:path=/run/user/1000/bus"
+        assert seen_specs == ["SESSION", "unix:path=/run/user/1000/bus"]
+
+        # SESSION missing + /run/user/1000/bus is regular file (not a socket) -> re-raises original KeyError
+        with pytest.raises(KeyError, match="DBUS_SESSION_BUS_ADDRESS"):
+            lm_mod._resolve_session_bus_addr(
+                _FakeJBus(fail_session=True),
+                getuid_fn=lambda: 1000,
+                stat_fn=lambda _p: SimpleNamespace(st_mode=stat.S_IFREG | 0o644),
+            )
+
+        # SESSION missing + /run/user/1000/bus absent -> re-raises original KeyError
+        with pytest.raises(KeyError, match="DBUS_SESSION_BUS_ADDRESS"):
+            lm_mod._resolve_session_bus_addr(
+                _FakeJBus(fail_session=True),
+                getuid_fn=lambda: 1000,
+                stat_fn=lambda p: (_ for _ in ()).throw(FileNotFoundError(p)),
+            )
+
+        # Standard open_dbus_connection fallback branch also retries unix:path=/run/user/<uid>/bus
+        fallback_calls: list[str] = []
+
+        def _fake_std_open(bus: str = "SESSION", auth_timeout: float | None = None) -> Any:
+            fallback_calls.append(bus)
+            if bus == "SESSION":
+                raise KeyError("DBUS_SESSION_BUS_ADDRESS")
+            return SimpleNamespace(unique_name=":1.fallback", bus=bus)
+
+        monkeypatch.setattr(lm_mod, "open_dbus_connection", _fake_std_open)
+        monkeypatch.setattr(lm_mod, "_REAL_OPEN_DBUS_CONNECTION", None)
+        monkeypatch.setattr(lm_mod, "_fallback_session_bus_spec", lambda **kw: "unix:path=/run/user/1000/bus")
+        fb = lm_mod._open_bounded_dbus_connection(0.5)
+        assert fb.unique_name == ":1.fallback"
+        assert fallback_calls == ["SESSION", "unix:path=/run/user/1000/bus"]
+
 
 # ===========================================================================
 # 2. linux_overlay.py & linux_system.py

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# WuxianLyric (无限歌词) v3.0.1 — Zero-Friction 1-Command Linux Installer
+# WuxianLyric (无限歌词) v3.0.2 — Zero-Friction 1-Command Linux Installer
 # Usage (downloads full script over HTTPS without redirects & verifies HTTP 200 before executing):
 #   Single AppImage (auto-selects Wayland/Universal + FUSE2 fallback):
 #     f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"
@@ -350,7 +350,7 @@ def open_once(target_url: str, *, direct: bool):
     if direct:
         handlers.append(urllib.request.ProxyHandler({}))
     opener = urllib.request.build_opener(*handlers)
-    req = urllib.request.Request(target_url, headers={"User-Agent": "WuxianLyric-Installer/3.0.1"})
+    req = urllib.request.Request(target_url, headers={"User-Agent": "WuxianLyric-Installer/3.0.2"})
     return opener.open(req, timeout=30)
 
 has_proxy = bool(any(os.environ.get(k) for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")))

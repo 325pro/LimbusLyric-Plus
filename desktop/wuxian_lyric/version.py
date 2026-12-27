@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.1"
-CORE_ENGINE_VERSION = "3.0.1"
+APP_VERSION = "3.0.2"
+CORE_ENGINE_VERSION = "3.0.2"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -59,17 +59,17 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 RELEASE_ANNOUNCEMENT = {
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} 跨平台实验重构 · 新手友好升级",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · Linux 零门槛升级 + 桌面 3 项实机热修",
-    "subtitle": "跨平台新架构仍在持续打磨中 · 欢迎多写反馈，也欢迎去巴士乐友广场逛逛！",
+    "badge": f"v{APP_VERSION} 紧急热修 · Linux 全量播放器连接修复",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · Linux MPRIS2 连接 P0 修复 + 全平台打磨",
+    "subtitle": "跨平台实验架构持续快速打磨中 · 欢迎多写反馈，也欢迎去巴士乐友广场逛逛！",
     "highlights": [
         (
-            "🐧 Linux 新手零门槛升级（免 FUSE2 / 原生 DEB·RPM / 一行装全家桶）",
-            "一键安装脚本与启动器全面自动检测 /dev/fuse 与 libfuse.so.2，无 FUSE2 自动兜底免折腾；新增 --bundle 一行直装 Linux SPlayer-Next AI 整合包（含双应用菜单图标）、--uninstall 一键卸载、以及零终端双击安装的原生 .deb / .rpm 安装包与完整零基础安装说明。",
+            "🐧 彻底修复 Linux 全量 MPRIS2 播放器连接失败（go-musicfox / Spotify / YesPlayMusic / 网易云等）",
+            "修复 jeepney 0.9.0 底层 D-Bus 握手参数错位与 NameAcquired 信号触发静默断连的 P0 缺陷，新增极简 i3wm / startx 环境下的 /run/user/<uid>/bus 兜底连接，并补充无刷屏状态变更诊断日志，所有 MPRIS2 播放器现已稳定直连。",
         ),
         (
-            "🛠️ 合入桌面 3 项实机热修，体验更稳更顺手",
-            "彻底修复开机无播放时误弹空白黑条灵动岛的问题；同步清理旧版 Windows 注册表 Run 开机自启项，杜绝开机双开；自动迁移 v2 自选艺术字体池并智能过滤工程/符号字体。",
+            "📦 延续 v3.0.1 新手零门槛升级与 4 项桌面实机热修",
+            "保留原生双击 .deb / .rpm（免 FUSE2）、一行 --bundle 装齐 SPlayer-Next AI 全家桶与自动兜底 libfuse2；完整包含开机无播放不弹空白灵动岛、Windows 注册表自启防双开、v2 艺术字体库迁移过滤符号字体，以及曲末最后一句不重复渲染修复。",
         ),
         (
             "🧪 实验性质跨平台尝试，期待你的每一条反馈！",
@@ -77,7 +77,7 @@ RELEASE_ANNOUNCEMENT = {
         ),
         (
             "💬 顺便来「巴士乐友广场」社区看看吧",
-            "听歌试新之余，非常欢迎点击下方按钮或顶栏「✦ 巴士乐友广场」来社区逛逛：推歌分享、换头像佩头衔、看看大家都在听什么，也欢迎和乐友们交流 v3.0.1 的体验（纯插件化按需下载，不装零后台联网）。",
+            "听歌试新之余，非常欢迎点击下方按钮或顶栏「✦ 巴士乐友广场」来社区逛逛：推歌分享、换头像佩头衔、看看大家都在听什么，也欢迎和乐友们交流 v3.0.2 的体验（纯插件化按需下载，不装零后台联网）。",
         ),
     ],
 }

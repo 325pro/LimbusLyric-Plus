@@ -173,15 +173,15 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 新手友好大升级 · Linux 原生 DEB/RPM 与桌面 3 项热修合流</h2>
+        <h2><Megaphone />v{linuxVersion} 紧急热修发布 · 彻底修复 Linux 全量 MPRIS2 播放器连接（go-musicfox / Spotify / 网易云等）</h2>
         <span className="release-tag">发布日期 2026-12-27 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
           <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>Linux v{linuxVersion} 零门槛升级：新增 Ubuntu / Debian / Mint 专用 .deb 与 Fedora / openSUSE 专用 .rpm 双击安装包（免 FUSE2）；一行懒人脚本新增 --bundle 全家桶一键装、无 libfuse2 自动兜底与 --uninstall 一键卸载。</span></li>
-          <li><Monitor /><span>Windows v{pcBetaVersion} 实验版与 Linux v{linuxVersion} 同步合流 3 项实机热修：启动无播放不弹空白黑条灵动岛、Windows 注册表 Run 开机自启同步防双开、v2 自选艺术字体库自动迁移并过滤工程符号字体。</span></li>
+          <li><Terminal /><span>Linux v{linuxVersion} 核心热修：彻底修复 v3.0.0 / v3.0.1 中底层 D-Bus 握手缺陷导致的 go-musicfox / Spotify / YesPlayMusic / 网易云等全量 MPRIS2 播放器静默未连接问题，新增极简 i3wm / startx 下的 /run/user/&lt;uid&gt;/bus 自动兜底与非刷屏 MPRIS 诊断日志。</span></li>
+          <li><Monitor /><span>完整继承 v3.0.1 零门槛体验与 4 项桌面实机热修：Ubuntu/Debian .deb、Fedora/openSUSE .rpm 双击安装（免 FUSE2）、一行 --bundle 全家桶，以及无播放不弹空白黑条灵动岛、防开机双开、自动迁移 v2 艺术字体库、修复曲终末句重渲染。</span></li>
           <li><MessageSquare /><span>欢迎大家多写反馈！新版主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速打磨每一个细节。</span></li>
           <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
         </ul>
@@ -319,7 +319,7 @@ const feedbackPlatforms = [
   'Android 手机版',
   'Windows 电脑版（独立安装包）',
   'Windows 电脑版（SPlayer 整合包）',
-  'Windows 电脑版（v3.0.1 实验版）',
+  'Windows 电脑版（v3.0.2 实验版）',
   'Linux 电脑版（.deb / .rpm 安装包）',
   'Linux 电脑版（单提词器 AppImage）',
   'Linux 电脑版（SPlayer 整合包）',

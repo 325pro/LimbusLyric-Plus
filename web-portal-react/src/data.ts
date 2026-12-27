@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.1'
-export const linuxVersion = '3.0.1'
+export const pcBetaVersion = '3.0.2'
+export const linuxVersion = '3.0.2'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,29 +45,40 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.1_amd64.deb', size: '40.7 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.1-1.x86_64.rpm', size: '60.8 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.1.tar.gz', size: '224.2 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.1-x86_64.AppImage', size: '48.6 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.1-wayland-x86_64.AppImage', size: '72.3 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.2_amd64.deb', size: '40.2 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.2-1.x86_64.rpm', size: '60.7 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.2.tar.gz', size: '223.2 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.2-x86_64.AppImage', size: '47.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.2-wayland-x86_64.AppImage', size: '72.3 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
   date: '2026-12-27',
-  title: '全新 Qt6 跨平台架构可选实验重构版 · 合流 4 项实机热修（不覆盖 v2.1.1 正式通道）',
+  title: '同步对齐 v3.0.2 跨平台统一核心 · 含 4 项桌面实机热修（不覆盖 v2.1.1 正式通道）',
   notes: [
-    '合流 4 项实机反馈热修：启动或开机无播放时不再弹出空白黑条灵动岛；Windows 注册表 Run 旧开机自启项与 Startup 快捷方式自动同步防双开；自动迁移 v2 自选艺术字体库并过滤 AutoCAD / 工程符号字体；彻底修复歌曲播完后最后一句歌词重新渲染一遍的问题。',
-    '这是一次实验性质的全新跨平台架构尝试：与 Linux 正式版共享全新 PySide6 / Qt6 渲染与引擎底座，与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
+    '同步对齐 v3.0.2 跨平台统一核心（Linux 端同步发布 MPRIS2 D-Bus 连接 P0 紧急热修），并与 Windows v2.1.1 稳定正式版并行发布，互不覆盖。',
+    '完整包含 v3.0.1 的 4 项实机反馈热修：启动或开机无播放时不再弹出空白黑条灵动岛；Windows 注册表 Run 旧开机自启项与 Startup 快捷方式自动同步防双开；自动迁移 v2 自选艺术字体库并过滤 AutoCAD / 工程符号字体；彻底修复歌曲播完后最后一句歌词重新渲染一遍的问题。',
     '丝滑 120Hz 渐隐退场与快节奏自适应：暂停、停止、切歌与手动暂停输出均平滑淡出不硬闪；快节奏歌词自动压缩入场节奏不跳句、不漏字。',
     '严格播放器锁定与视频/浏览器 100% 屏蔽：播放页新增「连接与词源」快捷卡，支持锁定 SPlayer-Next / 网易云 / QQ音乐 / 酷狗 / Spotify 或「通用媒体会话（仅音乐）」，看视频再也不会蹦歌词。',
-    '非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
+    '这是一次实验性质的全新跨平台架构尝试，非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-27',
+    title: 'Linux 紧急热修 · 彻底修复全量 MPRIS2 播放器连接失败与极简桌面 D-Bus 兜底',
+    notes: [
+      '彻底修复 Linux 全量 MPRIS2 播放器连接失败的 P0 缺陷（覆盖 go-musicfox / Spotify / YesPlayMusic / 网易云音乐等所有 MPRIS2 播放器）：修复 jeepney 0.9.0 底层 D-Bus 握手参数错位与收到 NameAcquired 信号时缺少过滤器对象导致静默断连的问题。',
+      '新增极简 i3wm / startx / tmux 会话环境下的 /run/user/<uid>/bus 受控有界兜底连接，即使 DBUS_SESSION_BUS_ADDRESS 缺失或过期也能自动重连活跃会话总线。',
+      '消除 MPRIS2 轮询静默吞异常：补充无刷屏状态变更诊断日志（首次连接/重连、发现总线变化与当前活跃播放器切换记录 INFO，异常与错误回复 30 秒节流告警），方便配合「提交反馈」秒级定位问题。',
+      '全部 5 种 Linux 分发格式（原生 .deb / .rpm、离线 SPlayer AI .tar.gz 整合包、通用与原生 Wayland 双版 AppImage）及一行懒人安装脚本同步升级至 v3.0.2。',
+    ],
+  },
+  {
+    version: '3.0.1',
     date: '2026-12-27',
     title: 'Linux 新手零门槛安装大升级 · 原生 DEB/RPM 双击安装包、一行全家桶与 4 项桌面热修',
     notes: [
@@ -327,8 +338,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.1.zip', size: '194.1 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.1_Setup.exe', size: '31.2 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.2.zip', size: '194.1 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.2_Setup.exe', size: '31.2 MB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

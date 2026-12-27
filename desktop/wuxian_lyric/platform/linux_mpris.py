@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -21,19 +23,29 @@ from .base import (
     session_matches_player_filter,
 )
 
+_JEEPNEY_IMPORT_ERROR: str = ""
 try:
     from jeepney import DBusAddress, MessageType, new_method_call
     from jeepney.io.blocking import open_dbus_connection
 
     _REAL_OPEN_DBUS_CONNECTION = open_dbus_connection
     _HAS_JEEPNEY = True
-except Exception:
+except Exception as _jeepney_exc:
     DBusAddress = None  # type: ignore[assignment]
     MessageType = None  # type: ignore[assignment]
     new_method_call = None  # type: ignore[assignment]
     open_dbus_connection = None  # type: ignore[assignment]
     _REAL_OPEN_DBUS_CONNECTION = None
     _HAS_JEEPNEY = False
+    _JEEPNEY_IMPORT_ERROR = f"{type(_jeepney_exc).__name__}: {_jeepney_exc}"
+    if sys.platform.startswith("linux"):
+        try:
+            get_logger().warning(
+                "MPRIS2 D-Bus tracker disabled: failed to import jeepney (%s)",
+                _JEEPNEY_IMPORT_ERROR,
+            )
+        except Exception:
+            pass
 
 MPRIS_PREFIX = "org.mpris.MediaPlayer2."
 MPRIS_OBJECT_PATH = "/org/mpris/MediaPlayer2"
@@ -44,6 +56,7 @@ DBUS_PROPS_IFACE = "org.freedesktop.DBus.Properties"
 DEFAULT_POLL_BUDGET_S = 1.2
 DEFAULT_PER_CALL_TIMEOUT_S = 0.4
 DEFAULT_CONNECT_TIMEOUT_S = 0.8
+_MAX_THROTTLE_LOG_KEYS = 128
 
 _DBUS_SIG_RE = re.compile(r"^[ybnqiuxtdogshv\{\}\(\)a]{1,12}$")
 _INSTANCE_SUFFIX_RE = re.compile(r"\.instance\d+(?:_\d+)?$", re.IGNORECASE)
@@ -262,56 +275,198 @@ def parse_mpris_metadata(
     )
 
 
+def _fallback_session_bus_spec(
+    *,
+    getuid_fn: Any = None,
+    stat_fn: Any = None,
+) -> str:
+    """Return `unix:path=/run/user/<uid>/bus` if `/run/user/<uid>/bus` is a Unix socket, else `""`."""
+    uid_getter = getuid_fn if getuid_fn is not None else getattr(os, "getuid", None)
+    if uid_getter is None:
+        return ""
+    try:
+        uid = int(uid_getter())
+    except Exception:
+        return ""
+    if uid < 0:
+        return ""
+    sock_path = f"/run/user/{uid}/bus"
+    do_stat = os.stat if stat_fn is None else stat_fn
+    try:
+        st = do_stat(sock_path)
+        if stat.S_ISSOCK(st.st_mode):
+            return f"unix:path={sock_path}"
+    except OSError:
+        pass
+    return ""
+
+
+def _resolve_session_bus_addr(
+    jbus: Any,
+    *,
+    getuid_fn: Any = None,
+    stat_fn: Any = None,
+) -> str:
+    """Resolve the D-Bus SESSION bus address, falling back to `/run/user/<uid>/bus` socket."""
+    try:
+        return jbus.get_bus("SESSION")
+    except Exception:
+        fallback_spec = _fallback_session_bus_spec(getuid_fn=getuid_fn, stat_fn=stat_fn)
+        if fallback_spec:
+            return jbus.get_bus(fallback_spec)
+        raise
+
+
+def _get_message_filters_cls(jblk: Any) -> Any:
+    """Resolve jeepney's `MessageFilters` from `jeepney.io.blocking` or `jeepney.io.common`."""
+    cls = getattr(jblk, "MessageFilters", None)
+    if cls is not None:
+        return cls
+    try:
+        import jeepney.io.common as _jcommon
+
+        return getattr(_jcommon, "MessageFilters", None)
+    except Exception:
+        return None
+
+
+def _open_std_dbus_connection(bus: str, timeout: float) -> Any:
+    if open_dbus_connection is None:
+        raise RuntimeError("jeepney open_dbus_connection unavailable")
+    try:
+        return open_dbus_connection(bus=bus, auth_timeout=timeout)
+    except TypeError:
+        return open_dbus_connection(bus=bus)
+
+
+def _format_dbus_reply_error(reply: Any) -> str:
+    """Summarize a non-method_return D-Bus reply (message type, error_name, body)."""
+    header = getattr(reply, "header", None)
+    msg_type = getattr(header, "message_type", "unknown")
+    fields = getattr(header, "fields", None)
+    err_name = ""
+    if isinstance(fields, dict):
+        for k, v in fields.items():
+            k_name = getattr(k, "name", str(k))
+            if k_name == "error_name":
+                err_name = str(v)
+                break
+    body = getattr(reply, "body", None)
+    body_summary = str(body[0]) if isinstance(body, (list, tuple)) and body else ""
+    parts = [f"type={msg_type}"]
+    if err_name:
+        parts.append(f"error={err_name}")
+    if body_summary:
+        parts.append(f"detail={body_summary[:160]}")
+    return ", ".join(parts)
+
+
+def _connect_bounded_to_addr(
+    addr: str,
+    timeout: float,
+    _jblk: Any,
+    _jbm: Any,
+    msg_filters_cls: Any,
+) -> Any:
+    """Connect and complete D-Bus Hello() handshake against a single resolved address with bounded timeout."""
+    try:
+        # Explicitly pass enable_fds=False and timeout=timeout as keywords:
+        # in jeepney >= 0.7 prep_socket's 2nd positional arg is enable_fds, NOT timeout!
+        sock = _jblk.prep_socket(addr, enable_fds=False, timeout=timeout)
+    except TypeError as exc:
+        raise RuntimeError("jeepney bounded D-Bus handshake API unavailable") from exc
+
+    initialized_conn: Any = None
+    try:
+        base_cls = _jblk.DBusConnection.__mro__[1]
+        if base_cls is object or not hasattr(base_cls, "__init__"):
+            raise RuntimeError("jeepney bounded D-Bus handshake API unavailable")
+        conn = _jblk.DBusConnection.__new__(_jblk.DBusConnection)
+        try:
+            base_cls.__init__(conn, sock, enable_fds=False)
+        except TypeError as exc:
+            raise RuntimeError("jeepney bounded D-Bus handshake API unavailable") from exc
+        initialized_conn = conn
+        # Mirror DBusConnection.__init__ so incoming signals (e.g. NameAcquired)
+        # never crash with AttributeError on self._filters.matches(msg_in).
+        conn._filters = msg_filters_cls()
+        conn.bus_proxy = _jblk.Proxy(_jbm.message_bus, conn)
+        hello_msg = _jbm.message_bus.Hello()
+        reply = conn.send_and_get_reply(hello_msg, timeout=timeout)
+        if (
+            MessageType is not None
+            and reply.header.message_type != MessageType.method_return
+        ) or not reply.body:
+            raise RuntimeError(f"D-Bus Hello() handshake failed ({_format_dbus_reply_error(reply)})")
+        conn.unique_name = reply.body[0]
+        return conn
+    except Exception:
+        if initialized_conn is not None:
+            _close_conn_quietly(initialized_conn)
+        else:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        raise
+
+
 def _open_bounded_dbus_connection(timeout_s: float) -> Any:
     """Open a SESSION D-Bus connection with bounded timeouts for BOTH auth AND initial Hello()."""
     timeout = max(0.15, float(timeout_s))
 
-    # Only use jeepney's internal prep_socket + bounded Hello when open_dbus_connection is not monkeypatched.
-    if open_dbus_connection is _REAL_OPEN_DBUS_CONNECTION and _REAL_OPEN_DBUS_CONNECTION is not None:
+    # P1-01: Only call standard open_dbus_connection when it has been monkeypatched (e.g. unit tests).
+    # In real runtime (open_dbus_connection is _REAL_OPEN_DBUS_CONNECTION), NEVER fall back to
+    # unbounded open_dbus_connection(), which could hang _io_lock indefinitely during Hello().
+    if open_dbus_connection is not _REAL_OPEN_DBUS_CONNECTION:
+        if open_dbus_connection is None:
+            raise RuntimeError("jeepney open_dbus_connection unavailable")
         try:
-            import jeepney.bus as _jbus
-            import jeepney.bus_messages as _jbm
-            import jeepney.io.blocking as _jblk
-
-            if all(hasattr(_jblk, attr) for attr in ("prep_socket", "DBusConnection", "Proxy")):
-                addr = _jbus.get_bus("SESSION")
-                sock = _jblk.prep_socket(addr, timeout)
-                try:
-                    base_cls = _jblk.DBusConnection.__mro__[1]
-                    if base_cls is not object and hasattr(base_cls, "__init__"):
-                        conn = _jblk.DBusConnection.__new__(_jblk.DBusConnection)
-                        base_cls.__init__(conn, sock, enable_fds=False)
-                        conn.bus_proxy = _jblk.Proxy(_jbm.message_bus, conn)
-                        hello_msg = _jbm.message_bus.Hello()
-                        reply = conn.send_and_get_reply(hello_msg, timeout=timeout)
-                        if (
-                            MessageType is not None
-                            and reply.header.message_type != MessageType.method_return
-                        ) or not reply.body:
-                            raise RuntimeError("D-Bus Hello() handshake failed")
-                        conn.unique_name = reply.body[0]
-                        return conn
-                    sock.close()
-                except Exception:
-                    try:
-                        sock.close()
-                    except Exception:
-                        pass
-                    raise
+            return _open_std_dbus_connection("SESSION", timeout)
         except TimeoutError:
             raise
-        except OSError:
-            raise
         except Exception:
-            # Fall back cleanly to standard open_dbus_connection if jeepney internals differ.
-            pass
+            fallback_spec = _fallback_session_bus_spec()
+            if fallback_spec:
+                return _open_std_dbus_connection(fallback_spec, timeout)
+            raise
 
-    if open_dbus_connection is None:
+    if _REAL_OPEN_DBUS_CONNECTION is None:
         raise RuntimeError("jeepney open_dbus_connection unavailable")
+
     try:
-        return open_dbus_connection(bus="SESSION", auth_timeout=timeout)
-    except TypeError:
-        return open_dbus_connection(bus="SESSION")
+        import jeepney.bus as _jbus
+        import jeepney.bus_messages as _jbm
+        import jeepney.io.blocking as _jblk
+    except Exception as exc:
+        raise RuntimeError("jeepney bounded D-Bus handshake API unavailable") from exc
+
+    msg_filters_cls = _get_message_filters_cls(_jblk)
+    if (
+        msg_filters_cls is None
+        or not all(hasattr(_jblk, attr) for attr in ("prep_socket", "DBusConnection", "Proxy"))
+        or not hasattr(_jbus, "get_bus")
+        or not hasattr(_jbm, "message_bus")
+    ):
+        raise RuntimeError("jeepney bounded D-Bus handshake API unavailable")
+
+    primary_addr = _resolve_session_bus_addr(_jbus)
+    try:
+        return _connect_bounded_to_addr(primary_addr, timeout, _jblk, _jbm, msg_filters_cls)
+    except TimeoutError:
+        raise
+    except OSError:
+        # P2-03: Stale DBUS_SESSION_BUS_ADDRESS (e.g. i3wm/tmux reconnect) may point to a dead socket.
+        # Attempt ONE bounded fallback to /run/user/<uid>/bus if it resolves to a distinct socket.
+        fallback_spec = _fallback_session_bus_spec()
+        if fallback_spec:
+            try:
+                fb_addr = _jbus.get_bus(fallback_spec)
+            except Exception:
+                fb_addr = ""
+            if fb_addr and fb_addr != primary_addr:
+                return _connect_bounded_to_addr(fb_addr, timeout, _jblk, _jbm, msg_filters_cls)
+        raise
 
 
 def _close_conn_quietly(conn: Any) -> None:
@@ -320,7 +475,18 @@ def _close_conn_quietly(conn: Any) -> None:
     try:
         conn.close()
     except Exception:
-        pass
+        sel = getattr(conn, "selector", None)
+        if sel is not None:
+            try:
+                sel.close()
+            except Exception:
+                pass
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 def _shutdown_conn_socket_nonblocking(conn: Any) -> None:
@@ -362,6 +528,9 @@ class LinuxMprisMediaTracker(MediaTracker):
         self._bus_media_url_cache: dict[str, str] = {}
         self._discovered_buses: list[str] = []
         self._timeout_log_ts: dict[str, float] = {}
+        self._ever_connected: bool = False
+        self._last_logged_buses: tuple[str, ...] | None = None
+        self._last_logged_active_state: tuple[str, str, str] | None = None
         self._available: bool = sys.platform.startswith("linux") and _HAS_JEEPNEY
 
     def set_player_filter(self, selected_player: str = "generic_music") -> None:
@@ -372,12 +541,27 @@ class LinuxMprisMediaTracker(MediaTracker):
                 self._last_active_bus = ""
                 self._last_accepted_bus_name = ""
 
-    def _log_timeout_throttled(self, key: str, msg: str, *args: Any) -> None:
+    def _log_throttled(self, key: str, msg: str, *args: Any, interval_s: float = 30.0) -> None:
         now = time.monotonic()
-        last = self._timeout_log_ts.get(key, 0.0)
-        if now - last >= 30.0:
+        with self._state_lock:
+            last = self._timeout_log_ts.get(key)
+            if last is not None and (now - last) < interval_s:
+                return
             self._timeout_log_ts[key] = now
-            get_logger().warning(msg, *args)
+            if len(self._timeout_log_ts) > _MAX_THROTTLE_LOG_KEYS:
+                expire_after = max(float(interval_s) * 2.0, 60.0)
+                expired = [k for k, ts in self._timeout_log_ts.items() if (now - ts) > expire_after]
+                for k in expired:
+                    self._timeout_log_ts.pop(k, None)
+                if len(self._timeout_log_ts) > _MAX_THROTTLE_LOG_KEYS:
+                    overflow = len(self._timeout_log_ts) - _MAX_THROTTLE_LOG_KEYS
+                    oldest = sorted(self._timeout_log_ts.items(), key=lambda kv: kv[1])[:overflow]
+                    for k, _ in oldest:
+                        self._timeout_log_ts.pop(k, None)
+        get_logger().warning(msg, *args)
+
+    def _log_timeout_throttled(self, key: str, msg: str, *args: Any) -> None:
+        self._log_throttled(key, msg, *args, interval_s=30.0)
 
     @property
     def is_available(self) -> bool:
@@ -405,7 +589,11 @@ class LinuxMprisMediaTracker(MediaTracker):
         try:
             conn = _open_bounded_dbus_connection(timeout)
         except Exception as exc:
-            get_logger().warning("MPRIS2 D-Bus session connection unavailable: %s", exc)
+            self._log_throttled(
+                "connect:unavailable",
+                "MPRIS2 D-Bus session connection unavailable: %s",
+                exc,
+            )
             return None
 
         if self._closing:
@@ -416,8 +604,16 @@ class LinuxMprisMediaTracker(MediaTracker):
             if self._closing:
                 _close_conn_quietly(conn)
                 return None
+            is_reconnect = self._ever_connected
+            self._ever_connected = True
             self._conn = conn
-            return conn
+        unique_name = str(getattr(conn, "unique_name", "") or "unknown")
+        get_logger().info(
+            "MPRIS2 D-Bus session %s (unique_name=%s)",
+            "reconnected" if is_reconnect else "connected",
+            unique_name,
+        )
+        return conn
 
     def _reset_connection(self, target_conn: Any = None) -> None:
         with self._state_lock:
@@ -447,10 +643,19 @@ class LinuxMprisMediaTracker(MediaTracker):
         msg = new_method_call(dbus_addr, "ListNames")
         reply = conn.send_and_get_reply(msg, timeout=max(0.1, float(timeout)))
         if reply.header.message_type != MessageType.method_return or not reply.body:
+            self._log_throttled(
+                "ListNames:bad_reply",
+                "MPRIS2 ListNames returned unexpected D-Bus reply (%s)",
+                _format_dbus_reply_error(reply),
+            )
             return []
         names = reply.body[0]
-        buses = sorted(str(n) for n in names if isinstance(n, str) and n.startswith(MPRIS_PREFIX))
+        buses = sorted({str(n) for n in names if isinstance(n, str) and n.startswith(MPRIS_PREFIX)})
+        buses_tuple = tuple(buses)
         with self._state_lock:
+            buses_changed = self._last_logged_buses != buses_tuple
+            if buses_changed:
+                self._last_logged_buses = buses_tuple
             self._discovered_buses = list(buses)
             stale = [k for k in self._identity_cache if k not in buses]
             for k in stale:
@@ -458,6 +663,8 @@ class LinuxMprisMediaTracker(MediaTracker):
             stale_urls = [k for k in self._bus_media_url_cache if k not in buses]
             for k in stale_urls:
                 self._bus_media_url_cache.pop(k, None)
+        if buses_changed:
+            get_logger().info("MPRIS2 buses changed (%d): %s", len(buses), list(buses))
         return buses
 
     def _fetch_identity(self, conn: Any, bus_name: str, *, timeout: float) -> str:
@@ -488,6 +695,12 @@ class LinuxMprisMediaTracker(MediaTracker):
         msg = new_method_call(addr, "GetAll", "s", (MPRIS_PLAYER_IFACE,))
         reply = conn.send_and_get_reply(msg, timeout=max(0.1, float(timeout)))
         if reply.header.message_type != MessageType.method_return or not reply.body:
+            self._log_throttled(
+                f"props_bad_reply:{bus_name}",
+                "MPRIS2 GetAll(%s) returned unexpected D-Bus reply (%s)",
+                bus_name,
+                _format_dbus_reply_error(reply),
+            )
             return None
         raw = reply.body[0]
         if not isinstance(raw, dict):
@@ -502,10 +715,27 @@ class LinuxMprisMediaTracker(MediaTracker):
                     pos_reply = conn.send_and_get_reply(pos_msg, timeout=min(0.25, pos_rem))
                     if pos_reply.header.message_type == MessageType.method_return and pos_reply.body:
                         props["Position"] = pos_reply.body[0]
+                    else:
+                        self._log_throttled(
+                            f"pos_bad_reply:{bus_name}",
+                            "MPRIS2 Get(Position) for %s returned unexpected reply (%s)",
+                            bus_name,
+                            _format_dbus_reply_error(pos_reply),
+                        )
                 except TimeoutError:
-                    pass
-                except Exception:
-                    pass
+                    self._log_throttled(
+                        f"pos_timeout:{bus_name}",
+                        "MPRIS2 Get(Position) timed out for %s",
+                        bus_name,
+                    )
+                except Exception as exc:
+                    self._log_throttled(
+                        f"pos_error:{bus_name}",
+                        "MPRIS2 Get(Position) failed for %s (%s: %s)",
+                        bus_name,
+                        type(exc).__name__,
+                        exc,
+                    )
         return props
 
     def _select_best_candidate(
@@ -555,18 +785,39 @@ class LinuxMprisMediaTracker(MediaTracker):
                 try:
                     buses = self._list_mpris_buses(conn, timeout=min(self._per_call_timeout_s, rem))
                 except TimeoutError:
-                    self._log_timeout_throttled("ListNames", "MPRIS2 ListNames timed out within poll budget")
+                    self._log_throttled("ListNames:timeout", "MPRIS2 ListNames timed out within poll budget")
                     return None
-                except OSError:
+                except OSError as exc:
+                    self._log_throttled(
+                        "ListNames:oserror",
+                        "MPRIS2 ListNames I/O error, resetting D-Bus connection: %s",
+                        exc,
+                    )
                     self._reset_connection(conn)
                     conn = None
                     return None
-                except Exception:
+                except Exception as exc:
+                    self._log_throttled(
+                        "ListNames:error",
+                        "MPRIS2 ListNames failed (%s: %s), resetting D-Bus connection",
+                        type(exc).__name__,
+                        exc,
+                    )
                     self._reset_connection(conn)
                     conn = None
                     return None
 
                 if not buses or self._closing:
+                    cleared_active = False
+                    with self._state_lock:
+                        if self._selected_player == selected_player:
+                            self._last_active_bus = ""
+                            self._last_accepted_bus_name = ""
+                            if self._last_logged_active_state is not None:
+                                self._last_logged_active_state = None
+                                cleared_active = True
+                    if cleared_active and not self._closing:
+                        get_logger().info("MPRIS2 active player cleared (no MPRIS buses available)")
                     return None
 
                 candidates: list[tuple[str, PlaybackSnapshot, bool]] = []
@@ -585,13 +836,26 @@ class LinuxMprisMediaTracker(MediaTracker):
                     except TimeoutError:
                         # Catch TimeoutError BEFORE OSError: skip the hung player without
                         # resetting the shared D-Bus connection or discarding healthy players!
-                        self._log_timeout_throttled(bus, "MPRIS2 player timed out, skipping: %s", bus)
+                        self._log_throttled(f"props_timeout:{bus}", "MPRIS2 player timed out, skipping: %s", bus)
                         continue
-                    except OSError:
+                    except OSError as exc:
+                        self._log_throttled(
+                            f"props_oserror:{bus}",
+                            "MPRIS2 player %s I/O error, resetting D-Bus connection: %s",
+                            bus,
+                            exc,
+                        )
                         self._reset_connection(conn)
                         conn = None
                         break
-                    except Exception:
+                    except Exception as exc:
+                        self._log_throttled(
+                            f"props_error:{bus}",
+                            "MPRIS2 player %s query failed (%s: %s), skipping",
+                            bus,
+                            type(exc).__name__,
+                            exc,
+                        )
                         continue
 
                     if not props:
@@ -629,17 +893,39 @@ class LinuxMprisMediaTracker(MediaTracker):
 
                 chosen = self._select_best_candidate(candidates)
                 if chosen is None:
+                    cleared_active = False
                     with self._state_lock:
                         if self._selected_player == selected_player:
                             self._last_active_bus = ""
                             self._last_accepted_bus_name = ""
+                            if self._last_logged_active_state is not None:
+                                self._last_logged_active_state = None
+                                cleared_active = True
+                    if cleared_active:
+                        get_logger().info("MPRIS2 active player cleared (no active matching player)")
                     return None
                 chosen_bus, chosen_snap = chosen
+                active_sig = (
+                    chosen_snap.track.player_name,
+                    chosen_bus,
+                    "Playing" if chosen_snap.is_playing else "Paused",
+                )
+                active_changed = False
                 with self._state_lock:
                     if self._selected_player != selected_player:
                         return None
                     self._last_active_bus = chosen_bus
                     self._last_accepted_bus_name = chosen_bus
+                    if self._last_logged_active_state != active_sig:
+                        self._last_logged_active_state = active_sig
+                        active_changed = True
+                if active_changed:
+                    get_logger().info(
+                        "MPRIS2 active player: %s (bus=%s, status=%s)",
+                        active_sig[0],
+                        active_sig[1],
+                        active_sig[2],
+                    )
                 return chosen_snap
             finally:
                 self._cleanup_if_closing(conn)
@@ -662,8 +948,24 @@ class LinuxMprisMediaTracker(MediaTracker):
                 try:
                     buses = self._list_mpris_buses(conn, timeout=min(self._per_call_timeout_s, rem))
                 except TimeoutError:
+                    self._log_throttled("list_players:timeout", "MPRIS2 list_players ListNames timed out")
                     return []
-                except Exception:
+                except OSError as exc:
+                    self._log_throttled(
+                        "list_players:oserror",
+                        "MPRIS2 list_players I/O error, resetting D-Bus connection: %s",
+                        exc,
+                    )
+                    self._reset_connection(conn)
+                    conn = None
+                    return []
+                except Exception as exc:
+                    self._log_throttled(
+                        "list_players:error",
+                        "MPRIS2 list_players failed (%s: %s), resetting D-Bus connection",
+                        type(exc).__name__,
+                        exc,
+                    )
                     self._reset_connection(conn)
                     conn = None
                     return []
@@ -708,7 +1010,21 @@ class LinuxMprisMediaTracker(MediaTracker):
             return False
         try:
             props = self._fetch_player_props(conn, bus, timeout=min(self._per_call_timeout_s, rem))
-        except Exception:
+        except TimeoutError:
+            self._log_throttled(
+                f"filter_timeout:{bus}",
+                "MPRIS2 filter check timed out for %s",
+                bus,
+            )
+            return False
+        except Exception as exc:
+            self._log_throttled(
+                f"filter_error:{bus}",
+                "MPRIS2 filter check failed for %s (%s: %s)",
+                bus,
+                type(exc).__name__,
+                exc,
+            )
             return False
         if not props:
             return False
@@ -837,13 +1153,26 @@ class LinuxMprisMediaTracker(MediaTracker):
                 reply = conn.send_and_get_reply(msg, timeout=min(0.8, rem))
                 return reply.header.message_type == MessageType.method_return
             except TimeoutError:
-                self._log_timeout_throttled(f"cmd:{command}", "MPRIS2 send_command(%s) timed out", command)
+                self._log_throttled(f"cmd:{command}", "MPRIS2 send_command(%s) timed out", command)
                 return False
-            except OSError:
+            except OSError as exc:
+                self._log_throttled(
+                    f"cmd_oserror:{command}",
+                    "MPRIS2 send_command(%s) I/O error, resetting D-Bus connection: %s",
+                    command,
+                    exc,
+                )
                 self._reset_connection(conn)
                 conn = None
                 return False
-            except Exception:
+            except Exception as exc:
+                self._log_throttled(
+                    f"cmd_error:{command}",
+                    "MPRIS2 send_command(%s) failed (%s: %s)",
+                    command,
+                    type(exc).__name__,
+                    exc,
+                )
                 return False
             finally:
                 self._cleanup_if_closing(conn)
