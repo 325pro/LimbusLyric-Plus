@@ -1,36 +1,146 @@
-# 无限歌词 WuxianLyric（原巴士提词器 LimbusLyric+）· 全平台免费开源悬浮歌词
+<div align="center">
 
-> **作者初衷**：「为了让更多人有免费的，更好的体验」
+<a href="https://aiwuxian.cc/app/">
+  <img src="docs/assets/cover-banner.jpg" alt="无限歌词 WuxianLyric — 全平台免费开源 3D 悬浮歌词与灵动岛" width="100%" />
+</a>
 
-全平台免费开源悬浮歌词工具：包含 **Windows 桌面端正式版（v2.1.1）与可选实验重构版（v3.0.4）**、**Linux 原生跨平台正式版（v3.0.4，支持原生 `.deb`/`.rpm` 双击安装包、一行全家桶命令、X11 / i3wm / 原生 Wayland、Arch 源码包与 SPlayer-Next AI 整合包）**、**Android 原生三态悬浮歌词 App（v1.7.1，Kotlin + Jetpack Compose）**、**可选插件化「无限乐友广场」** 以及 **官方发布与反馈中心网页**。
+# 无限歌词 · WuxianLyric
 
-> 🌐 **官方发布页与全平台下载**：https://aiwuxian.cc/app/
-> 🐧 **[Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)**（5 秒选包 · 双击 `.deb`/`.rpm` · 懒人命令 · 排障 FAQ）
-> 🧪 **Windows v3.0.4 可选实验重构版入口**：https://aiwuxian.cc/app/#/beta
-> ⚡ **Linux 一行懒人安装（含 SPlayer-Next AI 全家桶，自动兜底无 FUSE2 并建双图标）**：
-> `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
-> 🎵 **Linux 仅安装单提词器**：`f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`（卸载把 `bash "$f"` 换为 `bash "$f" --uninstall`）
+**全平台免费开源 3D 透视悬浮艺术字歌词 & 灵动岛提词器（原巴士提词器 LimbusLyric+）**
 
-> 📢 **关于 v3.x 跨平台架构的说明**：v3.0.4 是基于全新 PySide6 / Qt6 跨平台架构的持续演进版本——**Linux 端正式发布**（提供原生 `.deb`/`.rpm`、一行 `--bundle` 命令、离线 SPlayer-Next AI 整合包、Arch/CachyOS `PKGBUILD.source` 与通用/Wayland 双版 AppImage），**Windows 端作为可选实验版与 v2.1.1 正式版并行发布、互不覆盖**。非常欢迎体验后通过软件内「提交反馈」（自动附带脱敏日志）多写点反馈，也欢迎去「巴士乐友广场」逛逛交流！
+> *「为了让更多人有免费的，更好的体验」*
+
+[![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
+[![Linux](https://img.shields.io/badge/Linux-v3.0.4%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.4)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.4%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)
+[![Android](https://img.shields.io/badge/Android-v1.7.1%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1)
+[![License](https://img.shields.io/github/license/325pro/LimbusLyric-Plus?style=flat-square&color=f4cf8e)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/325pro/LimbusLyric-Plus?style=flat-square&color=yellow)](https://github.com/325pro/LimbusLyric-Plus/stargazers)
+
+**简体中文** · [English](README_EN.md)
+
+[✨ 视觉预览](#-视觉预览) · [🚀 快速下载](#-快速下载) · [💡 核心特性](#-核心特性) · [🎧 支持平台与播放器](#-支持平台与播放器) · [📦 仓库结构](#-仓库结构) · [🤝 反馈与共建](#-交流反馈与共建)
+
+</div>
 
 ---
 
-## ✨ 最新发布亮点（Linux v3.0.4 正式版 · Windows v3.0.4 可选实验版 · Windows v2.1.1 / Android v1.7.1）
+## ✨ 视觉预览
 
-- **🐧 Linux v3.0.4 正式版 & 🧪 Windows v3.0.4 可选实验版（通用 GPU 硬件加速 + 经典巴士 3D 纵深环绕 + Arch Wayland 修复 + 全局单实例）**：
-  - **通用 GPU 硬件加速（OpenGL 2.0 / ES 2.0，全显卡兼容）**：三形态悬浮窗支持标准 OpenGL 2.0 硬件加速与帧率上限（自动 / 60 / 30 FPS），低配 CPU 显著降负；无需自定义高版本 Shader 或按卡适配，自动探测软件光栅器与 8 位透明 FBO 能力并在异常环境无感回退纯 CPU；
-  - **全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕**：在广受好评的经典巴士正立斜排上大幅强化广角 3D 透视、立体字厚边与柔焦浮空阴影（替换原整体倾斜卡片并平滑迁移旧配置）；新增「围绕中心区域 3D 环绕」与独立避让开关，支持缩略屏直接拖拽框选/移动与桌面暖金色亮框预览；景深层数扩展至 16 层（远景自动 LOD 减负）并精修景深强度曲线；
-  - **修复 Arch / CachyOS Wayland 桥接 ABI 冲突 + 全局单实例防多开**：Wayland AppImage 改为自包含一致 Qt6 运行时并增加 `readelf` 版本校验，运行时新增桥接预探测与 XWayland 自动回退，同时提供 Arch/CachyOS 原生源码构建 `PKGBUILD.source` 与本地重编脚本；新增跨平台单实例锁与 IPC 唤醒，双击重复启动自动唤起已有窗口，杜绝 14568 端口占用冲突；
-  - **三形态丝滑自动隐藏与恢复**：灵动岛、桌面歌词与 3D 提词在暂停超时后统一柔缓消隐（0.90s 正弦缓动），结束暂停恢复播放后统一缓慢浮现（0.65s 渐显）；
-  - **完整继承 v3.0.1–v3.0.3 全部核心能力**：切歌零重复渲染、全量 Linux MPRIS2 播放器直连（`go-musicfox` / Spotify / YesPlayMusic / 网易云等）、原生 `.deb`（`WuxianLyric_v3.0.4_amd64.deb`）与 `.rpm`（`WuxianLyric-3.0.4-1.x86_64.rpm`）双击安装包（免 FUSE2）、一行 `--bundle` 全家桶脚本、严格播放器锁定与三形态独立双语，详见 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)；
-- **PC v2.1.1 / Android v1.7.1 稳定性与三态彻底隔离修复**：PC 端隔离公共主轨选源与紧凑窗口异步译文补取，修复冻结宿主 `H95F5b` 层渲染问题、仅译文历史行残留与译文防串译校验；Android 端根治桌面歌词贴底长短句回弹与末帧微闪，新增双击解锁手势隔离并补齐切屏宽度重置与同曲 seek 优化；双端安装包文件名统一焕新为纯英文 `WuxianLyric_*`；
+<div align="center">
+  <img src="docs/assets/modes-showcase.jpg" alt="无限歌词三形态：3D 透视艺术提词 · 顶部灵动岛歌词 · 经典桌面歌词" width="100%" />
+</div>
 
-- **品牌焕新**：巴士提词器正式更名为 **无限歌词（WuxianLyric）**，保留全部原有安装标识、应用包名、本地配置与自动更新通道，老用户可无痛原位升级；
-- **PC 三态悬浮歌词自由同开 + 托盘一键切换**：**艺术悬浮提词 / 传统桌面歌词 / 顶部灵动岛歌词**支持任意 1 / 2 / 3 种形态同时开启，右键系统托盘图标即可一键开启/关闭任意形态或快捷解锁；
-- **双端三形态独立双语控制**：艺术提词、桌面歌词与灵动岛均可各自独立设定「双语 / 仅正文 / 仅译文」，互不干扰；
-- **PC & Android 灵动岛歌词精修**：支持自定义宽高与字号、4 套丝滑转场动效、逐字柔光扫色与专辑封面淡入切换；PC 端默认开启**鼠标移入自动隐藏避让**，Android 端自动对齐屏幕挖孔并引入逐帧防抖渲染；
-- **双端传统桌面歌词重塑**：告别超长句省略号，全面升级智能平衡多行换行；PC 端支持毛玻璃/柔光/纯字三套底板与居中缩放调宽；Android 端新增**锁定后双击快捷解锁**；
-- **双端自定义暂停自动隐藏**：支持 0–300 秒自由设置（设 `0` 秒即可暂停即隐藏），淡出自动释放全屏置顶、恢复播放无焦点唤醒，三态均兼容截屏自动关词。
+> 🌐 **免下载直接体验**：前往官方发布页 **[aiwuxian.cc/app](https://aiwuxian.cc/app/)** 即可在浏览器内实时体验 **PC 三态同开（含鼠标移入自动避让与截屏隐蔽模拟）** 以及 **手机挖孔屏灵动岛 / 3D 提词 / 经典桌面歌词** 的互动效果！
+
+---
+
+## 🚀 快速下载
+
+| 平台 | 当前版本 | 推荐获取方式 | 亮点与说明 |
+| :--- | :--- | :--- | :--- |
+| **Windows** | **v2.1.1**（正式版）<br>**v3.0.4**（可选实验版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)<br>实验重构版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**；v3.0.4 全新 Qt6/OpenGL 跨平台架构与 v2.1.1 并行安装、互不覆盖 |
+| **Linux** | **v3.0.4**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.4) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、一行懒人命令、通用/自包含原生 Wayland AppImage、Arch `PKGBUILD.source` |
+| **Android** | **v1.7.1**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
+
+### ⚡ Linux 一行懒人安装（全发行版通用 · 自动校验 SHA-256）
+
+```bash
+# 推荐：安装完整「无限歌词 + SPlayer-Next AI 全家桶」（自动兜底无 libfuse2 并创建双菜单图标）
+f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"
+```
+
+<details>
+<summary><b>展开更多 Linux 命令（仅单提词器 / 卸载）</b></summary>
+
+```bash
+# 仅安装「无限歌词」单提词器（配合你现有的 Spotify / go-musicfox / 网易云 / YesPlayMusic 等）
+f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"
+
+# 一键干净卸载（保留设置；彻底清除配置请追加 --purge）
+f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --uninstall; rm -f "$f"
+```
+
+更多 `.deb` / `.rpm` 双击安装、Arch/CachyOS 原生编译与排障指引，请查看 **[🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)**。
+
+</details>
+
+---
+
+## 💡 核心特性
+
+- **🎭 三形态悬浮歌词自由同开，互不干扰**
+  - **3D 透视艺术提词**：经典巴士正立斜排 3D 纵深强化、立体字厚边与柔焦阴影，最高 **16 层精细景深**（远景自动 LOD 减负）；支持**围绕中心区域 3D 环绕**与独立避让框选，工作/追剧/打游戏不遮挡视线。
+  - **顶部 / 挖孔屏灵动岛歌词**：自定义宽高、字号、4 套转场动效、逐字柔光扫色与专辑封面淡入；PC 端默认**鼠标移入自动隐身避让**，Android 端自动对齐前置摄像头挖孔并支持轻点展开播控。
+  - **经典桌面歌词**：告别超长句省略号，智能平衡多行换行；PC 端提供毛玻璃 / 柔光 / 纯字三套底板与居中缩放；Android 端支持**锁定后双击快捷解锁**，空白区点击穿透。
+  - **独立双语控制**：三种形态可各自独立设为「双语 / 仅正文 / 仅译文」，托盘右键一键开关。
+- **⚡ 通用 GPU 硬件加速 & 原生 Linux Wayland**
+  - v3.x 跨平台桌面核心支持标准 **OpenGL 2.0 / ES 2.0** 硬件加速（自动 / 60 / 30 FPS 帧率上限），全显卡广泛兼容并在异常环境自动无感回退 CPU。
+  - 深度适配 Linux **X11（含 i3wm / bspwm）** 与 **原生 Wayland（`zwlr_layer_shell_v1`，适配 KDE Plasma 6 / Hyprland / Sway / Niri）**，Wayland AppImage 内置自包含一致 Qt6 运行时并附带 Arch/CachyOS `PKGBUILD.source`。
+- **🎵 毫秒级直连 & AI 乐评双语扩展**
+  - 搭配 **[SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)** 开启「✦ 超级模式」毫秒级直连，附带 AI 乐评与无损 `.ttml` 双语歌词自动回传插件；同时完整支持系统媒体会话与四大混合词源。
+- **🛡️ 细节防打扰与零打扰社区插件**
+  - 支持 **0–300 秒自定义暂停自动隐藏**（柔和正弦淡出/浮现，设 `0` 秒即暂停即隐）、**截屏自动关词**（不影响 OBS 独立采集）、**跨平台全局单实例防多开**。
+  - 可选插件化 **「无限乐友广场」**：默认未安装时零后台社区联网，按需下载并通过 SHA-256 校验，支持随时一键卸载。
+
+---
+
+## 🎧 支持平台与播放器
+
+| 平台 | 系统 / 桌面环境 | 播放源接入方式 |
+| :--- | :--- | :--- |
+| **Windows** | Windows 10 / 11 | **SPlayer-Next 超级模式直连**、网易云音乐、QQ音乐、酷狗音乐、系统 GSMTC（Spotify / Apple Music / 浏览器等） |
+| **Linux** | Ubuntu / Debian / Mint / Deepin / Fedora / openSUSE / Arch / CachyOS<br>X11（含 i3wm 等平铺 WM）· 原生 Wayland（KDE 6 / Hyprland / Sway / Niri）· GNOME | **SPlayer-Next 超级模式直连**、全量 **MPRIS2** 播放器（`go-musicfox` / Spotify / YesPlayMusic / 网易云 / 浏览器等，支持严格锁定与屏蔽视频播放器） |
+| **Android** | Android 8.0+（Kotlin + Jetpack Compose） | 读取系统 `MediaSession`（无需破解音乐软件），适配网易云、QQ音乐、酷狗、Spotify、Apple Music、椒盐音乐等 + 四大混合词源 |
+
+---
+
+## 📋 近期版本亮点
+
+- **`v3.0.4`（2026-12-27 · Linux 正式版 & Windows 可选实验版）**：新增通用 OpenGL 2.0 / ES 2.0 硬件加速、全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕、修复 Arch / CachyOS Wayland Qt6 私有 API 跨版本加载问题（#1）、新增全局单实例防多开与三形态柔缓暂停自动隐藏。
+- **`v2.1.1` / `Android v1.7.1`（2026-12-25 · 稳定正式版）**：品牌焕新为 **无限歌词（WuxianLyric）**，实现三态同开与严格译文隔离；Android 端新增挖孔屏灵动岛、桌面歌词锁定后双击快捷解锁与贴底零回弹渲染。
+
+> 📖 查看全平台完整迭代历史：[**CHANGELOG.md**](CHANGELOG.md) · [**GitHub Releases**](https://github.com/325pro/LimbusLyric-Plus/releases)
+
+---
+
+## 📦 仓库结构
+
+| 目录 | 说明 |
+| :--- | :--- |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.4 正式版 / Windows v3.0.4 实验版）**：Python + PySide6 / Qt6，含 OpenGL 2.0 GPU 加速、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
+| `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose 硬件加速悬浮窗、三形态与独立双语、四大混合词源、自定义字体/底图、应用内带日志反馈与同签名原地更新。 |
+| `pc-extension/` | **Windows 正式版增强与插件（v2.1.1）**：三态同开悬浮引擎、托盘快捷控制、SPlayer-Next 毫秒级直连、AI 乐评与 `.ttml` 双语回传插件（`limbus-ai-assistant.js`）、截屏自动关词与 Inno Setup 打包脚本。 |
+| `web-portal-react/` | **官方 React 发布、互动预览与乐友广场前端**：实时三态交互预览、全平台下载中心、免登录反馈页与「无限乐友广场」。 |
+| `web-portal/` | **轻量零依赖后端服务**：带脱敏日志收集的反馈排障后端（`limbus_feedback_server.py`）与社区广场 API。 |
+| `android-community-plugin/` | **Android 可选插件化「无限乐友广场」前端包**：按需下载、SHA-256 校验，默认零后台联网。 |
+| `docs/` | **平台指南与视觉素材**：含 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md) 及仓库视觉资产。 |
+
+<details>
+<summary><b>🛠 本地构建说明（Android / 官网前端 / 反馈后端）</b></summary>
+
+#### 构建 Android APK（JDK 17 + Android SDK API 35 + Gradle 8.11+）
+```bash
+cd android
+# 在 android/local.properties 中配置 sdk.dir=<你的 Android SDK 路径>
+gradle :app:testDebugUnitTest :app:lintVitalRelease :app:assembleRelease
+```
+
+#### 构建官网前端
+```bash
+cd web-portal-react
+npm install
+npx tsc --noEmit
+npm run build
+```
+
+#### 运行零依赖 Web 反馈后端
+```bash
+python3 web-portal/limbus_feedback_server.py
+```
+首次运行会在数据目录自动生成随机 `admin_token.txt`，不依赖任何第三方库。
+
+</details>
 
 ---
 
@@ -52,53 +162,25 @@
 1. **[newnew114514/LimbusLyric](https://github.com/newnew114514/LimbusLyric/releases/latest)**（`GPL-3.0`）
    - 本项目 Windows 桌面端在其基础上进行二次扩展与体验优化，Android 原生端亦受其桌面艺术字视觉风格启发而从零编写。感谢原作者 `newnew114514` 的创意与开源贡献！
 2. **[SPlayer-Dev/SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)**（by `imsyy` / `SPlayer-Dev`，`AGPL-3.0`，官网：https://splayer-next.imsyy.top/）
-   - Windows 端「✦ 超级模式」直连与全家桶整合包所搭配的开源音乐播放器。感谢 `SPlayer-Dev` 团队打造出如此精致且扩展性极佳的桌面播放器！
-   - *说明：本开源仓库仅包含与之联动的外挂扩展脚本与一键启动工具，不包含 `SPlayer-Next` 的源码或二进制文件；Windows 整合包中仅原样附带其官方发行版与 `AGPL-3.0` 许可证文件。*
-
-本项目严格遵循 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。
+   - 桌面端「✦ 超级模式」直连与全家桶整合包所搭配的开源音乐播放器。感谢 `SPlayer-Dev` 团队打造出如此精致且扩展性极佳的桌面播放器！
+   - *说明：本开源仓库仅包含与之联动的外挂扩展脚本与一键启动工具，不包含 `SPlayer-Next` 的源码或二进制文件；整合包中仅原样附带其官方发行版与 `AGPL-3.0` 许可证文件。*
 
 ---
 
-## 📦 仓库结构
+## 🤝 交流、反馈与共建
 
-| 目录 | 说明 |
-| :--- | :--- |
-| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.4 正式版 / Windows v3.0.4 可选实验版）**：Python + PySide6 / Qt6 全新重写，含 OpenGL 2.0 通用 GPU 加速、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接、`.deb` / `.rpm` / AppImage / Arch `PKGBUILD.source` / Inno Setup 打包与 `install_lazy.sh` 懒人安装脚本。 |
-| `docs/` | **用户与平台指南**：含 [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md) 等详细上手文档。 |
-| `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose + 硬件加速全局悬浮窗，涵盖 3D 艺术提词、经典桌面歌词（智能换行 + 锁定双击解锁）与挖孔屏灵动岛三形态、独立双语控制、0–300 秒暂停自动隐藏、四大混合词源、导入字体/底图、应用内一键带日志反馈及同签名原地自动更新。 |
-| `pc-extension/` | **Windows 电脑端增强与插件（v2.1.1 / H96 1.20.1）**：含三态同开悬浮引擎（`limbus_overlay_modes.py`）、托盘一键开关与独立双语、SPlayer-Next 毫秒级直连引擎、AI 乐评与无损 `.ttml` 双语歌词回传插件（`limbus-ai-assistant.js`）、截屏自动关词、Inno Setup 打包脚本及整合包一键启动脚本。 |
-| `web-portal-react/` | **官方 React 发布、互动预览与乐友广场前端**：实时三态交互预览、双端下载与更新日志、免登录直连反馈页与「无限乐友广场」。 |
-| `web-portal/` | **轻量零依赖后端服务**：反馈收集与带日志排障后台（`limbus_feedback_server.py`）与社区广场 API 服务。 |
-| `android-community-plugin/` | **Android 可选插件化「无限乐友广场」前端包**：按需下载、SHA-256 校验，默认零后台联网。 |
+- **🐛 问题反馈 / ✨ 功能建议**：使用客户端内置「提交反馈」（自动附带脱敏排障日志）或提交 [GitHub Issue](https://github.com/325pro/LimbusLyric-Plus/issues/new/choose)
+- **💬 桌搭晒图 / 预设交流**：欢迎前往 [GitHub Discussions](https://github.com/325pro/LimbusLyric-Plus/discussions) 或软件内可选「无限乐友广场」分享你的配色、字体与桌面效果
+- **🤝 参与代码贡献**：请查阅 [CONTRIBUTING.md](CONTRIBUTING.md)
 
----
+<div align="center">
 
-## 🛠 本地构建说明
+[![Star History Chart](https://api.star-history.com/svg?repos=325pro/LimbusLyric-Plus&type=Date)](https://www.star-history.com/#325pro/LimbusLyric-Plus&Date)
 
-### 构建 Android APK
-需要 JDK 17、Android SDK（API 35）与 Gradle 8.11+：
-```bash
-cd android
-# 在 android/local.properties 中配置 sdk.dir=<你的 Android SDK 路径>
-gradle :app:testDebugUnitTest :app:lintVitalRelease :app:assembleRelease
-```
-
-### 构建官网前端
-```bash
-cd web-portal-react
-npm install
-npx tsc --noEmit
-npm run build
-```
-
-### 运行 Web 反馈后端
-```bash
-python3 web-portal/limbus_feedback_server.py
-```
-首次运行会在数据目录自动生成随机 `admin_token.txt`，不依赖任何第三方库。
+</div>
 
 ---
 
 ## 📄 开源协议
 
-本项目基于 **[GPL-3.0](LICENSE)** 协议发布。软件全平台免费提供，欢迎提交 Issue、PR 或通过官网反馈页提出建议！
+本项目严格遵循 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 开源发布。如果你喜欢 **无限歌词 WuxianLyric**，欢迎点一颗 ⭐ **Star** 支持项目持续维护！
