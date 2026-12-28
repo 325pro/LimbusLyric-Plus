@@ -28,7 +28,9 @@
 ## ✨ 视觉预览
 
 ### 🎬 实机演示（3D 纵深环绕避让 + 顶部灵动岛 + SPlayer-Next 直连）
+
 https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
+
 <div align="center">
   <img src="docs/assets/modes-showcase.jpg" alt="无限歌词三形态：3D 透视艺术提词 · 顶部灵动岛歌词 · 经典桌面歌词" width="100%" />
 </div>
