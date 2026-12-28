@@ -1,8 +1,11 @@
 """GPU policy and offscreen UI regressions. No hardware context required."""
 
+import json
+import subprocess
+import sys
 from unittest.mock import Mock
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -13,6 +16,7 @@ from wuxian_lyric.gpu_accel import (
     get_gpu_runtime_error, mark_gpu_runtime_failed, probe_gpu_capabilities,
     reset_gpu_runtime_error, resolve_render_interval_ms, should_enable_gpu_overlay,
 )
+from wuxian_lyric.overlays import overlay_manager
 from wuxian_lyric.overlays.overlay_manager import OverlayManager
 from wuxian_lyric.ui.dialogs import _format_diagnostics_for_feedback
 from wuxian_lyric.ui.main_window import MainWindow
@@ -50,6 +54,103 @@ def test_gpu_policy_and_session_failure():
     finally:
         reset_gpu_runtime_error()
     assert should_enable_gpu_overlay("auto", caps)[0]
+
+
+def test_startup_does_not_request_shared_gl(monkeypatch):
+    gui = Mock()
+    gui.instance.return_value = None
+    fmt = Mock()
+    monkeypatch.setenv("QT_QPA_PLATFORM", "xcb")
+    monkeypatch.setattr(gpu_accel, "QGuiApplication", gui)
+    monkeypatch.setattr(gpu_accel, "QSurfaceFormat", fmt)
+    for mode in ("auto", "gpu", "cpu"):
+        gpu_accel.configure_qt_surface_format(mode)
+    gui.setAttribute.assert_not_called()
+    fmt.setDefaultFormat.assert_not_called()
+
+
+@pytest.fixture
+def xcb_probe(monkeypatch, qapp):
+    # Exercise the public probe without creating a real xcb context in the test process.
+    class FakeGui:
+        @classmethod
+        def instance(cls):
+            return cls()
+
+        def thread(self):
+            return qapp.thread()
+
+        def platformName(self):
+            return "xcb"
+
+    monkeypatch.setattr(gpu_accel, "QGuiApplication", FakeGui)
+    monkeypatch.delenv("WUXIAN_GPU_PROBE_IN_PROCESS", raising=False)
+    monkeypatch.setattr(gpu_accel, "_cached_caps", None)
+    monkeypatch.setattr(gpu_accel, "_probe_context_in_process", Mock(side_effect=AssertionError))
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
+    return run
+
+
+def test_isolated_probe_success_and_cache(xcb_probe, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    caps = GpuCapabilities(True, True, "Mesa", "hardware", "4.6", "xcb", 8, 8)
+    output = "loader diagnostic\nWUXIAN_GPU_PROBE_JSON:" + json.dumps(asdict(caps)) + "\n"
+    xcb_probe.return_value = subprocess.CompletedProcess([], 0, output, "")
+    assert probe_gpu_capabilities() == caps
+    assert probe_gpu_capabilities() == caps
+    xcb_probe.assert_called_once()
+    args, kwargs = xcb_probe.call_args
+    assert args[0] == [sys.executable, "-m", "wuxian_lyric", "--probe-gpu"]
+    assert kwargs["env"]["QT_QPA_PLATFORM"] == "xcb"
+    assert kwargs["env"]["WUXIAN_GPU_PROBE_CHILD"] == "1"
+    assert kwargs["timeout"] == 8.0
+
+
+@pytest.mark.parametrize(("code", "stderr", "reason"), [
+    (-6, "qt.glx: Failed to find FBConfig\nCould not initialize GLX\nAborted", "Could not initialize GLX"),
+    (-11, "", "信号 11"),
+    (1, "", "退出码 1"),
+    (0, "", "格式异常"),
+])
+def test_isolated_probe_failure_uses_cpu(xcb_probe, code, stderr, reason):
+    xcb_probe.return_value = subprocess.CompletedProcess([], code, "WUXIAN_GPU_PROBE_JSON:{", stderr)
+    caps = probe_gpu_capabilities()
+    assert not caps.opengl_available and caps.qpa_platform == "xcb"
+    assert reason in caps.fallback_reason
+    assert not should_enable_gpu_overlay("gpu", caps)[0]
+    assert probe_gpu_capabilities() == caps
+    xcb_probe.assert_called_once()
+
+
+def test_isolated_probe_timeout_uses_cpu(xcb_probe, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    xcb_probe.side_effect = subprocess.TimeoutExpired("probe", 8.0)
+    caps = probe_gpu_capabilities()
+    assert not caps.opengl_available and "超时" in caps.fallback_reason
+    assert not should_enable_gpu_overlay("auto", caps)[0]
+    assert xcb_probe.call_args.args[0] == [sys.executable, "--probe-gpu"]
+
+
+def test_x11_no_compositor_skips_probe(qapp, isolated_env, monkeypatch):
+    config = ConfigManager()
+    config.set("general", "gpu_acceleration", "cpu", save=False)
+    helper = Mock()
+    helper.is_x11_compositor_active.return_value = False
+    for name in ("teleprompter", "desktop_bar", "dynamic_island"):
+        config.set("overlays", name, "enabled", False, save=False)
+    manager = OverlayManager(config, helper)
+    try:
+        probe = Mock(side_effect=AssertionError("unexpected GL probe"))
+        monkeypatch.setattr(overlay_manager, "probe_gpu_capabilities", probe)
+        monkeypatch.setattr(overlay_manager, "QGuiApplication", Mock(platformName=lambda: "xcb"))
+        for mode in ("auto", "gpu"):
+            manager._apply_render_settings({"gpu_acceleration": mode})
+            status = manager.gpu_status()
+            assert not status["enabled"] and "picom" in status["fallback_reason"]
+        probe.assert_not_called()
+    finally:
+        manager.shutdown()
 
 
 def test_headless_and_worker_probe(qapp):

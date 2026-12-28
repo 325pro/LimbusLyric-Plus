@@ -452,6 +452,14 @@ system_qt = qt_lib.is_relative_to("/usr") and "PySide6" not in qt_lib.parts
 bundle = mode == "1" or (mode == "auto" and strict and (
     system_qt or any(re.search(r"Qt_6\.\d+_PRIVATE_API", readelf(obj, "-V")) for obj in targets)
 ))
+# Host Mesa/LLVM and the display server must resolve a consistent system ABI.
+# Match XCB transport libraries by exact stem, retaining cursor/ICCCM and other helpers.
+host = re.compile(
+    r"^(?:ld-linux|lib(?:GL|EGL|OpenGL|GLES|glapi|gbm|drm|vulkan|wayland-)"
+    r"|lib(?:c|m|dl|rt|pthread|resolv|util|anl|nss_\w+|stdc\+\+|gcc_s"
+    r"|X11(?:-xcb)?|xcb(?:-glx|-dri2|-dri3|-present|-sync)?|xshmfence"
+    r"|expat|zstd|dbus-1|fontconfig|freetype|(?:glib|gobject|gio|gmodule|gthread)-2\.0)\.so)"
+)
 if bundle:
     source_lib = Path(iface).resolve().parent if iface else qt_lib
     source_plugins = (Path(plugin).parent.parent if plugin else
@@ -471,8 +479,6 @@ if bundle:
         sys.exit("Both Wayland and xcb QPA plugins are required")
 
     # Ship direct dependencies, leaving libc, graphics/display and desktop services to the host.
-    host = re.compile(r"^(?:ld-linux|lib(?:c|m|dl|rt|pthread|resolv|util|anl|nss_\w+|stdc\+\+|gcc_s)\.so"
-                      r"|lib(?:GL|EGL|OpenGL|GLES|drm|vulkan|wayland-|X11|xcb\.so\.1|dbus|fontconfig))")
     copied = set()
     for obj in libraries + list(plugins.rglob("*.so")) + targets[:2]:
         if not obj.is_file():
@@ -492,8 +498,7 @@ if bundle:
 
     # Never let a collected wheel Qt or an older plugin tree shadow the selected runtime.
     for path in internal.rglob("*.so*"):
-        host_only = host.match(path.name) and not path.name.startswith(("libstdc++", "libgcc_s"))
-        if path.name.startswith(("libQt6", "libLayerShellQtInterface.so")) or path.name in copied or host_only:
+        if path.name.startswith(("libQt6", "libLayerShellQtInterface.so")) or path.name in copied:
             if path.is_file() or path.is_symlink():
                 path.unlink()
     for prefix in ("Qt", "Qt6"):
@@ -504,6 +509,11 @@ if bundle:
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.symlink_to(os.path.relpath(plugins, dest.parent), target_is_directory=True)
+
+# Both variants: usr/lib includes PyInstaller's wuxian-lyric/_internal tree.
+for path in root.rglob("*.so*"):
+    if host.match(path.name) and (path.is_file() or path.is_symlink()):
+        path.unlink()
 
 if not strict:
     sys.exit(0)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import colorsys
 import inspect
-import json
 import os
 import queue
 import random
@@ -24,7 +23,7 @@ from PySide6.QtGui import QColor, QFontDatabase, QImage, QLinearGradient, QPaint
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from .config import ConfigManager, get_config_dir, normalize_player_and_mode_settings
-from .gpu_accel import configure_qt_surface_format
+from . import gpu_accel
 from .core import (
     LyricProviderEngine,
     PlaybackClockEngine,
@@ -3033,12 +3032,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="允许同时运行多个实例（仅用于调试）",
     )
+    parser.add_argument("--probe-gpu", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     """Primary desktop application entry point."""
     args = parse_args(argv)
+    if args.probe_gpu:
+        return gpu_accel.run_gpu_probe_cli()
+
     logger = get_logger()
     logger.install_exception_hook()
 
@@ -3052,15 +3055,6 @@ def main(argv: list[str] | None = None) -> int:
                 logger.info("Configured preferred Linux QPA platform: %s", chosen_qpa)
         except Exception as exc:
             logger.warning("Preferred Linux QPA auto-selection skipped: %s", exc)
-
-        # Read only the startup preference. Full config loading and migration happen later.
-        try:
-            path = get_config_dir() / "wuxian_v3_settings.json"
-            raw = json.loads(path.read_text(encoding="utf-8-sig"))
-            gpu_mode = raw.get("general", {}).get("gpu_acceleration", "auto")
-        except (OSError, ValueError, AttributeError, RecursionError):
-            gpu_mode = "auto"
-        configure_qt_surface_format(gpu_mode)
 
     qt_app = existing_app if isinstance(existing_app, QApplication) else QApplication(sys.argv[:1])
     qt_app.setApplicationName(APP_EN_NAME)

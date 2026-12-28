@@ -173,15 +173,15 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 重大体验升级 · 通用 GPU 加速、经典巴士 3D 环绕与 Wayland 自包含修复</h2>
-        <span className="release-tag">发布日期 2026-12-27 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} 热修上线 · 彻底修复 Linux 老显卡 / Arch 启动 GLX 闪退 + 通用 GPU 加速</h2>
+        <span className="release-tag">发布日期 2026-12-28 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
           <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代。</p>
         </div>
         <ul className="feature-list">
-          <li><Sparkles /><span>通用 GPU 加速 + 全新 3D 视觉体验：支持 OpenGL 2.0 / ES 2.0 核显与独显硬件加速（含自动/60/30 FPS 帧率上限与无感 CPU 回退）；上线「经典巴士 · 3D 纵深强化」风格、「围绕中心区域 3D 环绕」（自由框选中心、可选避让与实时亮框预览）及 16 层精细景深曲线，并升级全形态暂停缓隐消退与恢复柔和浮现。</span></li>
-          <li><Terminal /><span>Linux 专项修复（Issue #1）：Wayland 增强版 AppImage 与 RPM 现内置自包含 Qt6 运行时彻底解决 Arch / CachyOS / Niri 上 Qt 私有 API 跨版本加载失败，并附带源码 PKGBUILD.source 与本机重编脚本；新增全局单实例防多开与 IPC 唤醒，消除端口 14568 冲突。</span></li>
+          <li><Terminal /><span>v{linuxVersion} 紧急热修：移除启动期共享 OpenGL 上下文并改为独立子进程安全探测（--probe-gpu），彻底解决老显卡（如 ATI RV515）或无 GLX 环境下启动 `Could not initialize GLX` 闪退，异常自动无感回退 CPU；通用版与 Wayland 版 AppImage 同步剔除会冲突宿主 Mesa/LLVM 的旧版 C++ 与 X11 运行库。</span></li>
+          <li><Sparkles /><span>完整保留 v3.0.4 全部亮点：通用 OpenGL 2.0 硬件加速（含自动/60/30 FPS 帧率上限）、「经典巴士 · 3D 纵深强化」与「围绕中心区域 3D 环绕」、16 层精细景深、三形态暂停缓隐与恢复浮现、Wayland 自包含 Qt6 与全局单实例防多开。</span></li>
           <li><MessageSquare /><span>欢迎大家多写反馈！新版主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速打磨每一个细节。</span></li>
           <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
         </ul>

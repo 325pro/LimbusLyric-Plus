@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from PySide6.QtCore import QRect, Qt, QThread, Signal
@@ -41,7 +44,9 @@ class GpuCapabilities:
     fallback_reason: str = ""
 
 
+_PROBE_PREFIX = "WUXIAN_GPU_PROBE_JSON:"
 _cached_caps: GpuCapabilities | None = None
+_overlay_format_applied = False
 _runtime_error = ""
 
 
@@ -73,12 +78,9 @@ def build_overlay_surface_format() -> QSurfaceFormat:
 
 
 def configure_qt_surface_format(gpu_mode: str = "auto") -> None:
-    qpa = os.environ.get("QT_QPA_PLATFORM", "").split(":")[0].strip().lower()
-    if gpu_mode == "cpu" or qpa in _HEADLESS or QGuiApplication.instance() is not None:
-        return
-    if QOpenGLWidget is not QWidget:
-        QSurfaceFormat.setDefaultFormat(build_overlay_surface_format())
-        QGuiApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+    """Compatibility hook. A shared context can abort QApplication startup on broken GLX."""
+    # Only install the overlay format after a successful isolated hardware probe.
+    return None
 
 
 def classify_hardware_gpu(vendor: str, renderer: str) -> bool:
@@ -97,7 +99,10 @@ def _gl_strings(ctx: QOpenGLContext) -> tuple[str, str, str]:
     return read(0x1F00), read(0x1F01), read(0x1F02)  # GL_VENDOR, GL_RENDERER, GL_VERSION
 
 
-def _probe_context(qpa: str) -> GpuCapabilities:
+def _probe_context_in_process(qpa: str) -> GpuCapabilities:
+    """Native GL calls can abort the process. Normally called only by --probe-gpu."""
+    from PySide6.QtOpenGL import QOpenGLFramebufferObject
+
     previous = QOpenGLContext.currentContext()
     previous_surface = previous.surface() if previous else None
     ctx = QOpenGLContext()
@@ -122,6 +127,15 @@ def _probe_context(qpa: str) -> GpuCapabilities:
             reason = "检测到软件光栅渲染器"
         elif fmt.alphaBufferSize() < 8:
             reason = "透明通道不足 8 位"
+        else:
+            # Exercise the same stencil-backed FBO path used for transparent overlays.
+            fbo = QOpenGLFramebufferObject(16, 16, QOpenGLFramebufferObject.Attachment.CombinedDepthStencil)
+            try:
+                if not fbo.isValid() or not fbo.bind():
+                    raise RuntimeError("无法创建 OpenGL 离屏帧缓冲")
+                fbo.release()
+            finally:
+                del fbo  # Dispose while the context is still current.
         return GpuCapabilities(
             opengl_available=bool(renderer and version), is_hardware_gpu=hardware,
             vendor=vendor, renderer=renderer, gl_version=version, qpa_platform=qpa,
@@ -133,6 +147,70 @@ def _probe_context(qpa: str) -> GpuCapabilities:
         surface.destroy()
         if previous is not None and previous_surface is not None:
             previous.makeCurrent(previous_surface)
+
+
+def run_gpu_probe_cli() -> int:
+    """Run before any settings, single-instance handling or window creation."""
+    qpa = os.environ.get("QT_QPA_PLATFORM", "")
+    try:
+        app = QGuiApplication(sys.argv[:1])
+        qpa = app.platformName().lower()
+        if qpa in _HEADLESS:
+            caps = GpuCapabilities(qpa_platform=qpa, fallback_reason="无头环境不启用显卡加速")
+        else:
+            caps = _probe_context_in_process(qpa)
+    except Exception as exc:
+        caps = GpuCapabilities(qpa_platform=qpa, fallback_reason=f"OpenGL 探测失败（{exc}）")
+    print(_PROBE_PREFIX + json.dumps(asdict(caps)), flush=True)
+    return 0
+
+
+def _probe_context_subprocess(qpa: str) -> GpuCapabilities:
+    cmd = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        cmd.extend(["-m", "wuxian_lyric"])
+    cmd.append("--probe-gpu")
+    env = os.environ.copy()
+    env.update(QT_QPA_PLATFORM=qpa, WUXIAN_GPU_PROBE_CHILD="1", PYTHONIOENCODING="utf-8")
+
+    def failed(reason: str) -> GpuCapabilities:
+        return GpuCapabilities(qpa_platform=qpa, fallback_reason=f"OpenGL 隔离探测失败（{reason}），已回退 CPU")
+
+    try:
+        result = subprocess.run(
+            cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=8.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        return failed("探测超时 8 秒")
+    except OSError as exc:
+        return failed(str(exc)[:160])
+
+    if result.returncode:
+        code = result.returncode
+        status = f"信号 {-code}" if code < 0 else f"退出码 {code}"
+        stderr = result.stderr.strip()
+        if "Could not initialize GLX" in stderr:
+            detail = "Could not initialize GLX"
+        else:
+            detail = stderr.splitlines()[-1][:160] if stderr else ""
+        return failed(f"{status}，{detail}" if detail else status)
+
+    # Ignore unrelated loader diagnostics, but never enable GL on a malformed reply.
+    for line in reversed(result.stdout.splitlines()):
+        if not line.startswith(_PROBE_PREFIX):
+            continue
+        try:
+            data = json.loads(line[len(_PROBE_PREFIX):])
+            caps = GpuCapabilities(**data)
+            if caps.qpa_platform != qpa or any(
+                type(value) is not type(getattr(GpuCapabilities, key)) for key, value in data.items()
+            ):
+                return failed("探测结果与当前环境不匹配")
+            return caps
+        except (ValueError, TypeError, RecursionError):
+            return failed("探测结果格式异常")
+    return failed("未收到探测结果")
 
 
 def probe_gpu_capabilities(*, force_refresh: bool = False, qpa_override: str | None = None) -> GpuCapabilities:
@@ -152,7 +230,10 @@ def probe_gpu_capabilities(*, force_refresh: bool = False, qpa_override: str | N
     if not force_refresh and _cached_caps is not None and _cached_caps.qpa_platform == qpa:
         return _cached_caps
     try:
-        caps = _probe_context(qpa)
+        if os.environ.get("WUXIAN_GPU_PROBE_IN_PROCESS") == "1":
+            caps = _probe_context_in_process(qpa)
+        else:
+            caps = _probe_context_subprocess(qpa)
     except Exception as exc:
         caps = GpuCapabilities(qpa_platform=qpa, fallback_reason=f"OpenGL 探测失败（{exc}）")
     if qpa_override is None:
@@ -296,6 +377,7 @@ class GpuOverlayWindow(QWidget):
         self.gpu_failed.emit(reason)
 
     def set_gpu_acceleration(self, enabled: bool) -> bool:
+        global _overlay_format_applied
         enabled = enabled and not get_gpu_runtime_error()
         if enabled == (self._gl_canvas is not None):
             return enabled
@@ -303,6 +385,9 @@ class GpuOverlayWindow(QWidget):
             if not should_enable_gpu_overlay("gpu")[0]:
                 return False
             try:
+                if not _overlay_format_applied:
+                    QSurfaceFormat.setDefaultFormat(build_overlay_surface_format())
+                    _overlay_format_applied = True
                 canvas = GpuOverlayCanvas(
                     self._paint_surface, self._on_gl_error, stack_on_top=self._stack_gl_on_top, parent=self,
                 )

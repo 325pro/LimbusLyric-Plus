@@ -12,8 +12,8 @@
 > *"Built to give everyone a free, better listening experience."*
 
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.0.4%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.4)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.4%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)
+[![Linux](https://img.shields.io/badge/Linux-v3.0.5%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.5%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)
 [![Android](https://img.shields.io/badge/Android-v1.7.1%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1)
 [![License](https://img.shields.io/github/license/325pro/LimbusLyric-Plus?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/LimbusLyric-Plus?style=flat-square&color=yellow)](https://github.com/325pro/LimbusLyric-Plus/stargazers)
@@ -40,8 +40,8 @@
 
 | Platform | Latest Release | Download | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Linux** | **v3.0.4** (Stable) | [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.4) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` & `.rpm` (no FUSE2 needed), Universal & self-contained native Wayland AppImages, Arch/CachyOS `PKGBUILD.source`, one-line installer |
-| **Windows** | **v2.1.1** (Stable)<br>**v3.0.4** (Optional Beta) | [GitHub Releases (v2.1.1)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)<br>[v3.0.4 Beta Portal](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle; Qt6/OpenGL v3.0.4 Beta installs side-by-side without overwriting v2.1.1 |
+| **Linux** | **v3.0.5** (Stable) | [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` & `.rpm` (no FUSE2 needed), Universal & self-contained native Wayland AppImages, Arch/CachyOS `PKGBUILD.source`, one-line installer |
+| **Windows** | **v2.1.1** (Stable)<br>**v3.0.5** (Optional Beta) | [GitHub Releases (v2.1.1)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)<br>[v3.0.5 Beta Portal](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle; Qt6/OpenGL v3.0.5 Beta installs side-by-side without overwriting v2.1.1 |
 | **Android** | **v1.7.1** (Native) | [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
 
 ### ⚡ Linux One-Line Installer (SHA-256 Verified)
@@ -88,7 +88,7 @@ WuxianLyric v3.x is written in **Python + PySide6 / Qt6** with a dedicated nativ
 
 | Directory | Description |
 | :--- | :--- |
-| `desktop/` | Cross-platform desktop core (Linux v3.0.4 Stable / Windows v3.0.4 Beta): PySide6/Qt6, OpenGL 2.0 GPU renderer, 120Hz 3-mode overlays, MPRIS2 / GSMTC / SPlayer-Next bridge, C++ Wayland `layer-shell` bridge, `.deb`/`.rpm`/AppImage/`PKGBUILD.source`/Inno Setup packaging. |
+| `desktop/` | Cross-platform desktop core (Linux v3.0.5 Stable / Windows v3.0.5 Beta): PySide6/Qt6, isolated-probe OpenGL 2.0 GPU renderer, 120Hz 3-mode overlays, MPRIS2 / GSMTC / SPlayer-Next bridge, C++ Wayland `layer-shell` bridge, `.deb`/`.rpm`/AppImage/`PKGBUILD.source`/Inno Setup packaging. |
 | `android/` | Native Android app (v1.7.1): Kotlin + Jetpack Compose hardware-accelerated floating overlays, punch-hole Dynamic Island, hybrid lyric sources, in-app log-assisted feedback, and in-place self-updater. |
 | `pc-extension/` | Windows Stable v2.1.1 overlay suite, SPlayer-Next Super Mode bridge, AI bilingual `.ttml` assistant (`limbus-ai-assistant.js`), screenshot auto-hide, and Windows installer scripts. |
 | `web-portal-react/` | Official React release portal, live interactive 3-mode showcase, and community plaza frontend. |

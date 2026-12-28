@@ -349,8 +349,8 @@ class OverlayManager(QObject):
         fps = general.get("max_render_fps", 0)
         compositor = None
         if mode != "cpu" and not get_gpu_runtime_error():
-            self._gpu_caps = probe_gpu_capabilities()
-            if self._gpu_caps.qpa_platform in ("xcb", "x11"):
+            qpa = QGuiApplication.platformName().lower()
+            if qpa in ("xcb", "x11"):
                 detect = getattr(self._overlay_helper, "is_x11_compositor_active", None)
                 if callable(detect):
                     try:
@@ -358,6 +358,10 @@ class OverlayManager(QObject):
                     except Exception as exc:
                         self._logger.warning("X11 compositor probe failed: %s", exc)
                         compositor = False
+            # Without an X11 compositor transparent GL overlays cannot work.
+            self._gpu_caps = (
+                GpuCapabilities(qpa_platform=qpa) if compositor is False else probe_gpu_capabilities()
+            )
         enabled, message = should_enable_gpu_overlay(mode, self._gpu_caps, x11_compositor_active=compositor)
         fps_changed = fps != self._max_render_fps
         backend_changed = enabled != self._gpu_enabled

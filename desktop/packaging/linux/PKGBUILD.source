@@ -1,8 +1,8 @@
 # Maintainer: 325pro
-# From a v3.0.4 source checkout: cd desktop/packaging/linux && makepkg -si -p PKGBUILD.source
+# From a v3.0.5 source checkout: cd desktop/packaging/linux && makepkg -si -p PKGBUILD.source
 # Rebuild after a system Qt minor upgrade. Uses this checkout, without downloading a Qt wheel.
 pkgname=wuxianlyric
-pkgver=3.0.4
+pkgver=3.0.5
 pkgrel=1
 pkgdesc="无限歌词 WuxianLyric — native Wayland / X11 desktop lyrics"
 arch=('x86_64' 'aarch64')

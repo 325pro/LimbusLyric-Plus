@@ -6,6 +6,11 @@
 
 ## 🐧 Linux 正式版 & 🧪 Windows 可选实验版（v3.x 跨平台 Qt6 架构）
 
+### v3.0.5 — 2026-12-28
+- **彻底修复 Linux 老显卡 / 滚动发行版启动 `Could not initialize GLX` 闪退**：移除启动期共享 OpenGL 上下文（`AA_ShareOpenGLContexts`），将 OpenGL 2.0 与 8-bit 透明 FBO 能力探测隔离至独立短命子进程（`--probe-gpu`）；在老旧显卡（如 ATI RV515 / `r300`）或无 GLX 环境下绝不导致主程序 `SIGABRT`，自动无感回退纯 CPU 渲染。
+- **X11 无合成器提前短路**：未运行合成器（如未开启 `picom` 的 i3wm）时直接跳过 GL 探测以提速启动。
+- **清理 AppImage 宿主图形与 C++ 冲突运行库**：通用版与 Wayland 版 AppImage（及复用 `.deb` / `.rpm`）统一剔除旧版 `libstdc++` / `libgcc_s` / `libX11` / `libxcb-glx` / `libexpat` / `libzstd` / `libglib-2.0`，在最新 Arch Linux（GCC 16 + Mesa 26）实测零缺库、零冲突。
+
 ### v3.0.4 — 2026-12-27
 - **通用 GPU 硬件加速**：三形态悬浮窗支持标准 OpenGL 2.0 / ES 2.0 硬件加速与帧率上限（自动 / 60 / 30 FPS），自动探测软件光栅器与透明 FBO 并在异常环境无感回退纯 CPU。
 - **全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕**：强化广角 3D 透视、立体字厚边与柔焦浮空阴影，景深层数扩展至 16 层（远景自动 LOD 减负）；新增围绕中心区域 3D 环绕、自由框选/避让与暖金色亮框预览。
