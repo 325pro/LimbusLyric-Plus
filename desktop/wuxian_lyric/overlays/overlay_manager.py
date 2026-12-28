@@ -30,7 +30,7 @@ from PySide6.QtGui import QGuiApplication
 from ..config import ConfigManager
 from ..gpu_accel import (
     GpuCapabilities, GpuOverlayWindow, get_gpu_runtime_error, probe_gpu_capabilities,
-    resolve_render_interval_ms, should_enable_gpu_overlay,
+    is_vintage_hardware_renderer, resolve_render_interval_ms, should_enable_gpu_overlay,
 )
 from ..logging_util import get_logger
 from ..models import (
@@ -82,6 +82,7 @@ class OverlayManager(QObject):
         self._gpu_enabled = False
         self._gpu_caps = GpuCapabilities()
         self._gpu_message = ""
+        self._retro_mode = False
         self._max_render_fps = 0
 
         self._enabled_modes: set[OverlayModeId] = set()
@@ -310,27 +311,30 @@ class OverlayManager(QObject):
         enabled = self._gpu_enabled and not get_gpu_runtime_error()
         message = self._gpu_message
         if get_gpu_runtime_error():
-            _, message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps)
+            _, message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps, retro_mode=self._retro_mode)
         backend = "GPU · OpenGL2 QPainter" if enabled else "CPU · Raster QPainter"
         return {
             "mode": self._gpu_mode, "enabled": enabled, "max_render_fps": self._max_render_fps,
+            "retro_mode": self._retro_mode,
+            "is_vintage_gpu": is_vintage_hardware_renderer(self._gpu_caps.vendor, self._gpu_caps.renderer),
             "renderer": self._gpu_caps.renderer, "vendor": self._gpu_caps.vendor,
             "gl_version": self._gpu_caps.gl_version, "render_backend": backend,
-            "fallback_reason": "" if enabled or self._gpu_mode == "cpu" else message,
+            "fallback_reason": "" if self._retro_mode or enabled or self._gpu_mode == "cpu" else message,
             "message": message,
         }
 
     def active_render_interval_ms(self) -> int:
         # Match the fastest active overlay, including a high-refresh secondary display.
-        if not self._max_render_fps:
+        if not self._max_render_fps and not self._retro_mode:
             for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
                 if window is not None and window.isVisible() and window._anim_timer.interval() == 8:
                     return 8
-        return resolve_render_interval_ms(self._max_render_fps)
+        return resolve_render_interval_ms(self._max_render_fps, retro_mode=self._retro_mode)
 
     def _init_rendering(self, window: GpuOverlayWindow) -> None:
         window.gpu_failed.connect(self._on_gpu_failure)
         window.set_max_render_fps(self._max_render_fps)
+        window.set_retro_mode(self._retro_mode)
         window.set_gpu_acceleration(self._gpu_enabled)
 
     def _on_gpu_failure(self, reason: str) -> None:
@@ -338,7 +342,7 @@ class OverlayManager(QObject):
             return
         self._logger.warning("OpenGL overlay failed, switching all overlays to CPU: %s", reason)
         self._gpu_enabled = False
-        _, self._gpu_message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps)
+        _, self._gpu_message = should_enable_gpu_overlay(self._gpu_mode, self._gpu_caps, retro_mode=self._retro_mode)
         for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
             if window is not None:
                 window.set_gpu_acceleration(False)
@@ -347,8 +351,9 @@ class OverlayManager(QObject):
     def _apply_render_settings(self, general: dict[str, Any]) -> None:
         mode = general.get("gpu_acceleration", "auto")
         fps = general.get("max_render_fps", 0)
+        retro_mode = bool(general.get("retro_mode", False))
         compositor = None
-        if mode != "cpu" and not get_gpu_runtime_error():
+        if not retro_mode and mode != "cpu" and not get_gpu_runtime_error():
             qpa = QGuiApplication.platformName().lower()
             if qpa in ("xcb", "x11"):
                 detect = getattr(self._overlay_helper, "is_x11_compositor_active", None)
@@ -362,7 +367,11 @@ class OverlayManager(QObject):
             self._gpu_caps = (
                 GpuCapabilities(qpa_platform=qpa) if compositor is False else probe_gpu_capabilities()
             )
-        enabled, message = should_enable_gpu_overlay(mode, self._gpu_caps, x11_compositor_active=compositor)
+        enabled, message = should_enable_gpu_overlay(
+            mode, self._gpu_caps, x11_compositor_active=compositor, retro_mode=retro_mode,
+        )
+        retro_changed = retro_mode != self._retro_mode
+        self._retro_mode = retro_mode
         fps_changed = fps != self._max_render_fps
         backend_changed = enabled != self._gpu_enabled
         self._gpu_mode, self._max_render_fps = mode, fps
@@ -372,6 +381,8 @@ class OverlayManager(QObject):
                 continue
             if fps_changed:
                 window.set_max_render_fps(fps)
+            if retro_changed:
+                window.set_retro_mode(retro_mode)
             if backend_changed:
                 window.set_gpu_acceleration(enabled)
                 # Adding the first GL child may recreate the native top-level handle.

@@ -6,6 +6,11 @@
 
 ## 🐧 Linux 正式版 & 🧪 Windows 可选实验版（v3.x 跨平台 Qt6 架构）
 
+### v3.0.6 — 2026-12-28
+- **家电级「🕹️ 复古极速模式（Retro Mode）」**：新增设置一键开关、20 FPS 档位与 `--retro` 启动参数，专为 Intel GMA X3100、ATI RV515、弱 CPU 与小屏主机深度瘦身——零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 彻底休眠）、清空字形纹理缓存并将 `QPixmapCache` 限制在 4 MB、跳过封面取色与音频高潮轮询，并支持 `480×320` 极小屏自动缩字；桌面歌词单帧绘制实测提速 **18.9×**，关闭后无损恢复原有高画质与 GPU 设置。
+- **Linux 老硬件显眼排障指引**：在主界面设置页、首次欢迎引导、整合包说明、`docs/LINUX_INSTALL_GUIDE.md` 与官网公告页同步新增醒目的老显卡/平铺 WM 排障卡片，支持一键启用复古极速模式并一键复制 `--retro`、`picom --backend xrender -b`、`QT_XCB_GL_INTEGRATION=none` 与 `--probe-gpu` 排障命令。
+- **全新 200 KB 纯 C 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`）**：面向 **Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 老机与带屏工控机**，采用纯 C99 + Win32 GDI + WinINet + Winsock2 编写，真 32 位 x86 `PE32`（子系统 `5.1`），仅依赖 9 个 Windows 系统自带 DLL（零 Python / Qt / .NET / Aero 依赖），单文件仅 **200 KB**、实机私有内存仅 **2.68 MiB**；支持色键透明纯字与无 Aero 深色实体条、SPlayer-Next 直连、经典播放器窗口标题（千千静听/Winamp/foobar2000/网易云/QQ音乐等）与本地 UTF-8/GBK `.lrc`，内置 `--demo` 离线试音曲与托盘 **「本机强兼体检」**。
+
 ### v3.0.5 — 2026-12-28
 - **彻底修复 Linux 老显卡 / 滚动发行版启动 `Could not initialize GLX` 闪退**：移除启动期共享 OpenGL 上下文（`AA_ShareOpenGLContexts`），将 OpenGL 2.0 与 8-bit 透明 FBO 能力探测隔离至独立短命子进程（`--probe-gpu`）；在老旧显卡（如 ATI RV515 / `r300`）或无 GLX 环境下绝不导致主程序 `SIGABRT`，自动无感回退纯 CPU 渲染。
 - **X11 无合成器提前短路**：未运行合成器（如未开启 `picom` 的 i3wm）时直接跳过 GL 探测以提速启动。

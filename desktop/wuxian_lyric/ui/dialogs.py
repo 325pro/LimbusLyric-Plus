@@ -254,6 +254,8 @@ def _format_diagnostics_for_feedback(diag: dict[str, Any]) -> tuple[str, str]:
             lines.append(f"X11 平铺窗口管理器：{de or 'tiling'} · 合成器：{comp_str}")
     if diag.get("render_backend"):
         lines.append(f"渲染引擎：{diag['render_backend']}")
+    if "retro_mode" in diag:
+        lines.append(f"复古极速模式：{'已开启' if diag['retro_mode'] else '未开启'}")
     if diag.get("screen"):
         lines.append(f"屏幕：{diag['screen']}")
     py_ver = str(diag.get("python_version") or py_platform.python_version())
@@ -624,6 +626,7 @@ class BeginnerTutorialDialog(QDialog):
                     "Q2（Linux 专属）：悬浮歌词挡住点击 / Wayland 不置顶 / i3wm 黑底怎么办？",
                     "• <b>KDE Plasma 6 / Hyprland / Sway</b>：确保已编译或携带 <code>libwuxian_layershell.so</code>，应用会自动启用 Wayland layer-shell 原生置顶与穿透。<br>"
                     "• <b>i3wm / X11 平铺 WM（bspwm / awesome / dwm 等）</b>：已自动启用防平铺与跨工作区浮层，不会打乱平铺布局；若透明歌词出现纯黑背景，运行 <code>picom -b</code> 启动合成器即可（设置页与欢迎助手支持一键复制 <code>picom / i3</code> 推荐配置）。<br>"
+                    "• <b>老显卡与双核电脑</b>：在设置页开启「复古极速模式」或用 <code>--retro</code> 启动。X11 黑底且未运行合成器时，可用 <code>picom --backend xrender -b</code> 避免 GLX 合成。更多命令见「Linux 老硬件急救」。<br>"
                     "• <b>GNOME Wayland</b>：GNOME 暂不支持 <code>wlr-layer-shell</code> 协议，建议改用顶部灵动岛 / 经典桌面歌词，或在登录界面切换至 <b>Xorg</b> 会话即可满血体验。<br>"
                     "• <b>识别不到网页音乐</b>：安装浏览器 Plasma Integration 或确认 MPRIS D-Bus 会话正常运行。",
                 )
@@ -806,12 +809,14 @@ class FeedbackDialog(QDialog):
         palette: ThemePalette | None = None,
         parent: QWidget | None = None,
         render_backend: str = "",
+        retro_mode: bool = False,
     ) -> None:
         super().__init__(parent)
         self._system = system
         self._logger = logger or get_logger()
         self._players_provider = active_players_provider
         self._render_backend = render_backend
+        self._retro_mode = retro_mode
         self._initial_players = list(active_players or [])
         self._palette = _apply_dialog_chrome(self, palette, f"提交反馈 · {APP_NAME} v{APP_VERSION}")
         self.resize(680, 660)
@@ -1071,6 +1076,7 @@ class FeedbackDialog(QDialog):
                 diag["players"] = players
             if self._render_backend:
                 diag["render_backend"] = self._render_backend
+            diag["retro_mode"] = self._retro_mode
 
             try:
                 preview_text, gzip_b64, summary = self._logger.build_feedback_attachment()

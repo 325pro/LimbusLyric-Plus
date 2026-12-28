@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.5"
-CORE_ENGINE_VERSION = "3.0.5"
+APP_VERSION = "3.0.6"
+CORE_ENGINE_VERSION = "3.0.6"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -59,25 +59,25 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 RELEASE_ANNOUNCEMENT = {
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} Linux GLX 防闪退热修与全显卡兼容加固",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · Linux 老显卡 / Arch GLX 隔离防闪退 + 全显卡 OpenGL 2.0 加速",
-    "subtitle": "跨平台实验架构持续快速打磨中 · 欢迎多写反馈，也欢迎去巴士乐友广场逛逛！",
+    "badge": f"v{APP_VERSION} 家电级「复古极速模式」+ 32 位纯 C 强兼复古版",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 家电级复古极速模式 + Linux 老硬件排障 + 32 位纯 C 强兼版",
+    "subtitle": "从 RTX 独显 120Hz 3D 环绕，到 Intel GMA X3100 / Win7 32 位 / 512MB 老机都能丝滑听歌！",
     "highlights": [
         (
-            "🛡️ 彻底修复 Linux 老显卡 / Arch 启动 GLX 闪退（隔离探测 + 宿主库防冲突）",
-            "移除启动期共享 OpenGL 上下文并改为独立子进程安全探测（--probe-gpu），遇到老旧显卡（如 ATI RV515 / r300）或无 GLX 环境时绝不触发 Aborted (core dumped)，自动无感回退 CPU；AppImage 同步剔除会劫持宿主 Mesa/GLX 的旧版 C++ 与 X11 运行库。",
+            "🕹️ 全新家电级「复古极速模式」（--retro / 设置一键开关 · 关闭无损恢复）",
+            "专为 Intel GMA X3100、ATI RV515、弱 CPU 与小屏主机打造：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 彻底休眠）、4 MB 极低显存/内存上限、跳过封面取色与高潮轮询，并支持 480×320 极小屏自动缩字；老旧设备实测单帧提速高达 18.9 倍。",
         ),
         (
-            "🚀 通用 GPU 硬件加速（OpenGL 2.0 / ES 2.0，不挑显卡、自动回退）",
-            "三形态悬浮窗支持标准 OpenGL 2 硬件加速与帧率上限（自动 / 60 / 30 FPS），低配 CPU 显著降负；X11 未开启合成器时自动跳过 GL 探测，异常环境零崩溃回退纯 CPU 兼容模式。",
+            "🐧 Linux 老硬件显眼排障指引（设置页 + 首次欢迎页 + 官网一键复制命令）",
+            "在 Linux 主界面、首次引导与文档中醒目展示老显卡排障方案（--retro 复古启动、picom --backend xrender -b 省显存合成、QT_XCB_GL_INTEGRATION=none 强制 CPU 与 --probe-gpu 自检），遇到老核显或平铺 WM 黑底一键复制即解。",
         ),
         (
-            "🎬 全新「经典巴士 · 3D 纵深强化」、围绕中心区域 3D 环绕与全形态缓隐",
-            "保留广受好评的经典巴士正立斜排并升级广角 3D 透视、立体字厚边与 16 层精细景深；支持自由框选 3D 环绕中心区域（带金色亮框预览与可选避让）；三形态暂停超时柔和消隐与恢复缓慢浮现。",
+            "💾 全新 200 KB 纯 C 32 位「强兼复古版」（XP SP3 / Win7 32 位 / Wine / 512MB 老机）",
+            "额外随版本发布独立原生 32 位 x86 单文件 EXE（仅 200 KB、运行私有内存仅 2.7 MB、零 Python/Qt/.NET/Aero 依赖），支持色键透明纯字与实体条、SPlayer/千千静听/Winamp/foobar2000/网易云/QQ音乐/本地 LRC，并内置「本机强兼体检」与 --demo 离线试音曲！",
         ),
         (
-            "🐧 完整保留 Arch / CachyOS Wayland 自包含修复与全局单实例保护",
-            f"自包含 Wayland AppImage 一致 Qt6 运行时 + PKGBUILD.source + 全局单实例 IPC 唤醒全部保留；遇到任何问题欢迎点击顶栏「💬 提交反馈」（自动附带脱敏日志），也欢迎来「✦ 巴士乐友广场」聊聊 v{APP_VERSION}！",
+            "🚀 完整保留 v3.0.5 全量隔离 GPU 探测与 3D 纵深环绕能力",
+            f"现代显卡依然享有隔离探测 OpenGL 2.0 加速、经典巴士 3D 纵深环绕、16 层精细景深、三形态暂停缓隐与 Wayland 自包含运行时；欢迎通过顶栏「💬 提交反馈」或「✦ 巴士乐友广场」分享你在各种奇葩老设备上的点亮战绩！",
         ),
     ],
 }

@@ -804,6 +804,20 @@ cat > "${STAGE}/0-必看_Linux安装与使用说明.txt" <<EOF
   自动启用内置原生 zwlr_layer_shell_v1 桥接的 Wayland 增强版，原生置顶 + 全局点击穿透。
 - i3wm / bspwm / awesome 等 X11 平铺窗口管理器：
   内置防平铺覆盖（override_redirect），建议先运行 picom -b 启用透明合成器以免出现黑底框。
+  ※ 老核显 / 老独显（如 Intel GMA X3100、ATI RV515）更推荐极省资源的 XRender 后端：
+    picom --backend xrender -b
+
+二-补充、老硬件 / 复古本（Intel GMA X3100 / ATI RV515 / 弱 CPU）极速与排障速查
+- 卡顿 / 高占用（强烈推荐）：在「设置」页勾选「🕹️ 复古极速模式」，或命令行加 --retro 启动：
+    wuxian-lyric --retro
+  （零显存纯 2D 直绘 + 每句 1 帧瞬切 0 FPS 休眠 + 4 MB 低内存上限 + 480×320 小屏适配，关闭即无损恢复原画质与 GPU）
+- 老显卡 GLX 异常 / 强制纯 CPU 兼容模式：
+    QT_XCB_GL_INTEGRATION=none wuxian-lyric --retro
+- 老显卡尝试 X11 EGL 硬件加速通道：
+    QT_XCB_GL_INTEGRATION=xcb_egl wuxian-lyric
+- 隔离自检当前显卡 OpenGL 2.0 硬件加速能力：
+    wuxian-lyric --probe-gpu
+
 - 如需手动指定版本变体：
     WUXIAN_VARIANT=wayland ./1-一键初始化并启动.sh
     WUXIAN_VARIANT=universal ./1-一键初始化并启动.sh

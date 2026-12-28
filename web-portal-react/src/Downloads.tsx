@@ -378,8 +378,8 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           <div className="beta-callout">
             <FlaskConical aria-hidden="true" />
             <div>
-              <span>想尝鲜全新 Qt6 重构的 Windows v{pcBetaVersion} 可选实验版？</span>
-              <a className="text-link" href="#/beta">前往实验版下载<ArrowRight /></a>
+              <span>想尝鲜 v{pcBetaVersion} 实验版（含复古极速模式）或 200 KB 纯 C 32 位 Win7/XP 强兼复古版？</span>
+              <a className="text-link" href="#/beta">前往实验版与强兼版<ArrowRight /></a>
             </div>
           </div>
         </article>

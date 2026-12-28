@@ -1,0 +1,33 @@
+#pragma code_page(65001)
+#include <windows.h>
+#define IDI_APP_ICON 101
+
+IDI_APP_ICON ICON "../desktop/wuxian_lyric/assets/xiaofen.ico"
+1 RT_MANIFEST "wuxian_legacy.manifest"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "无限歌词 · 强兼复古版 (x86 32-bit)\0"
+            VALUE "FileVersion", "1.0.0.0\0"
+            VALUE "InternalName", "WuxianLyricLegacy\0"
+            VALUE "OriginalFilename", "WuxianLyric_Legacy_Win32_x86.exe\0"
+            VALUE "ProductName", "WuxianLyric Legacy\0"
+            VALUE "ProductVersion", "1.0.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

@@ -100,6 +100,7 @@ def default_settings() -> dict[str, Any]:
         "schema_version": 3,
         "general": {
             "gpu_acceleration": "auto",
+            "retro_mode": False,
             "max_render_fps": 0,
             "mode_preference": "auto",  # auto / normal / super
             "selected_player": "generic_music",  # splayer / netease / qq / kugou / spotify / generic_music / generic_all / custom:<pattern>
@@ -1392,8 +1393,9 @@ class ConfigManager:
         normalize_player_and_mode_settings(self._data, changed_key=player_mode_changed_key)
         if gen.get("gpu_acceleration") not in ("auto", "gpu", "cpu"):
             gen["gpu_acceleration"] = "auto"
+        gen["retro_mode"] = bool(gen.get("retro_mode", False))
         fps = gen.get("max_render_fps")
-        if type(fps) is not int or fps not in (0, 60, 30):
+        if type(fps) is not int or fps not in (0, 60, 30, 20):
             gen["max_render_fps"] = 0
         gen["pause_hide_seconds"] = self._clamp_int(gen.get("pause_hide_seconds", 45), 0, 300, 45)
         gen["panel_topmost"] = bool(gen.get("panel_topmost", False))

@@ -317,6 +317,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         self.display_progress: float = 1.0
         self.target_progress: float = 1.0
         self.wave: float = 0.0
+
         self.age: float = 0.0
         self.timed: bool = False
         self.last_frame_ts: float = time.monotonic()
@@ -429,6 +430,26 @@ class DynamicIslandWindow(GpuOverlayWindow):
         else:
             self.update()
 
+    def set_retro_mode(self, enabled: bool) -> None:
+        if self._retro_mode == enabled:
+            return
+        super().set_retro_mode(enabled)
+        self._hover_watch.setInterval(250 if enabled else 50)
+        if enabled:
+            self.trans_active = False
+            self.trans_dur = 0.0
+            self.prev_text = self.prev_translation = ""
+            self.prev_char_edges.clear()
+            self.cover_fade = 1.0
+            self.prev_cover = None
+        if self._last_frame is not None and not self.is_fading_out:
+            self._apply_frame_content(self._last_frame, force_reproject=True)
+        else:
+            self._measure(snap_height=True, snap_width=True)
+            self._place()
+            if self.isVisible():
+                self._tick()
+
     def update_frame(self, frame: ActiveLyricFrame | None) -> None:
         """Consume an immutable ActiveLyricFrame from OverlayManager."""
         if frame is None or frame.paused_hidden:
@@ -462,7 +483,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         want_hide = bool(hide_when_done)
         if self.is_fading_out and self._fade_hide_when_done == want_hide:
             return
-        dur = max(0.0, float(duration_sec))
+        dur = 0.0 if self._retro_mode else max(0.0, float(duration_sec))
         self._cur_playing = False
         self._buttons[1].set_playing(False)
         self._collapse()
@@ -492,6 +513,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
 
     def set_overlay_visible(self, visible: bool, *, smooth: bool = False) -> None:
         """Show without stealing focus or hide cleanly (instant hide for screenshot/shutdown)."""
+        smooth = smooth and not self._retro_mode
         visible = bool(visible)
         if visible:
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -647,10 +669,10 @@ class DynamicIslandWindow(GpuOverlayWindow):
 
         if new_key == old_key:
             return
-        self.prev_cover = old_pix if (old_pix is not None and not old_pix.isNull()) else None
+        self.prev_cover = old_pix if not self._retro_mode and old_pix is not None and not old_pix.isNull() else None
         self._cover_pixmap = new_pix
         self._cover_cache_key = new_key
-        if self.isVisible() and (self.prev_cover is not None or new_pix is not None):
+        if not self._retro_mode and self.isVisible() and (self.prev_cover is not None or new_pix is not None):
             self.cover_fade = 0.0
             self.cover_fade_started = now
         else:
@@ -702,6 +724,8 @@ class DynamicIslandWindow(GpuOverlayWindow):
         old_track_key = self._cur_track_key
         old_key = self._cur_line_key
         old_playing = self._cur_playing
+        old_cover = self._cover_cache_key
+        old_meta = (self._cur_title, self._cur_artist, self._cur_duration_ms)
 
         self._update_cover(frame, now)
         new_text, new_trans = self._project_texts(frame)
@@ -716,7 +740,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         track_changed = bool(old_track_key) and new_track_key != old_track_key
         is_no_lrc_or_empty = (frame.current_line is None) or (not (frame.primary_text or "").strip())
 
-        karaoke_on = bool(self._cfg.get("karaoke_sweep", True))
+        karaoke_on = not self._retro_mode and bool(self._cfg.get("karaoke_sweep", True))
         if karaoke_on and new_text and frame.current_line is not None and not is_no_lrc_or_empty:
             mode = self._cfg.get("bilingual_mode", frame.bilingual_mode)
             use_words = frame.words if mode != "translation" else ()
@@ -735,7 +759,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
             and (track_changed or new_key != old_key or new_text != old_text or new_trans != old_trans)
         )
 
-        if track_changed or (not new_text and not new_trans):
+        if track_changed or (self._retro_mode and line_changed) or (not new_text and not new_trans):
             # Hard-clear outgoing Song A text immediately on track switch (especially into NO-LRC /
             # instrumental / empty tracks) so previous song lyrics can NEVER linger in prev_text.
             self.trans_active = False
@@ -813,6 +837,12 @@ class DynamicIslandWindow(GpuOverlayWindow):
         else:
             self._snap_next_measure = False
 
+        if self._retro_mode:
+            self.display_progress = self.target_progress
+            if (not need_measure and old_key == new_key and old_playing == new_playing
+                    and old_cover == self._cover_cache_key
+                    and old_meta == (self._cur_title, self._cur_artist, self._cur_duration_ms)):
+                return
         if self.isVisible():
             self._tick()
 
@@ -868,7 +898,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         d_goal = 1.0 if self._cur_translation else 0.0
         now = time.monotonic()
 
-        if snap_height or not self.isVisible():
+        if self._retro_mode or snap_height or not self.isVisible():
             self.compact_height = self.height_from = self.height_goal = h_goal
             self.dual_mix = self.dual_from = self.dual_goal = d_goal
         else:
@@ -883,14 +913,14 @@ class DynamicIslandWindow(GpuOverlayWindow):
 
         self._sync_metrics_for_height(self.height_goal)
         area = self._screen_area()
-        screen_limit = max(360, area.width() - 80)
+        screen_limit = max(1, area.width() - 16) if self._retro_mode else max(360, area.width() - 80)
         main_w = QFontMetricsF(self.primary).horizontalAdvance(self._cur_text)
         sub_w = QFontMetricsF(self.secondary).horizontalAdvance(self._cur_translation)
         goal_cover = max(18, min(58, round(self.height_goal * (0.54 if self._cur_translation else 0.64))))
         goal_inset = round(goal_cover + max(10, round(goal_cover * 0.44)) + 16) + (14 if self.notch else 0)
         min_w = int(self._cfg.get("width", 540) or 540)
         goal = float(min(screen_limit, max(min_w, math.ceil(max(main_w, sub_w)) + goal_inset * 2)))
-        if snap_width or not self.isVisible():
+        if self._retro_mode or snap_width or not self.isVisible():
             self.compact_width = self.width_from = self.width_goal = goal
             self.width_started = now
         elif goal != self.width_goal:
@@ -910,7 +940,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
 
     def _place(self) -> None:
         area = self._screen_area()
-        screen_limit = max(360, area.width() - 80)
+        screen_limit = max(1, area.width() - 16) if self._retro_mode else max(360, area.width() - 80)
         limit = min(area.width(), screen_limit)
         base = min(float(limit), self.compact_width)
         wide = min(float(limit), max(460.0, base))
@@ -918,6 +948,8 @@ class DynamicIslandWindow(GpuOverlayWindow):
         compact_h = max(32.0, float(self.compact_height))
         expanded_h = max(136, round(compact_h) + 74)
         height = round(compact_h + (expanded_h - compact_h) * self.amount)
+        if self._retro_mode:
+            height = min(height, area.height())
         top_margin = int(self._cfg.get("top_margin", 10) or 0)
         x_offset = int(self._cfg.get("x_offset", 0) or 0)
         top = 0 if self.notch else top_margin
@@ -946,7 +978,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -1058,7 +1090,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         self.last_frame_ts = now
 
         if self._fade_anim_active:
-            t_fade = _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
+            t_fade = 1.0 if self._retro_mode else _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
             eased_fade = _ease_in_out_sine(t_fade)
             self.fade = self._fade_from + (self._fade_target - self._fade_from) * eased_fade
             if t_fade >= 1.0:
@@ -1076,7 +1108,16 @@ class DynamicIslandWindow(GpuOverlayWindow):
             self.timed = True
         if playing:
             self.age += dt
-        self.wave += (float(playing) - self.wave) * (1.0 - math.exp(-14.0 * dt))
+        if self._retro_mode:
+            self.wave = float(playing)
+            self.display_progress = self.target_progress
+            self.cover_fade = 1.0
+            self.prev_cover = None
+            self.trans_active = False
+            self.trans_dur = 0.0
+            self.prev_text = self.prev_translation = ""
+        else:
+            self.wave += (float(playing) - self.wave) * (1.0 - math.exp(-14.0 * dt))
 
         if abs(self.display_progress - self.target_progress) > 0.002:
             self.display_progress += (self.target_progress - self.display_progress) * (
@@ -1099,7 +1140,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
                 self.prev_cover = None
 
         if self.dodge != self.dodge_target:
-            t = min(1.0, max(0.0, now - self.dodge_started) / self.DODGE_SEC)
+            t = 1.0 if self._retro_mode else min(1.0, max(0.0, now - self.dodge_started) / self.DODGE_SEC)
             eased = _ease_in_out_sine(t)
             self.dodge = (
                 self.dodge_target
@@ -1107,6 +1148,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
                 else self.dodge_from + (self.dodge_target - self.dodge_from) * eased
             )
             if self.dodge >= 1.0 and self.dodge_target >= 1.0 and self.isVisible():
+                self._anim_timer.stop()
                 self.hover_hidden = True
                 self._hover_hiding = True
                 try:
@@ -1127,6 +1169,9 @@ class DynamicIslandWindow(GpuOverlayWindow):
                 ("compact_height", self.height_started, self.height_from, self.height_goal),
                 ("dual_mix", self.dual_started, self.dual_from, self.dual_goal),
             ):
+                if self._retro_mode:
+                    setattr(self, name, target)
+                    continue
                 u = max(0.0, now - start) * 22.0
                 value = target if u >= 8.0 else target + (origin - target) * (1.0 + u) * math.exp(-u)
                 setattr(self, name, value)
@@ -1143,8 +1188,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
             or self.dual_mix != self.dual_goal
             or self.dodge != self.dodge_target
             or abs(self.display_progress - self.target_progress) > 0.002
-            or playing
-            or self.wave > 0.005
+            or (not self._retro_mode and (playing or self.wave > 0.005))
         )
 
     # ------------------------------------------------------------------
@@ -1198,6 +1242,11 @@ class DynamicIslandWindow(GpuOverlayWindow):
             p.scale(scale, scale)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(accent)
+        if self._retro_mode:
+            for i, height in enumerate((6, 13, 19, 10, 15)):
+                p.drawRect(QRectF((i - 2) * 6 - 1.5, -height * 0.5, 3, height))
+            p.restore()
+            return
         now = time.monotonic()
         slim = scale < 0.78
         bar_step = 7.8 if slim else 7.0
@@ -1354,7 +1403,10 @@ class DynamicIslandWindow(GpuOverlayWindow):
 
         overflow = max(0.0, advance - room)
         shift = 0.0
-        if overflow > 0.0:
+        if self._retro_mode and overflow > 0.0:
+            # A static line must fit without a time-driven marquee.
+            x = float(self.inset)
+        elif overflow > 0.0:
             if prog < 1.0 or self.timed:
                 shift = min(overflow, max(0.0, boundary - room * 0.5))
             else:
@@ -1376,7 +1428,13 @@ class DynamicIslandWindow(GpuOverlayWindow):
             or abs(scale - 1.0) > 0.001
             or overflow > 0.0
         )
-        if moving:
+        if self._retro_mode and overflow > 0.0:
+            p.translate(x, 0.0)
+            p.scale(room / advance, 1.0)
+            draw_x = 0.0
+            baseline_y = float(round(cy + (fm.ascent() - fm.descent()) * 0.5))
+            overflow = 0.0
+        elif moving:
             p.translate(self.width() * 0.5 + offset_x, cy + offset_y)
             if scale != 1.0:
                 p.scale(scale, scale)
@@ -1388,7 +1446,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
             baseline_y = float(round(cy + (fm.ascent() - fm.descent()) * 0.5))
 
         p.setFont(font)
-        if halo > 0.005 and alpha > 0.05:
+        if not self._retro_mode and halo > 0.005 and alpha > 0.05:
             p.save()
             p.setOpacity(base_op * _clamp01(halo * alpha * 0.65))
             p.setPen(QColor(210, 214, 224, 140))
@@ -1396,7 +1454,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
                 p.drawText(QPointF(draw_x + dx, baseline_y + dy), value)
             p.restore()
 
-        if lyric and bool(self._cfg.get("karaoke_sweep", True)) and prog < 1.0:
+        if not self._retro_mode and lyric and bool(self._cfg.get("karaoke_sweep", True)) and prog < 1.0:
             w_grad = 14.0
             frac = boundary / max(1.0, advance)
             edge = draw_x - w_grad + (advance + 2.0 * w_grad) * frac

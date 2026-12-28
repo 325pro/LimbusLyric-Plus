@@ -55,6 +55,27 @@ export function Beta() {
         </div>
       </section>
 
+      <section className="glass card pc beta-hero-card" id="legacy-win32">
+        <div className="beta-hero-head">
+          <h2><Terminal />🕹️ 无限歌词 · 强兼复古版（纯 C 原生 32 位 x86）</h2>
+          <span className="pill">200 KB 单文件 · 半个 G 也要追星</span>
+        </div>
+        <span className="release-tag">v{pcBetaVersion} 特别整活强兼版 · 原生兼容 Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 带屏工控机</span>
+        <ul className="feature-list">
+          <li><Check /><span><strong>真 32 位原生 PE32（200 KB / 私有内存仅 2.68 MiB）</strong>：纯 C99 + Win32 GDI 编写，仅依赖 9 个 Windows 系统自带 DLL，零 Python / Qt / .NET / Aero 依赖，老家 32 位 Win7 甚至 XP 也能双击秒开！</span></li>
+          <li><Check /><span><strong>双渲染不挑老显卡</strong>：支持免 Aero 的色键透明纯字与 16 位色深色实体条，0 逐帧动画定时器（每句只画 1 帧），480×320 家电/工控小屏自动缩字。</span></li>
+          <li><Check /><span><strong>三种同步 + 整活彩蛋</strong>：支持本机 SPlayer-Next（14558）、经典播放器窗口标题（千千静听 / Winamp / foobar2000 / 网易云 / QQ 音乐等，HTTPS 失败自动降级 HTTP 兼容老证书）与本地 UTF-8/GBK 双语 `.lrc`；右键托盘可打开「本机强兼体检」，命令行加 <code>--demo</code> 即可播放离线双语试音曲！</span></li>
+        </ul>
+        <div className="beta-downloads">
+          <PackageButton primary file={pcBetaPackages.legacyWin32}>
+            下载 32 位强兼复古版 · 单文件 EXE（200 KB）
+          </PackageButton>
+          <External href={repo + '/tree/main/legacy-win32'} className="btn secondary">
+            查看纯 C 源码与使用说明<ArrowUpRight />
+          </External>
+        </div>
+      </section>
+
       <div className="columns beta-cards">
         <section className="glass card linux">
           <h2><Terminal />Linux 电脑版 v{linuxVersion} 正式版</h2>
@@ -173,22 +194,22 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 热修上线 · 彻底修复 Linux 老显卡 / Arch 启动 GLX 闪退 + 通用 GPU 加速</h2>
-        <span className="release-tag">发布日期 2026-12-28 · Linux v{linuxVersion} 正式版 &amp; Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} 上线 · 家电级「复古极速模式」+ 200 KB 纯 C 32 位「强兼复古版」</h2>
+        <span className="release-tag">发布日期 2026-12-28 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与 32 位强兼复古版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；另外新增 200 KB 纯 C 32 位「强兼复古版」专供 32 位 Win7 / XP / 512MB 老机。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>v{linuxVersion} 紧急热修：移除启动期共享 OpenGL 上下文并改为独立子进程安全探测（--probe-gpu），彻底解决老显卡（如 ATI RV515）或无 GLX 环境下启动 `Could not initialize GLX` 闪退，异常自动无感回退 CPU；通用版与 Wayland 版 AppImage 同步剔除会冲突宿主 Mesa/LLVM 的旧版 C++ 与 X11 运行库。</span></li>
-          <li><Sparkles /><span>完整保留 v3.0.4 全部亮点：通用 OpenGL 2.0 硬件加速（含自动/60/30 FPS 帧率上限）、「经典巴士 · 3D 纵深强化」与「围绕中心区域 3D 环绕」、16 层精细景深、三形态暂停缓隐与恢复浮现、Wayland 自包含 Qt6 与全局单实例防多开。</span></li>
-          <li><MessageSquare /><span>欢迎大家多写反馈！新版主界面顶部内置「💬 提交反馈」，可一键自动附带今日脱敏排障日志（支持发送前全文预览），帮助我们快速打磨每一个细节。</span></li>
-          <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）逛逛，分享正在听的好歌、聊聊 v{linuxVersion} 跨平台版本的使用体验！</span></li>
+          <li><Terminal /><span>🕹️ 家电级「复古极速模式」（--retro / 设置一键开关）：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 休眠）、4 MB 极低内存上限与 480×320 小屏自动缩字，老旧核显（Intel GMA X3100 / ATI RV515）单帧绘制最高提速 18.9×，关闭即无损恢复原画质与 GPU。</span></li>
+          <li><Sparkles /><span>💾 200 KB 纯 C 32 位「强兼复古版」（WuxianLyric_Legacy_Win32_x86.exe）：真 PE32 / 子系统 5.1、零外部运行库依赖、实机私有内存仅 2.68 MiB，原生强兼 Win7 32 位、XP SP3、Wine 与带屏工控机，内置 SPlayer/千千静听/Winamp/网易云/本地 LRC 与「本机强兼体检」！</span></li>
+          <li><MessageSquare /><span>🐧 Linux 显眼老硬件排障指引：软件设置页、欢迎引导与下方文档均支持一键复制 `--retro`、`picom --backend xrender -b`、`QT_XCB_GL_INTEGRATION=none` 与 `--probe-gpu` 排障命令；欢迎通过顶栏「💬 提交反馈」附带日志反馈体验！</span></li>
+          <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）晒出你在老本、32 位 Win7 或奇葩带屏设备上的点亮战绩！</span></li>
         </ul>
         <div className="actions">
           <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>
-          <a href="#/notice#linux-guide" className="btn secondary"><BookOpen />Linux 零基础安装说明</a>
-          <a href="#/beta" className="btn secondary"><FlaskConical />Windows v{pcBetaVersion} 实验版</a>
+          <a href="#/notice#linux-legacy-hw" className="btn secondary"><BookOpen />Linux 老硬件排障</a>
+          <a href="#/beta" className="btn secondary"><FlaskConical />v{pcBetaVersion} 实验版 &amp; 32 位强兼版</a>
           <a href="#/community" className="btn secondary"><Sparkles />去乐友广场看看</a>
           <Feedback className="btn secondary">提交反馈</Feedback>
         </div>
@@ -266,7 +287,22 @@ export function Notice() {
           </div>
           <div>
             <strong>X11 与 i3wm / bspwm 平铺 WM</strong>
-            <p>悬浮窗透明依赖 X11 合成器；如看到纯黑底框请运行 <code>picom -b</code>，软件「设置」页内置一键复制 i3 / picom 规则。</p>
+            <p>悬浮窗透明依赖 X11 合成器；如看到纯黑底框请运行 <code>picom -b</code>（老核显推荐 <code>picom --backend xrender -b</code>），软件「设置」页内置一键复制 i3 / picom 规则。</p>
+          </div>
+        </div>
+
+        <div className="guide-section" id="linux-legacy-hw">
+          <h3>🕹️ 老硬件 / 复古本专属排障与极速模式（Intel GMA X3100 · ATI RV515 · 弱 CPU）</h3>
+          <p>针对 2006–2012 年老笔记本、弱 CPU 或极简小屏主机，软件内置 <strong>「复古极速模式」</strong>（零显存纯 2D 直绘 + 每句 1 帧瞬切 0 FPS 休眠 + 4 MB 低内存上限 + 480×320 小屏适配，关闭即无损恢复高画质与 GPU），遇到老显卡或黑底问题可直接复制下方命令：</p>
+          <div className="guide-grid">
+            <div className="guide-step">
+              <CmdBox label="老电脑 / 弱 CPU 一键复古极速启动" cmd={`./WuxianLyric-v${linuxVersion}-x86_64.AppImage --retro`} note="也可在设置页勾选「复古极速模式」" />
+              <CmdBox label="老核显省显存 X11 透明合成器（替代默认 GLX）" cmd="picom --backend xrender -b" note="避免 i3wm 黑底并大幅减轻老显卡负担" />
+            </div>
+            <div className="guide-step">
+              <CmdBox label="老显卡 GLX 异常 / 强制纯 CPU 稳跑" cmd={`QT_XCB_GL_INTEGRATION=none ./WuxianLyric-v${linuxVersion}-x86_64.AppImage --retro`} note="跳过 GLX 零闪退" />
+              <CmdBox label="老显卡改试 EGL 硬件加速 / 自检 OpenGL 2.0" cmd={`QT_XCB_GL_INTEGRATION=xcb_egl ./WuxianLyric-v${linuxVersion}-x86_64.AppImage`} note="自检：加 --probe-gpu" />
+            </div>
           </div>
         </div>
 

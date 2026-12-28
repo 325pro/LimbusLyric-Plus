@@ -799,6 +799,9 @@ class DesktopBarWindow(GpuOverlayWindow):
         self.changed_at: float = 0.0
         self.phase: float = 1.0
         self.display_progress: float = 0.0
+        self._retro_toast_timer = QTimer(self)
+        self._retro_toast_timer.setSingleShot(True)
+        self._retro_toast_timer.timeout.connect(self._tick)
         self.target_progress: float = 0.0
         self.char_edges: dict[int, float] = {}
 
@@ -937,6 +940,27 @@ class DesktopBarWindow(GpuOverlayWindow):
         else:
             self.update()
 
+    def set_retro_mode(self, enabled: bool) -> None:
+        if self._retro_mode == enabled:
+            return
+        super().set_retro_mode(enabled)
+        self._retro_toast_timer.stop()
+        if enabled:
+            self.transition = "none"
+            self.prev_main = self.prev_sub = ""
+            self.trans_dur = 0.0
+            self.hover_alpha = self.hover_target
+            if self._fade_anim_active and not self.is_fading_out:
+                self._fade_anim_active = False
+                self.fade = 1.0
+        if self._last_frame is not None and not self.is_fading_out:
+            self._apply_frame_content(self._last_frame, force_reproject=True)
+            if enabled:
+                return
+        self._place()
+        if self.isVisible():
+            self._tick()
+
     def update_frame(self, frame: ActiveLyricFrame | None) -> None:
         """Consume an immutable ActiveLyricFrame from OverlayManager."""
         if frame is None or frame.paused_hidden:
@@ -970,7 +994,7 @@ class DesktopBarWindow(GpuOverlayWindow):
         want_hide = bool(hide_when_done)
         if self.is_fading_out and self._fade_hide_when_done == want_hide:
             return
-        dur = max(0.0, float(duration_sec))
+        dur = 0.0 if self._retro_mode else max(0.0, float(duration_sec))
         self._cur_playing = False
         self._buttons[1].set_playing(False)
         self.hover = False
@@ -1055,6 +1079,7 @@ class DesktopBarWindow(GpuOverlayWindow):
 
     def set_overlay_visible(self, visible: bool, *, smooth: bool = False) -> None:
         """Show without activating or hide cleanly (instant hide for screenshot/shutdown)."""
+        smooth = smooth and not self._retro_mode
         visible = bool(visible)
         if visible:
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -1253,6 +1278,9 @@ class DesktopBarWindow(GpuOverlayWindow):
         old_line_key = self._cur_line_key
         old_playing = self._cur_playing
 
+        old_cover = self._cover_cache_key
+        old_artist = self._cur_artist
+
         self._decode_cover(frame)
         new_main, new_sub, new_is_trans = self._project_texts(frame)
         new_title = frame.track.title.strip()
@@ -1267,7 +1295,9 @@ class DesktopBarWindow(GpuOverlayWindow):
         )
 
         karaoke_on = bool(self._cfg.get("karaoke_sweep", True))
-        if karaoke_on and new_main:
+        if self._retro_mode:
+            target_prog, precise = float(karaoke_on), False
+        elif karaoke_on and new_main:
             mode = self._cfg.get("bilingual_mode", frame.bilingual_mode)
             use_words = frame.words if mode != "translation" else ()
             target_prog, precise = compute_word_karaoke_progress(
@@ -1290,6 +1320,19 @@ class DesktopBarWindow(GpuOverlayWindow):
 
         if new_playing != old_playing:
             self._buttons[1].set_playing(new_playing)
+
+        if self._retro_mode:
+            self.target_progress = self.display_progress = target_prog
+            self.transition = "none"
+            self.prev_main = self.prev_sub = ""
+            self.trans_dur = 0.0
+            if (force_reproject or new_line_key != old_line_key or new_is_trans != old_is_trans):
+                self.char_edges.clear()
+                self._place()
+            elif self.isVisible() and (new_playing != old_playing or new_title != old_title
+                                       or new_artist != old_artist or old_cover != self._cover_cache_key):
+                self.update()
+            return
 
         kind = (
             "none"
@@ -1339,6 +1382,7 @@ class DesktopBarWindow(GpuOverlayWindow):
                 self.prev_main = ""
                 self.prev_sub = ""
                 self._update_pill_goal(snap=not self.isVisible())
+
 
         if self.hover and not self.locked:
             self._place_controls()
@@ -1505,7 +1549,8 @@ class DesktopBarWindow(GpuOverlayWindow):
         saved = x is not None and y is not None
         area = _screen_available_bounds(QPoint(int(x), int(y)) if saved else None)
         dual = self._effective_dual()
-        win_w = min(area.width(), max(320, int(cfg.get("width", 780) or 780)))
+        width_limit = max(1, area.width() - 16) if self._retro_mode else area.width()
+        win_w = min(width_limit, max(320, int(cfg.get("width", 780) or 780)))
         if self.width() != win_w:
             self.resize(win_w, max(48, self.height()))
 
@@ -1647,7 +1692,7 @@ class DesktopBarWindow(GpuOverlayWindow):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -1676,6 +1721,7 @@ class DesktopBarWindow(GpuOverlayWindow):
         return top_rest, bottom
 
     def _update_pill_goal(self, *, snap: bool = False, snap_width: bool = False) -> None:
+        snap = snap or self._retro_mode
         goal = max(260.0, float(self.width()) - 8.0)
         now = time.monotonic()
         if snap or snap_width or abs(goal - self.pill_width_goal) < 0.5:
@@ -1967,7 +2013,7 @@ class DesktopBarWindow(GpuOverlayWindow):
         self.last_frame_ts = now
 
         if self._fade_anim_active:
-            t_fade = _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
+            t_fade = 1.0 if self._retro_mode else _clamp01((now - self._fade_started) / max(0.01, self._fade_dur))
             eased_fade = _ease_in_out_sine(t_fade)
             self.fade = self._fade_from + (self._fade_target - self._fade_from) * eased_fade
             if t_fade >= 1.0:
@@ -1978,6 +2024,19 @@ class DesktopBarWindow(GpuOverlayWindow):
                     self.clear_lyrics()
                     self.set_overlay_visible(False)
                     return
+
+        if self._retro_mode:
+            self.transition = "none"
+            self.display_progress = self.target_progress
+            self.hover_alpha = self.hover_target
+            self.pill_width = self.pill_width_goal
+            self.pill_top = self.pill_top_goal
+            self.pill_bottom = self.pill_bottom_goal
+            self._place_controls()
+            if now < self._unlock_toast_until:
+                self._retro_toast_timer.start(math.ceil((self._unlock_toast_until - now) * 1000) + 1)
+            self._schedule(False)
+            return
 
         if abs(self.display_progress - self.target_progress) > 0.002:
             self.display_progress += (self.target_progress - self.display_progress) * (
@@ -2080,9 +2139,15 @@ class DesktopBarWindow(GpuOverlayWindow):
     def _draw_glass_card(self, p: QPainter, rect: QRectF, alpha_scale: float = 1.0) -> None:
         if alpha_scale <= 0.005:
             return
-        hi = self._accent_color()
         p.save()
         p.setOpacity(self.fade * alpha_scale)
+        if self._retro_mode:
+            p.setBrush(QColor(14, 15, 22, 232))
+            p.setPen(QPen(QColor(255, 255, 255, 52), 1.0))
+            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 19.5, 19.5)
+            p.restore()
+            return
+        hi = self._accent_color()
         path = QPainterPath()
         path.addRoundedRect(rect, 20.0, 20.0)
         bg = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
@@ -2118,7 +2183,7 @@ class DesktopBarWindow(GpuOverlayWindow):
 
     def _draw_backdrop(self, p: QPainter, rect: QRectF) -> None:
         mode = str(self._cfg.get("backdrop") or "glass")
-        if mode == "glass":
+        if self._retro_mode or mode == "glass":
             self._draw_glass_card(p, rect, 1.0)
             return
         if mode == "glow":
@@ -2205,6 +2270,15 @@ class DesktopBarWindow(GpuOverlayWindow):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(rect.adjusted(1.0, 1.0, -1.0, -1.0), 19.0, 19.0)
         p.restore()
+
+    def _draw_retro_text(
+        self, p: QPainter, text: str, font: QFont, baseline: float, color: QColor, highlight: bool,
+    ) -> None:
+        p.setFont(font)
+        p.setPen(QColor(0, 0, 0, 190))
+        p.drawText(QPointF(1.0, baseline + 1.0), text)
+        p.setPen(self._accent_color() if highlight else color)
+        p.drawText(QPointF(0.0, baseline), text)
 
     def _draw_styled_path(self, p: QPainter, path: QPainterPath, stroke_w: float, fill_brush: QBrush) -> None:
         wide_col = QColor(8, 9, 14, 34)
@@ -2304,7 +2378,7 @@ class DesktopBarWindow(GpuOverlayWindow):
 
         p.save()
         p.setOpacity(self.fade * _clamp01(alpha))
-        if block["pan"] and len(lines) == 1:
+        if not self._retro_mode and block["pan"] and len(lines) == 1:
             shown = lines[0]
             advance = widths[0]
             overflow = max(0.0, advance - room)
@@ -2315,6 +2389,7 @@ class DesktopBarWindow(GpuOverlayWindow):
             if scale != 1.0:
                 p.scale(scale, scale)
             p.translate(0.0, -fm.height() * 0.5)
+
             path = QPainterPath()
             path.addText(0.0, fm.ascent(), used_font, shown)
             fill_brush = (
@@ -2374,7 +2449,13 @@ class DesktopBarWindow(GpuOverlayWindow):
             dx_ln = -lw * 0.5 if moving else float(round(-lw * 0.5))
             dy_ln = sub_y if moving else float(round(sub_y))
             p.translate(dx_ln, dy_ln)
-            if main and reveal < 0.999:
+            if self._retro_mode:
+                if lw > room:
+                    # Fit long lines in the static frame instead of panning through them.
+                    p.translate((lw - room) * 0.5, 0.0)
+                    p.scale(room / lw, 1.0)
+                self._draw_retro_text(p, ln, used_font, fm.ascent(), base_col, main and prog > 0.001)
+            elif main and reveal < 0.999:
                 rem = cursor_chars - acc_chars
                 if rem <= 0.0:
                     p.restore()

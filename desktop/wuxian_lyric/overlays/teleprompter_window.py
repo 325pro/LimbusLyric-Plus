@@ -109,6 +109,14 @@ _GLOW_MASK_CACHE: OrderedDict[tuple[Any, ...], QImage] = OrderedDict()
 _GLOW_MASK_CACHE_BYTES: int = 0
 
 
+def _clear_sprite_caches() -> None:
+    # Plane shadows and extrusions also use _get_glyph_sprite and share its LRU.
+    global _GLYPH_SPRITE_CACHE_BYTES, _GLOW_MASK_CACHE_BYTES
+    _GLYPH_SPRITE_CACHE.clear()
+    _GLOW_MASK_CACHE.clear()
+    _GLYPH_SPRITE_CACHE_BYTES = _GLOW_MASK_CACHE_BYTES = 0
+
+
 def _image_byte_size(img: QImage) -> int:
     return max(0, int(img.width()) * int(img.height()) * 4)
 
@@ -1035,6 +1043,31 @@ class TeleprompterWindow(GpuOverlayWindow):
     def _is_classic_bus_family(self) -> bool:
         return self._art_style in _ART_STYLES
 
+    def set_retro_mode(self, enabled: bool) -> None:
+        if self._retro_mode == enabled:
+            return
+        super().set_retro_mode(enabled)
+        self._prewarm_queue.clear()
+        self._prewarm_next_key = ()
+        self._smooth_climax = self._target_climax = 0.0
+        if enabled:
+            _clear_sprite_caches()
+            self._font_cache.clear()
+            self._surface_fade_active = False
+            self._surface_fade = 1.0
+            active = self._active_entry()
+            self._entries = [active] if active is not None else []
+            if self._hide_after_fade_out:
+                self._entries.clear()
+                self._finish_fade_out_hide(self._fade_out_gen)
+                return
+        if self._entries:
+            self._enforce_visible_subtitle_stack(self._now_ms())
+            self._relayout_existing_entries(include_retiring=True)
+            if not enabled:
+                for entry in self._entries:
+                    entry.max_reveal_ms = max(entry.max_reveal_ms, float(entry.block.entry_ms))
+        self._sync_timers()
 
     def apply_config(
         self,
@@ -1376,6 +1409,10 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._surface_fade_active = False
 
     def _start_surface_fade_in(self, now_ms: float, dur_ms: float = 650.0) -> None:
+        if self._retro_mode:
+            self._surface_fade = 1.0
+            self._surface_fade_active = False
+            return
         self._surface_fade_from = self._surface_fade if self.isVisible() else 0.0
         self._surface_fade = self._surface_fade_from
         self._surface_fade_target = 1.0
@@ -1436,6 +1473,16 @@ class TeleprompterWindow(GpuOverlayWindow):
         self._target_climax = 0.0
         self._last_frame = None
         self._current_line_index = -1
+
+        if self._retro_mode:
+            had_entries = bool(self._entries)
+            self._entries.clear()
+            self._hide_after_fade_out = want_hide and (had_entries or self._overlay_visible)
+            if self._hide_after_fade_out:
+                self._finish_fade_out_hide(self._fade_out_gen)
+            elif had_entries:
+                self._request_dirty_update()
+            return
 
         has_unfaded = any(e.fade_at_ms is None for e in self._entries)
         has_future_hold = any(e.fade_at_ms is not None and e.fade_at_ms > now_ms for e in self._entries)
@@ -1663,12 +1710,15 @@ class TeleprompterWindow(GpuOverlayWindow):
         self._is_playing = bool(frame.is_playing)
         self._sync_pause_clocks(prev_playing, self._is_playing, now_ms)
         discrete_change = was_fading_out or (prev_playing != self._is_playing)
+        was_animating = self._anim_timer.isActive()
 
         self._position_ms = float(_resolve_lyric_position_ms(frame))
         self._word_progress = _clamp(float(frame.word_progress), 0.0, 1.0)
         raw_energy = _clamp(float(frame.climax_energy), 0.0, 1.0)
         self._audio_energy_baseline += (raw_energy - self._audio_energy_baseline) * 0.08
-        if self._audio_emphasis_enabled:
+        if self._retro_mode:
+            self._target_climax = 0.0
+        elif self._audio_emphasis_enabled:
             trig = float(self._audio_emphasis_trigger_pct) / 100.0
             full = max(trig + 0.10, float(self._audio_emphasis_full_pct) / 100.0)
             min_delta = float(self._audio_emphasis_min_delta_pct) / 100.0
@@ -1789,7 +1839,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._current_line_index = -1
             if self.isVisible():
                 self._sync_timers(now_ms)
-                if had_active or discrete_change or not self._anim_timer.isActive():
+                if had_active or discrete_change or ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
                     self._request_dirty_update(full=bmode_changed)
             return
 
@@ -1811,7 +1861,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._prune_expired(now_ms)
             if self.isVisible():
                 self._sync_timers(now_ms)
-                if not self._anim_timer.isActive():
+                if ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
                     self._request_dirty_update(full=bmode_changed)
             return
 
@@ -2022,7 +2072,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._sync_timers(now_ms)
             # Single smooth pacer: when _anim_timer is already pacing frames and nothing discrete
             # changed on this tick, skip the redundant repaint to eliminate dual-timer beat stutter!
-            if discrete_change or not self._anim_timer.isActive():
+            if discrete_change or ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
                 self._request_dirty_update(full=bmode_changed)
 
     def set_area_preview(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
@@ -2154,7 +2204,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                 hz = float(scr.refreshRate() or 0.0)
             except Exception:
                 hz = 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz)
+        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -2263,9 +2313,9 @@ class TeleprompterWindow(GpuOverlayWindow):
 
         painter.save()
         try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, not self._retro_mode)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self._retro_mode)
 
             # The GL canvas has already cleared its entire FBO. CPU only clears the dirty area.
             if clear_with_painter:
@@ -2289,7 +2339,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                 return
 
             # Smooth climax / audio emphasis surge envelope (only when drawing lyrics).
-            if draw_lyrics and (self._climax_boost_enabled or self._audio_emphasis_enabled):
+            if not self._retro_mode and draw_lyrics and (self._climax_boost_enabled or self._audio_emphasis_enabled):
                 rate = 0.35 if self._target_climax > self._smooth_climax else 0.14
                 self._smooth_climax += (self._target_climax - self._smooth_climax) * rate
                 if self._smooth_climax < 0.004 and self._target_climax <= 0.004:
@@ -2305,11 +2355,11 @@ class TeleprompterWindow(GpuOverlayWindow):
                 partial_paint = clear_rect != self.rect()
                 paint_entries = (
                     sorted(self._entries, key=lambda e: -e.depth_level)
-                    if self._depth_enabled and len(self._entries) > 1 else self._entries
+                    if not self._retro_mode and self._depth_enabled and len(self._entries) > 1 else self._entries
                 )
                 for entry in paint_entries:
                     is_active = active is not None and entry.entry_id == active.entry_id
-                    depth_level = entry.depth_level if self._depth_enabled else 0
+                    depth_level = entry.depth_level if not self._retro_mode and self._depth_enabled else 0
                     age_ms = max(0.0, now_ms - entry.born_ms)
                     exit_progress = 0.0
                     if entry.fade_at_ms is not None and now_ms >= entry.fade_at_ms:
@@ -2322,7 +2372,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                         )
                         if exit_progress >= 1.0:
                             continue
-                    if self._shake_intensity > 0:
+                    if not self._retro_mode and self._shake_intensity > 0:
                         self._advance_living_shake(entry, now_ms)
                     elif entry.shake_states:
                         entry.shake_states.clear()
@@ -2486,6 +2536,10 @@ class TeleprompterWindow(GpuOverlayWindow):
 
     def _entry_dirty_rect(self, entry: _LineEntry) -> QRect:
         box = entry.block.box
+        if self._retro_mode:
+            # The lightweight pass only fades in place, with no scatter or rise.
+            pad = 28.0
+            return box.adjusted(-pad, -pad, pad, pad).toAlignedRect()
         bw = float(box.width())
         bh = float(box.height())
         glow_sz = float(entry.frozen_style.glow_size if entry.frozen_style is not None else self._glow_size)
@@ -2557,7 +2611,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self.update()
 
     def _enqueue_prewarm_for_block(self, block: _LyricBlock) -> None:
-        if not block.glyphs:
+        if self._retro_mode or not block.glyphs:
             return
         seen = {(t, int(round(s)), sub, fam) for (t, s, sub, fam) in self._prewarm_queue}
         for g in block.glyphs:
@@ -2577,7 +2631,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         bmode: BilingualDisplayMode,
     ) -> None:
         nxt = frame.next_line
-        if nxt is None:
+        if self._retro_mode or nxt is None:
             return
         next_key = (
             self._track_key,
@@ -2742,7 +2796,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         next_wake_ms: float | None = None
         guide_only = self._guide_only_preview or (not self._mode_enabled)
 
-        if not guide_only:
+        if not guide_only and not self._retro_mode:
             if self._surface_fade_active:
                 needs_anim = True
             active_entry = self._active_entry()
@@ -2795,7 +2849,9 @@ class TeleprompterWindow(GpuOverlayWindow):
 
         guide_remaining = self._guide_until_ms - now
         if guide_remaining > 0.0:
-            if guide_remaining <= _GUIDE_FADE_WINDOW_MS:
+            if self._retro_mode:
+                next_wake_ms = self._guide_until_ms
+            elif guide_remaining <= _GUIDE_FADE_WINDOW_MS:
                 needs_anim = True
             else:
                 fade_start = self._guide_until_ms - _GUIDE_FADE_WINDOW_MS
@@ -3574,7 +3630,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         if self._western_entrance_style != "inherit" and _is_predominantly_western(primary_text):
             raw_enter_style = self._coerce_entrance_style(self._western_entrance_style)
         enter_style = LyricMotionEngine.resolve_entrance(raw_enter_style, line_seed)
-        exit_style = LyricMotionEngine.resolve_exit(self._exit_style, line_seed)
+        exit_style = ExitStyle.INSTANT if self._retro_mode else LyricMotionEngine.resolve_exit(self._exit_style, line_seed)
 
         # Per-exit-style profile override (fade_ms & flavor) when configured.
         eff_fade_ms = self._fade_ms
@@ -3596,10 +3652,14 @@ class TeleprompterWindow(GpuOverlayWindow):
                     pass
 
         attack_ms = LyricMotionEngine.attack_duration_ms(enter_style)
-        exit_ms = LyricMotionEngine.exit_duration_ms(exit_style, eff_fade_ms)
+        exit_ms = 0 if self._retro_mode else LyricMotionEngine.exit_duration_ms(exit_style, eff_fade_ms)
 
         primary_clusters = split_graphemes(primary_text.strip())
         primary_sizes = self._compute_primary_glyph_sizes(primary_clusters, line_seed, line_index=ov_line_idx)
+        if self._retro_mode and (self.width() < 800 or self.height() < 600):
+            # Scale after all per-line and per-glyph overrides, before measuring or wrapping.
+            scale = min(1.0, self.width() / 960.0, self.height() / 540.0)
+            primary_sizes = [max(16.0, size * scale) for size in primary_sizes]
         avg_primary = (sum(primary_sizes) / len(primary_sizes)) if primary_sizes else (
             self._base_font_size * self._line_font_scale * self._char_font_scale
         )
@@ -3614,11 +3674,13 @@ class TeleprompterWindow(GpuOverlayWindow):
         if self._climax_boost_enabled or self._audio_emphasis_enabled:
             pad += 8.0
 
-        enhanced_3d = self._art_style == "classic_bus_3d"
+        if self._retro_mode:
+            pad = 10.0
+        enhanced_3d = not self._retro_mode and self._art_style == "classic_bus_3d"
         if enhanced_3d:
             pad = max(26.0, pad)
         rot_x = rot_y = 0.0
-        char_timings = _map_word_timings(primary_text.strip(), words)
+        char_timings = None if self._retro_mode else _map_word_timings(primary_text.strip(), words)
         has_word_timings = char_timings is not None
 
         peers = self._entries if existing_entries is None else existing_entries
@@ -4028,7 +4090,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                 raw_transform, rot_x, rot_y = self._compute_classic_bus_3d_perspective(
                     w, h, block_cx, block_cy, float(self.width()), float(self.height()), line_seed, line_index,
                 )
-            elif self._perspective_enabled and (self._persp_x_strength > 0 or self._persp_y_strength > 0):
+            elif not self._retro_mode and self._perspective_enabled and (self._persp_x_strength > 0 or self._persp_y_strength > 0):
                 raw_transform = self._compute_screen_perspective(
                     w,
                     h,
@@ -4043,7 +4105,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             else:
                 raw_transform = QTransform()
 
-            if self._edge_guard or did_wrap:
+            if self._retro_mode or self._edge_guard or did_wrap:
                 final_transform, box_w, box_h = self._project_and_fit_transform(raw_transform, w, h, area)
                 final_left = _clamp(block_cx - box_w * 0.5, area.left, max(area.left, area.right - box_w))
                 final_top = _clamp(block_cy - box_h * 0.5, area.top, max(area.top, area.bottom - box_h))
@@ -4079,8 +4141,12 @@ class TeleprompterWindow(GpuOverlayWindow):
                     sub_budget_ms=classic_budget_ms if has_word_timings else None,
                 )
 
-            max_delay = max((g.delay_ms for g in output), default=0)
-            entry_ms = max_delay + eff_attack_ms
+            if self._retro_mode:
+                for glyph in output:
+                    glyph.delay_ms = 0
+                entry_ms = 0
+            else:
+                entry_ms = max((g.delay_ms for g in output), default=0) + eff_attack_ms
             return _LyricBlock(
                 box=box,
                 transform=final_transform,
@@ -4179,6 +4245,8 @@ class TeleprompterWindow(GpuOverlayWindow):
         line_start_ms: float = -1.0,
         line_interval_ms: float = 0.0,
     ) -> None:
+        if self._retro_mode:
+            return
         char_timings = _map_word_timings(block.primary_text, words)
         if char_timings is None:
             for g in block.glyphs:
@@ -4559,6 +4627,31 @@ class TeleprompterWindow(GpuOverlayWindow):
         safe_scale = max(1.0, min(float(desired_scale), max_scale_x, max_scale_y))
         return safe_scale, safe_sx, safe_sy
 
+    def _draw_retro_block(self, painter: QPainter, entry: _LineEntry) -> None:
+        """Draw the complete sentence at once with a one-pixel contrast shadow."""
+        block, style = entry.block, entry.frozen_style
+        primary = _parse_color(style.text_color if style else self._text_color, self._palette.lyric_primary)
+        secondary = _parse_color(style.secondary_color if style else self._palette.lyric_secondary, "#E8DCEB")
+        opacity = style.lyric_opacity if style else self._lyric_opacity
+        shadow = QColor(0, 0, 0, 195)
+        painter.save()
+        try:
+            painter.translate(block.box.left(), block.box.top())
+            painter.setTransform(block.transform, True)
+            painter.setOpacity(_clamp(opacity / 100.0, 0.1, 1.0))
+            for glyph in block.glyphs:
+                if not glyph.text.strip():
+                    continue
+                painter.setFont(self._make_font(
+                    glyph.size_px, is_sub=glyph.is_sub, family_override=glyph.font_family, style=style,
+                ))
+                painter.setPen(shadow)
+                painter.drawText(QPointF(glyph.x + 1.0, glyph.baseline + 1.0), glyph.text)
+                painter.setPen(secondary if glyph.is_sub else primary)
+                painter.drawText(QPointF(glyph.x, glyph.baseline), glyph.text)
+        finally:
+            painter.restore()
+
     def _draw_block(
         self,
         painter: QPainter,
@@ -4571,6 +4664,9 @@ class TeleprompterWindow(GpuOverlayWindow):
         word_progress: float,
         now_ms: float,
     ) -> None:
+        if self._retro_mode:
+            self._draw_retro_block(painter, entry)
+            return
         block = entry.block
         motion_density = _clamp(self._base_font_size / 34.0, 0.85, 2.2)
         per_glyph_exit = exit_progress > 0.0 and LyricMotionEngine.is_per_glyph_exit(block.exit_style)
@@ -5553,7 +5649,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._entries = [e for e in self._entries if e.entry_id not in drop_ids]
 
         # Overall resource safety cap includes active + held + fading (never truncating held lines ahead of fading).
-        total_cap = min(40, limit + max_extra + max_fading)
+        total_cap = 1 if self._retro_mode else min(40, limit + max_extra + max_fading)
         if len(self._entries) > total_cap:
             excess = len(self._entries) - total_cap
             fading_now = [e for e in self._entries if e.fade_at_ms is not None and now_ms >= e.fade_at_ms]

@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.5'
-export const linuxVersion = '3.0.5'
+export const pcBetaVersion = '3.0.6'
+export const linuxVersion = '3.0.6'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,28 +45,39 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.5_amd64.deb', size: '38.8 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.5-1.x86_64.rpm', size: '155.5 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.5.tar.gz', size: '331.7 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.5-x86_64.AppImage', size: '46.6 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.5-wayland-x86_64.AppImage', size: '181.9 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.6_amd64.deb', size: '37.4 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.6-1.x86_64.rpm', size: '155.5 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.6.tar.gz', size: '329.8 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.6-x86_64.AppImage', size: '44.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.6-wayland-x86_64.AppImage', size: '181.9 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
   date: '2026-12-28',
-  title: '隔离式 OpenGL 硬件探测热修 · 全面加固老显卡零闪退（不覆盖 v2.1.1 正式通道）',
+  title: '家电级「复古极速模式」上线 + 200 KB 纯 C 32 位「强兼复古版」首发（不覆盖 v2.1.1 正式通道）',
   notes: [
-    'OpenGL 硬件加速探测全面隔离加固（v3.0.5）：移除启动期共享 OpenGL 上下文，改为独立短命子进程探测（--probe-gpu）并校验 8-bit 透明 FBO；老旧显卡、虚拟机或异常图形驱动绝不引发主程序闪退，自动无感回退纯 CPU 兼容模式。',
-    '同步对齐 Linux v3.0.5 跨平台统一核心，完整保留 v3.0.4 全显卡 OpenGL 2.0 硬件加速（自动 / 60 / 30 FPS 帧率上限）、全新「经典巴士 · 3D 纵深强化」与「围绕中心区域 3D 环绕」、16 层精细景深、三形态暂停缓隐/恢复浮现及跨平台单实例防多开。',
-    '与 Windows v2.1.1 稳定正式版并行发布，互不覆盖；完整包含 v3.0.3 切歌零重复渲染热修及严格播放器锁定、视频/浏览器 100% 屏蔽等全部能力。',
-    '这是一次实验性质的全新跨平台架构尝试，非常欢迎尝鲜体验：主界面顶部内置「💬 提交反馈」（自动附带脱敏排障日志）与可选「✦ 巴士乐友广场」社区插件，期待你的实机反馈与交流！',
+    '新增家电级「🕹️ 复古极速模式」（设置页一键开关 / `--retro` 启动参数，关闭无损恢复原画质与 GPU）：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 彻底休眠）、4 MB 极低内存上限、自动适配 480×320 极小屏，老旧核显与弱 CPU 桌面歌词单帧耗时直降 18.9×。',
+    '同步首发 200 KB 纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，位于本页下方专属卡片）：真 32 位 PE32（子系统 5.1），仅依赖 9 个 Windows 系统自带 DLL、实机私有内存仅 2.68 MiB，原生兼容 Windows 7 32 位、XP SP3、Wine 与 512 MB 带屏工控机！',
+    '完整保留 v3.0.5 隔离探测 OpenGL 2.0 硬件加速（老显卡零闪退）、全新「经典巴士 · 3D 纵深强化」与「围绕中心区域 3D 环绕」、16 层精细景深、三形态暂停缓隐/恢复浮现及跨平台单实例防多开。',
+    '与 Windows v2.1.1 稳定正式版并行发布、互不覆盖；欢迎尝鲜并通过主界面「💬 提交反馈」或「✦ 巴士乐友广场」晒出你的老机器点亮战绩！',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-28',
+    title: '家电级「复古极速模式」与显眼老硬件排障指引（专治 Intel GMA X3100 / ATI RV515 / 弱 CPU）',
+    notes: [
+      '新增家电级「🕹️ 复古极速模式（Retro Mode）」（设置页一键开关或命令行加 `--retro`，关闭即无损恢复原画质与 GPU）：强制零显存纯 2D 软绘、每句仅 1 帧瞬切（静止 0 FPS 休眠）、清空字形纹理缓存并将 QPixmapCache 限制在 4 MB、跳过封面取色与音频高潮轮询，支持 480×320 极小屏自动缩字，老机单帧渲染最高提速 18.9×。',
+      '全面强化 Linux 老硬件排障可见度：在软件设置页、首次欢迎引导、整合包说明与官网公告页均醒目展示老显卡/平铺 WM 一键复制命令（`--retro`、`picom --backend xrender -b`、`QT_XCB_GL_INTEGRATION=none`、`--probe-gpu`）与一键开启复古模式入口。',
+      '同版本配套推出 200 KB 纯 C99 原生 32 位 Windows「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，支持 32 位 Win7 / XP SP3 / Wine / 512 MB 老机），可于官网实验版页或 GitHub Release 下载。',
+      '完整保留 v3.0.5 全部稳定性修复（子进程隔离 GPU 探测防 GLX 闪退、剔除冲突宿主 Mesa/C++ 运行库、原生 Wayland 自包含 Qt6 与 5 种分发格式），全部 5 种 Linux 安装包与一键脚本同步升级至 v3.0.6。',
+    ],
+  },
+  {
+    version: '3.0.5',
     date: '2026-12-28',
     title: 'Linux 老显卡 / Arch 启动 GLX 防闪退热修（子进程隔离探测 + 清理冲突宿主库）',
     notes: [
@@ -371,8 +382,9 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.5.zip', size: '196.8 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.5_Setup.exe', size: '32.7 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.6.zip', size: '196.8 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.6_Setup.exe', size: '32.7 MB' },
+  legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '200 KB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

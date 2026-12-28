@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontDatabase, QImage, QLinearGradient, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QLinearGradient, QPainter, QPixmap, QPixmapCache
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from .config import ConfigManager, get_config_dir, normalize_player_and_mode_settings
@@ -79,6 +79,7 @@ from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION
 _COVER_CACHE_CAPACITY = 24
 _MAX_LOCAL_COVER_BYTES = 4 * 1024 * 1024
 _IDLE_TICK_MS = 80    # Low-CPU idle tick when paused or no overlays enabled
+_RETRO_IDLE_TICK_MS = 250
 _UI_SYNC_INTERVAL_SEC = 0.18
 _PLAYER_LIST_REFRESH_SEC = 2.0
 _EMPTY_PLAYBACK_GRACE_SEC = 1.5  # Grace window for transient MPRIS/GSMTC empty polls
@@ -551,6 +552,7 @@ class WuxianApplication(QObject):
         self._active_players: list[str] = []
         self._splayer_status_cache: dict[str, Any] = {}
         self._cover_cache: OrderedDict[str, bytes] = OrderedDict()
+        self._cover_cache_capacity = _COVER_CACHE_CAPACITY
         self._lyric_fetch_seq: int = 0
         self._cover_fetch_seq: int = 0
         self._writeback_done_keys: set[str] = set()
@@ -1539,7 +1541,7 @@ class WuxianApplication(QObject):
                     return
                 self._cover_cache[track.identity_key] = raw
                 self._cover_cache.move_to_end(track.identity_key)
-                while len(self._cover_cache) > _COVER_CACHE_CAPACITY:
+                while len(self._cover_cache) > self._cover_cache_capacity:
                     self._cover_cache.popitem(last=False)
                 if (
                     seq == self._cover_fetch_seq
@@ -1555,10 +1557,29 @@ class WuxianApplication(QObject):
     # Qt Main-Thread 60fps/30fps Frame Dispatch & UI Sync
     # ------------------------------------------------------------------
 
+    def _apply_render_cache_limits(self, retro_mode: bool) -> None:
+        # Cover workers insert under the same lock, including requests started before the switch.
+        with self._state_lock:
+            self._cover_cache_capacity = 2 if retro_mode else _COVER_CACHE_CAPACITY
+            while len(self._cover_cache) > self._cover_cache_capacity:
+                self._cover_cache.popitem(last=False)
+        QPixmapCache.setCacheLimit(4096 if retro_mode else 32768)
+
     def _sync_render_settings(self) -> None:
-        self.main_window.update_gpu_status(self.overlay_manager.gpu_status())
-        interval = self.overlay_manager.active_render_interval_ms()
-        if self._render_timer.interval() not in (_IDLE_TICK_MS, interval):
+        status = self.overlay_manager.gpu_status()
+        retro_mode = status["retro_mode"]
+        if getattr(self, "_retro_cache_mode", None) != retro_mode:
+            self._apply_render_cache_limits(retro_mode)
+            self._retro_cache_mode = retro_mode
+        self.main_window.update_gpu_status(status)
+        self._render_timer.setTimerType(
+            Qt.TimerType.CoarseTimer if status["retro_mode"] else Qt.TimerType.PreciseTimer
+        )
+        if self._render_timer.interval() in (_IDLE_TICK_MS, _RETRO_IDLE_TICK_MS):
+            interval = _RETRO_IDLE_TICK_MS if retro_mode else _IDLE_TICK_MS
+        else:
+            interval = self.overlay_manager.active_render_interval_ms()
+        if self._render_timer.interval() != interval:
             self._render_timer.setInterval(interval)
 
 
@@ -1579,6 +1600,7 @@ class WuxianApplication(QObject):
 
         snap_cfg = self._get_config_snapshot()
         general = snap_cfg.get("general", {}) or {}
+        retro_mode = bool(general.get("retro_mode", False))
         overlays_cfg = snap_cfg.get("overlays", {}) or {}
         lyrics_cfg = snap_cfg.get("lyrics", {}) or {}
 
@@ -1598,7 +1620,8 @@ class WuxianApplication(QObject):
         # Do not dispatch frames faster than the active overlay timers.
         desired_interval = (
             self.overlay_manager.active_render_interval_ms()
-            if has_active_playback and snapshot.is_playing and enabled_modes else _IDLE_TICK_MS
+            if has_active_playback and snapshot.is_playing and enabled_modes
+            else (_RETRO_IDLE_TICK_MS if retro_mode else _IDLE_TICK_MS)
         )
         if self._render_timer.interval() != desired_interval:
             self._render_timer.setInterval(desired_interval)
@@ -1607,6 +1630,7 @@ class WuxianApplication(QObject):
         tp_cfg = overlays_cfg.get("teleprompter", {}) or {}
         if (
             has_active_playback
+            and not retro_mode
             and snapshot.is_playing
             and not self._manual_output_paused
             and "teleprompter" in enabled_modes
@@ -1692,7 +1716,8 @@ class WuxianApplication(QObject):
 
         # Throttled MainWindow hero card & SPlayer status refresh
         now = time.monotonic()
-        if not switch_freezing and now - self._last_ui_sync_mono >= _UI_SYNC_INTERVAL_SEC:
+        ui_interval = 1.0 if retro_mode else _UI_SYNC_INTERVAL_SEC
+        if not switch_freezing and now - self._last_ui_sync_mono >= ui_interval:
             self._last_ui_sync_mono = now
             hero_frame = (
                 frames.get("teleprompter")
@@ -2232,7 +2257,8 @@ class WuxianApplication(QObject):
         self._last_random_track_key = track_key
 
         # Tier 2: Cover-Color Follow (overrides Random Per-Song color when cover art is present)
-        if bool(tp_cfg.get("cover_color_follow", False)) and cover_bytes:
+        if (not (snap.get("general") or {}).get("retro_mode")
+                and tp_cfg.get("cover_color_follow") and cover_bytes):
             cover_hex = extract_cover_lyric_color(cover_bytes)
             if cover_hex:
                 cover_pal = _palette_from_accent_hex(
@@ -2685,6 +2711,7 @@ class WuxianApplication(QObject):
             logger=self.logger,
             active_players_provider=self.active_players,
             render_backend=self.overlay_manager.gpu_status()["render_backend"],
+            retro_mode=bool(self.config.get("general", "retro_mode", default=False)),
             palette=self._active_palette,
             parent=self.main_window,
         )
@@ -2735,6 +2762,12 @@ class WuxianApplication(QObject):
         )
         dlg.shortcut_changed.connect(lambda _ok: self.main_window.refresh_system_integration_status())
         dlg.autostart_changed.connect(lambda _en: self.main_window.refresh_system_integration_status())
+
+        def sync_retro_mode(_enabled: bool) -> None:
+            self.main_window.sync_from_config()
+            self.on_settings_changed()
+
+        dlg.retro_mode_changed.connect(sync_retro_mode)
         dlg.exec()
         self.main_window.refresh_system_integration_status()
 
@@ -3032,6 +3065,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="允许同时运行多个实例（仅用于调试）",
     )
+    parser.add_argument(
+        "--retro", action="store_true", help="启动时启用复古极速模式，专为老旧 CPU/核显硬件优化",
+    )
     parser.add_argument("--probe-gpu", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
@@ -3073,12 +3109,16 @@ def main(argv: list[str] | None = None) -> int:
         if not args.allow_multiple and os.environ.get("WUXIAN_ALLOW_MULTI_INSTANCE") != "1":
             guard = SingleInstanceGuard(config_dir=get_config_dir(), parent=qt_app)
             if not guard.acquire_or_notify(
-                payload={"action": "activate", "minimized": bool(args.minimized), "demo": bool(args.demo)}
+                payload={"action": "activate", "minimized": bool(args.minimized), "demo": bool(args.demo), "retro": args.retro}
             ):
                 logger.info("Single-instance check declined this launch. Exiting before starting desktop services.")
                 return 0
 
+        config = ConfigManager()
+        if args.retro:
+            config.set("general", "retro_mode", True)
         controller = WuxianApplication(
+            config=config,
             logger=logger,
             demo_mode=bool(args.demo),
             start_minimized=bool(args.minimized),
@@ -3088,6 +3128,10 @@ def main(argv: list[str] | None = None) -> int:
         qt_app.aboutToQuit.connect(controller.shutdown)
         if guard is not None:
             def _activate(payload: dict[str, Any]) -> None:
+                if payload.get("retro") and not controller.config.get("general", "retro_mode"):
+                    controller.config.set("general", "retro_mode", True)
+                    controller.main_window.sync_from_config()
+                    controller.on_settings_changed()
                 if not payload.get("minimized", False):
                     controller.main_window.show_and_raise()
 

@@ -23,7 +23,7 @@ except (ImportError, OSError):
     QOpenGLWidget = QWidget  # Keep the CPU windows importable on minimal Qt installations.
 
 GPU_MODES = ("auto", "gpu", "cpu")
-MAX_RENDER_FPS_OPTIONS = (0, 60, 30)
+MAX_RENDER_FPS_OPTIONS = (0, 60, 30, 20)
 _HEADLESS = ("offscreen", "minimal", "minimalegl")
 _SOFTWARE_RENDERERS = (
     "llvmpipe", "softpipe", "swrast", "swiftshader", "gdi generic",
@@ -243,7 +243,10 @@ def probe_gpu_capabilities(*, force_refresh: bool = False, qpa_override: str | N
 
 def should_enable_gpu_overlay(
     gpu_mode: str, caps: GpuCapabilities | None = None, *, x11_compositor_active: bool | None = None,
+    retro_mode: bool = False,
 ) -> tuple[bool, str]:
+    if retro_mode:
+        return False, "复古极速模式已启用纯 2D 零显存渲染"
     if gpu_mode == "cpu":
         return False, "已选择纯 CPU 兼容模式"
     if _runtime_error:
@@ -263,7 +266,24 @@ def should_enable_gpu_overlay(
     return True, "GPU 硬件加速已启用（OpenGL 2 画笔）"
 
 
-def resolve_render_interval_ms(max_render_fps: int, *, screen_hz: float = 60.0) -> int:
+def is_vintage_hardware_renderer(vendor: str, renderer: str) -> bool:
+    """UI recommendation only. Never select a graphics backend by vendor."""
+    description = f"{vendor or ''} {renderer or ''}".casefold()
+    return any(token in description for token in (
+        "gma", "x3100", "945g", "965g", "gm965", "ironlake", "pineview", "poulsbo",
+        "rv515", "rv530", "r300", "r400", "r500", "r200", "r100",
+        "geforce 6", "geforce 7", "geforce 8", "geforce 9", "nv3", "nv4",
+        *_SOFTWARE_RENDERERS,
+    ))
+
+
+def resolve_render_interval_ms(
+    max_render_fps: int, *, screen_hz: float = 60.0, retro_mode: bool = False,
+) -> int:
+    if retro_mode:
+        return 120
+    if max_render_fps == 20:
+        return 50
     if max_render_fps == 30:
         return 33
     if max_render_fps == 60:
@@ -365,6 +385,7 @@ class GpuOverlayWindow(QWidget):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._gl_canvas: GpuOverlayCanvas | None = None
+        self._retro_mode = False
         self._max_render_fps = 0
         self._defer_failure.connect(self._finish_gl_failure, Qt.ConnectionType.QueuedConnection)
 
@@ -378,7 +399,7 @@ class GpuOverlayWindow(QWidget):
 
     def set_gpu_acceleration(self, enabled: bool) -> bool:
         global _overlay_format_applied
-        enabled = enabled and not get_gpu_runtime_error()
+        enabled = enabled and not self._retro_mode and not get_gpu_runtime_error()
         if enabled == (self._gl_canvas is not None):
             return enabled
         if enabled:
@@ -406,6 +427,20 @@ class GpuOverlayWindow(QWidget):
                 canvas.deleteLater()
         super().update()
         return self._gl_canvas is not None and not get_gpu_runtime_error()
+
+    def set_retro_mode(self, enabled: bool) -> None:
+        if self._retro_mode == enabled:
+            return
+        self._retro_mode = enabled
+        if enabled:
+            self.set_gpu_acceleration(False)
+            self._anim_timer.stop()
+        timer_type = Qt.TimerType.CoarseTimer if enabled else Qt.TimerType.PreciseTimer
+        self._anim_timer.setTimerType(timer_type)
+        self._sync_anim_timer_interval()
+        if self.isVisible():
+            self.update()
+
 
     def set_max_render_fps(self, max_fps: int) -> None:
         self._max_render_fps = max_fps

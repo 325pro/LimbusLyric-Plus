@@ -83,11 +83,76 @@ def _default_wm_config_hint(de: str) -> str:
     )
 
 
+_RETRO_COMMANDS = (
+    ("老 CPU 或核显卡顿，开启复古极速模式", "./WuxianLyric-*.AppImage --retro"),
+    ("X11 / i3wm 黑底，未运行合成器时启动 XRender", "picom --backend xrender -b"),
+    ("X11 出现 GLX 报错或花屏，改用 CPU", "QT_XCB_GL_INTEGRATION=none ./WuxianLyric-*.AppImage"),
+    ("X11 尝试 EGL 硬件加速", "QT_XCB_GL_INTEGRATION=xcb_egl ./WuxianLyric-*.AppImage"),
+    ("检查 OpenGL 2.0 与透明通道", "./WuxianLyric-*.AppImage --probe-gpu"),
+    ("Ubuntu 等系统缺少 libfuse2", "APPIMAGE_EXTRACT_AND_RUN=1 ./WuxianLyric-*.AppImage"),
+)
+
+
+class RetroHelpCard(QFrame):
+    """Shared Linux troubleshooting instructions for settings and first run."""
+
+    def __init__(self, *, welcome: bool = False) -> None:
+        super().__init__()
+        self.setObjectName("HighlightCard")
+        self.setProperty("highlight", True)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+        title = QLabel(
+            "🕹️ 老电脑 / 复古显卡（GMA X3100 / RV515 / 低配双核）极速优化"
+            if welcome else "🕹️ Linux 老硬件急救 · 卡顿、黑底与 GLX 报错"
+        )
+        title.setWordWrap(True)
+        title.setProperty("subheading", True)
+        layout.addWidget(title)
+        if welcome:
+            self.enable_btn = QPushButton("🕹️ 一键开启复古极速模式")
+            self.enable_btn.setProperty("primary", True)
+            layout.addWidget(self.enable_btn)
+        intro = QLabel(
+            "零显存纯 2D 直绘、瞬切免动画、4 MB 低内存上限，关闭后无损恢复原画质。X11 黑底可用 XRender 合成。"
+            if welcome else "勾选上方复古极速模式，或退出应用后在 AppImage 所在目录按需执行一条命令。"
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        for label, command in _RETRO_COMMANDS[:3] if welcome else _RETRO_COMMANDS:
+            tip = QLabel(label)
+            tip.setProperty("muted", True)
+            tip.setWordWrap(True)
+            layout.addWidget(tip)
+            code = QLabel(command)
+            code.setTextFormat(Qt.TextFormat.PlainText)
+            code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            code.setWordWrap(True)
+            layout.addWidget(code)
+        self.copy_btn = QPushButton("复制老硬件排障命令")
+        self.copy_btn.setProperty("tonal", True)
+        self.copy_btn.clicked.connect(self._copy_commands)
+        layout.addWidget(self.copy_btn)
+        self._reset = QTimer(self)
+        self._reset.setSingleShot(True)
+        self._reset.timeout.connect(lambda: self.copy_btn.setText("复制老硬件排障命令"))
+
+    def _copy_commands(self) -> None:
+        # Keep mutually exclusive launch options inert if pasted into a terminal together.
+        text = "# 按需选择一条，去掉行首的 # 再执行。目录中有多个版本时请替换为实际文件名。\n"
+        text += "\n\n".join(f"# {label}\n# {command}" for label, command in _RETRO_COMMANDS)
+        QGuiApplication.clipboard().setText(text)
+        self.copy_btn.setText("✓ 已复制，按需选择一条命令")
+        self._reset.start(2200)
+
+
+
 class LinuxWelcomeDialog(QDialog):
     """Lazy Linux zero-terminal first-run setup assistant."""
 
     shortcut_changed = Signal(bool)
     autostart_changed = Signal(bool)
+    retro_mode_changed = Signal(bool)
 
     def __init__(
         self,
@@ -222,6 +287,15 @@ class LinuxWelcomeDialog(QDialog):
 
         body_lay.addWidget(env_card)
 
+        self._retro_card = RetroHelpCard(welcome=True)
+        self._retro_mode_btn = self._retro_card.enable_btn
+        self._retro_mode_btn.clicked.connect(self._enable_retro_mode)
+        if self._config is None:
+            self._retro_mode_btn.setEnabled(False)
+        elif self._config.get("general", "retro_mode", default=False):
+            self._show_retro_enabled()
+        body_lay.addWidget(self._retro_card)
+
         # X11 tiling WM (i3wm / bspwm / awesome / dwm...) status & picom helper card (dynamically shown)
         self._tiling_card = self._build_tiling_wm_card()
         self._tiling_card.setVisible(False)
@@ -324,6 +398,17 @@ class LinuxWelcomeDialog(QDialog):
 
         grid.addWidget(tile, row, col)
         return val, badge
+
+    def _show_retro_enabled(self) -> None:
+        self._retro_mode_btn.setText("✓ 复古极速模式已开启，可在设置页关闭")
+        self._retro_mode_btn.setEnabled(False)
+
+    def _enable_retro_mode(self) -> None:
+        if self._config is None:
+            return
+        self._config.set("general", "retro_mode", True, save=True)
+        self._show_retro_enabled()
+        self.retro_mode_changed.emit(True)
 
     def _build_tiling_wm_card(self) -> QFrame:
         card = QFrame()

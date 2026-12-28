@@ -86,6 +86,7 @@ from .art_dialogs import (
 )
 from .dialogs import load_registered_custom_fonts
 from .display_area_widget import DisplayAreaCard, FocusCenterPanel
+from .linux_welcome import RetroHelpCard
 from .theme import (
     DEFAULT_CUSTOM_COLORS,
     build_app_stylesheet,
@@ -3132,6 +3133,7 @@ class MainWindow(QMainWindow):
         self._max_render_fps_combo.addItem("自动匹配屏幕刷新率", 0)
         self._max_render_fps_combo.addItem("标准流畅（60 FPS）", 60)
         self._max_render_fps_combo.addItem("低配节能（30 FPS）", 30)
+        self._max_render_fps_combo.addItem("极限节能（20 FPS）", 20)
         for label, combo, key in (
             ("渲染加速", self._gpu_mode_combo, "gpu_acceleration"),
             ("动画帧率上限", self._max_render_fps_combo, "max_render_fps"),
@@ -3151,6 +3153,35 @@ class MainWindow(QMainWindow):
         self._gpu_status_detail.setWordWrap(True)
         self._gpu_status_detail.setProperty("muted", True)
         sy_lay.addWidget(self._gpu_status_detail)
+
+        self._retro_recommended = False
+        self._retro_banner = QFrame()
+        self._retro_banner.setObjectName("HighlightCard")
+        self._retro_banner.setProperty("highlight", True)
+        banner_layout = QHBoxLayout(self._retro_banner)
+        self._retro_hint = QLabel()
+        self._retro_hint.setWordWrap(True)
+        banner_layout.addWidget(self._retro_hint, 1)
+        self._retro_enable_btn = QPushButton("⚡ 一键开启复古极速模式")
+        self._retro_enable_btn.setProperty("primary", True)
+        banner_layout.addWidget(self._retro_enable_btn)
+        self._retro_banner.hide()
+        sy_lay.addWidget(self._retro_banner)
+
+        self._retro_mode_cb = QCheckBox("🕹️ 复古极速模式（老旧 CPU / GMA X3100 / RV515 / 家电级极限节能）")
+        self._retro_mode_cb.setProperty("subheading", True)
+        self._retro_mode_cb.toggled.connect(self._on_retro_toggled)
+        self._retro_enable_btn.clicked.connect(lambda: self._retro_mode_cb.setChecked(True))
+        sy_lay.addWidget(self._retro_mode_cb)
+        retro_detail = QLabel(
+            "零显存纯 2D 直绘 · 瞬切免动画 · Qt 图片缓存上限 4 MB · 适配小屏与老旧设备。"
+            "关闭后无损恢复原画质与 GPU 加速设置。"
+        )
+        retro_detail.setWordWrap(True)
+        sy_lay.addWidget(retro_detail)
+        if is_linux:
+            self._retro_help_card = RetroHelpCard()
+            sy_lay.addWidget(self._retro_help_card)
 
         lay.addWidget(sys_card)
 
@@ -3711,6 +3742,7 @@ QPushButton#WarmFeedbackButton:pressed {
             self._screenshot_hide_cb.setChecked(bool(general.get("screenshot_auto_hide", True)))
             _set_combo_by_data(self._gpu_mode_combo, general.get("gpu_acceleration", "auto"))
             _set_combo_by_data(self._max_render_fps_combo, general.get("max_render_fps", 0))
+            self._retro_mode_cb.setChecked(bool(general.get("retro_mode", False)))
             self._close_to_tray_cb.setChecked(bool(general.get("close_to_tray", True)))
             self._start_min_cb.setChecked(bool(general.get("start_minimized", False)))
             self._panel_topmost_cb.setChecked(bool(general.get("panel_topmost", False)))
@@ -4113,10 +4145,26 @@ QPushButton#WarmFeedbackButton:pressed {
         now_txt = f"正在播放：{title} - {artist}" if title else "SPlayer 已在线（待机）"
         self._splayer_detail_lbl.setText(f"{now_txt} · 状态：{state} · 词轴：{wbw} · Revision #{rev}")
 
+    def _on_retro_toggled(self, enabled: bool) -> None:
+        self._gpu_mode_combo.setEnabled(not enabled)
+        self._max_render_fps_combo.setEnabled(not enabled)
+        self._retro_banner.setVisible(self._retro_recommended and not enabled)
+        self._set_cfg_and_emit("general", "retro_mode", enabled)
+
     def update_gpu_status(self, status: dict[str, Any]) -> None:
         enabled = bool(status.get("enabled"))
         fallback = bool(status.get("fallback_reason"))
+        vintage = bool(status.get("is_vintage_gpu"))
+        self._retro_recommended = vintage or (fallback and status.get("mode") != "cpu")
+        self._retro_hint.setText(
+            "检测到老款显卡或软件渲染器，建议开启复古极速模式。"
+            if vintage else "显卡加速不可用。开启复古极速模式可减轻 CPU 负担。"
+        )
+        retro = self._retro_mode_cb.isChecked() or bool(status.get("retro_mode"))
+        self._retro_banner.setVisible(self._retro_recommended and not retro)
         badge = "GPU · OpenGL" if enabled else ("CPU · 自动回退" if fallback else "CPU · 兼容模式")
+        if retro:
+            badge = "CPU · 复古极简"
         if self._gpu_status_badge.text() != badge:
             _set_status_badge(self._gpu_status_badge, badge, "warn" if fallback else "ok")
         renderer = str(status.get("renderer") or "")
