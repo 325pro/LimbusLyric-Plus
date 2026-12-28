@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Lightweight zero-dependency feedback collector + visual admin dashboard + live download stats for LimbusLyric."""
+import argparse
 import base64
 import hashlib
 import html
@@ -12,25 +13,35 @@ import threading
 import time
 import urllib.request
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 DATA_DIR = Path("/opt/1panel/www/sites/aiwuxian.cc/feedback_data")
-DATA_DIR.mkdir(parents=True, exist_ok=True)
 STORE_FILE = DATA_DIR / "feedback.jsonl"
 LOGS_DIR = DATA_DIR / "logs"
 STATS_FILE = DATA_DIR / "download_stats.json"
 TOKEN_FILE = DATA_DIR / "admin_token.txt"
 ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
-GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/WuxianLyric/releases"
+GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/WuxianLyric/releases?per_page=100"
+PLATFORMS = ("android", "pc", "linux")
+DL_ROOTS = (Path("/opt/1panel/www/sites/aiwuxian.cc/app"), Path("/www/sites/aiwuxian.cc/app"),
+            Path("/opt/1panel/www/sites/aiwuxian.cc/index/app"))
 DL_LOG_RE = re.compile(
     r'^\s*(?P<ip>\S+)\s+[^"]*?(?:\[(?P<stamp>[^\]"]*)\]\s+)?'
     r'"GET\s+(?P<path>/app/[^\s?"]+\.(?P<ext>apk|exe|zip|appimage|tar\.gz|tgz|deb|rpm))(?=[?\s"])[^"]*"\s+'
-    r'(?P<status>200|206)\s+(?P<size>\d+)(?=\s|$)', re.IGNORECASE)
-DL_DEDUP_SECONDS = 1800
-DL_RETENTION_SECONDS = 7200
+    r'(?P<status>200|206)\s+(?P<size>[0-9]{1,20})(?=\s|$)'
+    r'(?:\s+"[^"]*"\s+"(?P<ua>[^"]*)")?', re.IGNORECASE)
+DL_BAD_UA = re.compile(
+    r"wuxianreleasesync/|bot|spider|crawl|scrap|slurp|archiver|indexer|scanner|monitor|uptime|"
+    r"headless|lighthouse|pagespeed|preview|python-requests|python-urllib|aiohttp|httpx|"
+    r"go-http-client|axios|node-fetch|libwww-perl|zgrab|censys|shodan|nuclei|nikto|"
+    r"httrack|masscan|urlscan|archive\.org|mirroring|securityscan|puppeteer|playwright", re.I)
+DL_FRAGMENT_SECONDS = 1800
+DL_DEDUP_SECONDS = 21600
+DL_RETENTION_SECONDS = 86400
 
 # Storage & anti-flood hard caps (prevents disk or memory exhaustion)
 MAX_FEEDBACK_ITEMS = 500
@@ -42,10 +53,17 @@ MAX_STORE_BYTES = 2 * 1024 * 1024  # 2 MB hard cap
 RATE_LIMIT_PER_HOUR = 6
 DUP_WINDOW_SECONDS = 600
 
-if not TOKEN_FILE.exists():
-    TOKEN_FILE.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
-    os.chmod(TOKEN_FILE, 0o600)
-ADMIN_TOKEN = TOKEN_FILE.read_text(encoding="utf-8").strip()
+
+def _init_storage():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not TOKEN_FILE.exists():
+        TOKEN_FILE.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
+        os.chmod(TOKEN_FILE, 0o600)
+    return TOKEN_FILE.read_text(encoding="utf-8").strip()
+
+
+# CLI operations never initialize the feedback store or create an admin token.
+ADMIN_TOKEN = _init_storage() if __name__ != "__main__" else None
 
 LOCK = threading.Lock()
 RATE_WINDOW = {}   # ip -> [timestamps]
@@ -55,8 +73,7 @@ STATS_CACHE = {"at": 0.0, "payload": None}
 # Only scheduling is process-local. Download counts always come from download_stats.json.
 GH_CACHE = {"next_at": 0.0, "refreshing": False}
 _STATS_COUNTERS = ("log_inode", "log_offset", "site_android", "site_pc", "site_linux",
-                   "gh_archived_android", "gh_archived_pc", "gh_archived_linux",
-                   "max_android", "max_pc", "max_linux")
+                   "gh_counted_android", "gh_counted_pc", "gh_counted_linux")
 
 
 def _client_ip(headers, fallback):
@@ -86,30 +103,87 @@ def _rate_and_dup_check(ip: str, content: str):
         return True, ""
 
 
+def _new_stats():
+    return {
+        **dict.fromkeys(_STATS_COUNTERS, 0),
+        "gh_raw_assets": {}, "recent_dl": {}, "recent_bytes": {}, "recent_paths": {}, "sweep_ips": {},
+    }
+
+
 def _load_stats():
     try:
         st = json.loads(STATS_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        st = {}
-    # Never overwrite an unreadable ledger with zeroes.
-    if not isinstance(st, dict) or not isinstance(st.get("gh_assets", {}), dict):
+        return _new_stats()
+    if not isinstance(st, dict):
         raise ValueError("Invalid download statistics")
+    # A legacy snapshot already includes the observed asset counts. Carry them
+    # forward once as both credits and baselines, without the old max_* floor.
+    if "gh_raw_assets" not in st:
+        old = st.pop("gh_assets", {})
+        if not isinstance(old, dict):
+            raise ValueError("Invalid historical GitHub assets")
+        st["gh_raw_assets"] = {}
+        for platform in PLATFORMS:
+            st["gh_counted_" + platform] = max(0, int(st.pop("gh_archived_" + platform, 0)))
+            st.pop("max_" + platform, None)
+        for key, item in old.items():
+            if not isinstance(item, dict) or item.get("platform") not in PLATFORMS:
+                raise ValueError("Invalid historical GitHub asset")
+            count = max(0, int(item["count"]))
+            st["gh_raw_assets"][key] = count
+            st["gh_counted_" + item["platform"]] += count
+        st["recent_dl"] = {}  # Old keys contained paths rather than platforms.
+    if not isinstance(st["gh_raw_assets"], dict):
+        raise ValueError("Invalid GitHub baselines")
     for key in _STATS_COUNTERS:
         st[key] = max(0, int(st.get(key, 0)))
-    st.setdefault("gh_assets", {})
-    if not isinstance(st.get("recent_dl"), dict):
-        st["recent_dl"] = {}
+    for key in ("recent_dl", "recent_bytes", "recent_paths", "sweep_ips"):
+        if not isinstance(st.get(key), dict):
+            st[key] = {}
     return st
 
 
+@contextmanager
+def _ledger_lock():
+    # The CLI and running HTTP service have separate threading.Lock objects.
+    # On the Linux server, lock the stable directory inode across os.replace.
+    if os.name != "posix":
+        yield
+        return
+    import fcntl
+    fd = os.open(STATS_FILE.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _save_stats(st):
-    tmp = STATS_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, STATS_FILE)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATS_FILE.parent,
+                                         prefix=".download_stats-", delete=False) as out:
+            tmp = out.name
+            json.dump(st, out, ensure_ascii=False, indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, STATS_FILE)
+        tmp = None
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
 
 
 def _classify_download_platform(name_or_path: str):
     name = name_or_path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if (not name.startswith(("wuxianlyric", "limbuslyric")) or "community" in name
+            or name.endswith((".sha256", ".sig", ".asc", ".txt", ".json", ".blockmap"))):
+        return None
     if name.endswith(".apk"):
         return "android"
     if name.endswith((".appimage", ".tar.gz", ".tgz", ".deb", ".rpm")) or (
@@ -120,57 +194,166 @@ def _classify_download_platform(name_or_path: str):
     return None
 
 
-def _refresh_site_downloads(st):
-    """Advance the log cursor in the same snapshot as the GitHub counters."""
-    recent = st.setdefault("recent_dl", {})
-    advanced = False
-    if ACCESS_LOG.is_file():
+def _allowed_download_ua(ua, platform):
+    ua = (ua or "").strip().lower()
+    if not ua or ua == "-" or DL_BAD_UA.search(ua):
+        return False
+    if "okhttp/" in ua and platform != "android":
+        return False
+    if ("curl/" in ua or "wget/" in ua) and platform != "linux":
+        return False
+    return True
+
+
+def _minimum_download_bytes(path):
+    # Only look up the exact public asset, never walk the filesystem or follow
+    # a URL outside the configured web root.
+    for root in DL_ROOTS:
         try:
-            stat = ACCESS_LOG.stat()
-            inode, size = int(stat.st_ino), int(stat.st_size)
-            offset = st["log_offset"]
-            if inode != st["log_inode"] or size < offset:
-                offset = 0
-            if size > offset:
-                with ACCESS_LOG.open("rb") as f:
-                    f.seek(offset)
-                    chunk = f.read()
-                    new_offset = f.tell()
-                for line in chunk.decode("utf-8", errors="ignore").splitlines():
-                    if "WuxianReleaseSync/" in line:
-                        continue
-                    m = DL_LOG_RE.search(line)
-                    if not m or int(m["size"]) < 1_000_000:
-                        continue
-                    platform = _classify_download_platform(m["path"])
-                    if platform is None:
-                        continue
-                    try:
-                        ts = datetime.strptime(m["stamp"] or "", "%d/%b/%Y:%H:%M:%S %z").timestamp()
-                    except (ValueError, OverflowError, OSError):
-                        ts = time.time()
-                    key = f'{m["ip"]}|{m["path"]}'
-                    last = recent.get(key)
-                    # Each qualifying fragment extends the same download session.
-                    if isinstance(last, (int, float)) and abs(ts - last) <= DL_DEDUP_SECONDS:
-                        recent[key] = max(last, ts)
-                        continue
-                    recent[key] = ts
-                    st["site_" + platform] += 1
-                st["log_inode"] = inode
-                st["log_offset"] = new_offset
-                advanced = True
-        except OSError:
-            pass
-    # Prune after replay so historical fragments in the same batch still coalesce.
-    now = time.time()
-    st["recent_dl"] = {key: ts for key, ts in recent.items()
-                       if isinstance(ts, (int, float)) and 0 <= now - ts <= DL_RETENTION_SECONDS}
-    return advanced or len(st["recent_dl"]) != len(recent)
+            file = (root / path[len("/app/"):]).resolve()
+            file.relative_to(root.resolve())
+            if file.is_file():
+                size = file.stat().st_size
+                if size > 0:
+                    return (size * 4 + 4) // 5
+        except (OSError, ValueError, RuntimeError):
+            continue
+    name = path.rsplit("/", 1)[-1].lower()
+    if name.endswith(".exe") and "legacy_win32" in name:
+        return 150_000
+    return 5_000_000 if name.endswith(".apk") else 10_000_000
+
+
+def _site_hit(st, m, sizes):
+    path = unquote(m["path"])
+    if ("\\" in path or "\x00" in path or any(p in ("", ".", "..") for p in path[1:].split("/"))):
+        return "non_package"
+    platform = _classify_download_platform(path)
+    if not platform:
+        return "non_package"
+    if not _allowed_download_ua(m["ua"], platform):
+        return "ua"
+    if path not in sizes:
+        sizes[path] = _minimum_download_bytes(path)
+    try:
+        ts = datetime.strptime(m["stamp"] or "", "%d/%b/%Y:%H:%M:%S %z").timestamp()
+    except (ValueError, OverflowError, OSError):
+        return "invalid_time"
+
+    ip = m["ip"]
+    size = int(m["size"])
+    if m["status"] == "206":
+        # Anchor the window at the first fragment, even across log refreshes.
+        key = f"{ip}|{path}"
+        fragments = st.setdefault("recent_bytes", {})
+        start, previous = fragments.get(key, (ts, 0))
+        if abs(ts - start) > DL_FRAGMENT_SECONDS:
+            start, previous = ts, 0
+        size += previous
+        fragments[key] = [start, size]
+    if size < sizes[path]:
+        return "size"
+
+    blocked = st["sweep_ips"].get(ip)
+    if blocked is not None:
+        if ts < blocked + DL_RETENTION_SECONDS:
+            return "sweep"
+        del st["sweep_ips"][ip]
+    # Inspect distinct URLs BEFORE platform dedup so three Linux variants
+    # still identify a sweep. Ignore query strings, including cache busters.
+    paths = {p: t for p, t in st["recent_paths"].get(ip, {}).items()
+             if abs(ts - t) <= DL_DEDUP_SECONDS}
+    paths[path] = max(ts, paths.get(path, ts))
+    if len(paths) >= 3:
+        st["sweep_ips"][ip] = max(paths.values())
+        st["recent_paths"].pop(ip, None)
+        return "sweep"
+    st["recent_paths"][ip] = paths
+    key = f"{ip}|{platform}"
+    last = st["recent_dl"].get(key)
+    st["recent_dl"][key] = max(last, ts) if last is not None else ts
+    if last is not None and abs(ts - last) <= DL_DEDUP_SECONDS:
+        return "dedup"
+    st["site_" + platform] += 1
+    return "accepted"
+
+
+def _refresh_site_downloads(st, audit=None):
+    """Replay from the ledger cursor. A full audit requires a readable log."""
+    for key in ("recent_dl", "recent_bytes", "recent_paths", "sweep_ips"):
+        st.setdefault(key, {})
+    dirty = False
+    try:
+        stream = ACCESS_LOG.open("rb")
+    except OSError:
+        if audit is not None:
+            raise
+        stream = None
+    if stream is not None:
+        with stream:
+            stat = os.fstat(stream.fileno())
+            offset = st["log_offset"] if stat.st_ino == st["log_inode"] else 0
+            stream.seek(offset if offset <= stat.st_size else 0)
+            sizes = {}
+            while stream.tell() < stat.st_size:
+                line = stream.readline()
+                if not line:
+                    break
+                m = DL_LOG_RE.match(line.decode("utf-8", errors="replace"))
+                if not m:
+                    continue
+                result = _site_hit(st, m, sizes)
+                if audit is not None:
+                    audit["raw"] += 1
+                    audit[result] += 1
+            cursor = (stat.st_ino, stream.tell())
+            dirty = cursor != (st["log_inode"], st["log_offset"])
+            st["log_inode"], st["log_offset"] = cursor
+
+    # Prune after replay so even an old log can be audited chronologically.
+    cutoff = time.time() - DL_RETENTION_SECONDS
+    for key in ("recent_dl", "sweep_ips"):
+        records = st[key]
+        st[key] = {k: t for k, t in records.items() if t >= cutoff}
+        dirty |= len(st[key]) != len(records)
+    fragments = st["recent_bytes"]
+    st["recent_bytes"] = {k: v for k, v in fragments.items() if v[0] >= cutoff}
+    dirty |= len(st["recent_bytes"]) != len(fragments)
+    for ip, paths in list(st["recent_paths"].items()):
+        if not paths or max(paths.values()) < cutoff:
+            del st["recent_paths"][ip]
+            dirty = True
+    return dirty
+
+
+def _active_releases(releases):
+    # Rank numeric versions within each channel, independently of API order.
+    latest = {}
+    for release in releases:
+        if release.get("draft"):
+            continue
+        tag = str(release.get("tag_name") or "").strip().lower()
+        match = re.fullmatch(r"(android-v|v)(\d+(?:\.\d+)+)(.*)", tag)
+        if not match:
+            continue
+        version = tuple(map(int, match[2].split(".")))
+        if match[1] == "android-v":
+            channel = "android"
+        elif version[0] == 3:
+            channel = "v3"
+        elif version[0] == 2 and not release.get("prerelease") and not re.search(
+                r"(alpha|beta|pre|preview|rc|dev|nightly)", match[3]):
+            channel = "v2"
+        else:
+            continue
+        rank = (version, not release.get("prerelease"), release.get("published_at") or "")
+        if channel not in latest or rank > latest[channel][0]:
+            latest[channel] = (rank, release)
+    return [entry[1] for entry in latest.values()]
 
 
 def _refresh_github_downloads():
-    """Fetch observations without LOCK. An empty successful response retires no assets."""
+    """Fetch active release observations outside the ledger lock."""
     req = urllib.request.Request(
         GITHUB_RELEASES_API,
         headers={"User-Agent": "LimbusLyric-Stats/1.0", "Accept": "application/vnd.github+json"},
@@ -180,72 +363,62 @@ def _refresh_github_downloads():
     if not isinstance(releases, list):
         raise ValueError("Invalid GitHub releases response")
     observations = {}
-    for release in releases:
+    for release in _active_releases(releases):
+        release_id = str(release.get("id") or release["tag_name"])
         for asset in release.get("assets") or []:
-            name = str(asset.get("name") or "")
-            platform = _classify_download_platform(name)
-            if platform is None or asset.get("id") is None:
+            platform = _classify_download_platform(str(asset.get("name") or ""))
+            if not platform:
                 continue
-            key = str(asset["id"])
+            key = str(asset.get("id") or "")
             if not key.isdecimal():
                 continue
-            count = max(0, int(asset.get("download_count") or 0))
-            if key not in observations or count > observations[key]["count"]:
-                observations[key] = {"platform": platform, "count": count}
+            count = max(0, int(asset["download_count"]))
+            observations[key] = {"platform": platform, "count": count, "release": release_id}
     return observations
 
 
-def _merge_download_stats(observations):
-    """Called under LOCK after network I/O. Publish only after an atomic commit."""
-    st = _load_stats()
-    dirty = _refresh_site_downloads(st)
-    assets = st["gh_assets"]
+def _credit_github(st, observations):
+    raw = st["gh_raw_assets"]
+    groups = {}
+    dirty = False
     for key, item in observations.items():
-        # A replacement has a new ID. Keep the old one, even when absent from GitHub.
-        if key not in assets:
-            assets[key] = item
-            dirty = True
+        key = str(key)
+        count = item["count"]
+        if key in raw and count <= raw[key]:
+            # A delayed response must not rewind a more recent baseline.
             continue
-        stored = assets[key]
-        if stored["platform"] == "pc" and item["platform"] == "linux":
-            # Older ledgers counted Linux ZIPs as Windows. Move their previous
-            # counts out of the Windows high-water mark exactly once.
-            st["max_pc"] = max(0, st["max_pc"] - stored["count"])
-            stored["platform"] = "linux"
-            dirty = True
-        if item["count"] > stored["count"]:
-            stored["count"] = item["count"]
-            dirty = True
+        delta = count - raw.get(key, 0)
+        raw[key] = count
+        dirty = True
+        if delta > 0:
+            release = item.get("release", item.get("release_id", ""))
+            groups.setdefault(release, []).append((item["platform"], delta))
 
-    ga = st["gh_archived_android"]
-    gp = st["gh_archived_pc"]
-    gl = st["gh_archived_linux"]
-    for item in assets.values():
-        if item["platform"] == "android":
-            ga += item["count"]
-        elif item["platform"] == "pc":
-            gp += item["count"]
-        elif item["platform"] == "linux":
-            gl += item["count"]
+    increases = [delta for group in groups.values() for _, delta in group]
+    common = min(increases) if len(groups) >= 2 and len(increases) >= 5 else 0
+    for group in groups.values():
+        # Overlapping sweeps share a floor. Never subtract the same noise twice.
+        floor = min(delta for _, delta in group) if len(group) >= 4 else common
+        for platform, delta in group:
+            st["gh_counted_" + platform] += delta - floor
+    return dirty
 
-    android_total = max(st["max_android"], st["site_android"] + ga)
-    pc_total = max(st["max_pc"], st["site_pc"] + gp)
-    linux_total = max(st["max_linux"], st["site_linux"] + gl)
-    if (dirty or android_total != st["max_android"] or pc_total != st["max_pc"]
-            or linux_total != st["max_linux"]):
-        st["max_android"] = android_total
-        st["max_pc"] = pc_total
-        st["max_linux"] = linux_total
-        _save_stats(st)
-    return {
-        "ok": True,
-        "total": android_total + pc_total + linux_total,
-        "android": android_total,
-        "pc": pc_total,
-        "linux": linux_total,
-        "site_total": st["site_android"] + st["site_pc"] + st["site_linux"],
-        "github_total": ga + gp + gl,
-    }
+
+def _stats_payload(st):
+    site = sum(st["site_" + p] for p in PLATFORMS)
+    github = sum(st["gh_counted_" + p] for p in PLATFORMS)
+    totals = {p: st["site_" + p] + st["gh_counted_" + p] for p in PLATFORMS}
+    return {"ok": True, "total": site + github, **totals, "site_total": site, "github_total": github}
+
+
+def _merge_download_stats(observations):
+    """Called under LOCK. No observation (including a failed poll) removes credits."""
+    with _ledger_lock():
+        st = _load_stats()
+        dirty = _refresh_site_downloads(st)
+        if _credit_github(st, observations or {}) or dirty:
+            _save_stats(st)
+        return _stats_payload(st)
 
 
 def _get_download_stats():
@@ -868,6 +1041,55 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"ok": False, "error": "not found"})
 
 
-if __name__ == "__main__":
+def _parse_gh_seed(value):
+    if not re.fullmatch(r"[0-9]+,[0-9]+,[0-9]+", value):
+        raise argparse.ArgumentTypeError("请按 android,pc,linux 顺序填写三个非负整数")
+    return tuple(map(int, value.split(",")))
+
+
+def _replay_log():
+    st = _new_stats()
+    audit = dict.fromkeys(("raw", "non_package", "ua", "size", "invalid_time",
+                           "dedup", "sweep", "accepted"), 0)
+    _refresh_site_downloads(st, audit)
+    return st, audit
+
+
+def _main():
+    global ADMIN_TOKEN
+    parser = argparse.ArgumentParser(description="无限歌词反馈服务与下载统计")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--audit-log", action="store_true", help="只读回放当前 access.log，输出过滤明细")
+    actions.add_argument("--recalibrate", action="store_true", help="重算站内下载并重设 GitHub 计数基线")
+    parser.add_argument("--gh-seed", type=_parse_gh_seed, metavar="ANDROID,PC,LINUX",
+                        help="校准时保留的 GitHub 下载量，默认 0,0,0")
+    args = parser.parse_args()
+    if args.gh_seed is not None and not args.recalibrate:
+        parser.error("--gh-seed 仅可与 --recalibrate 一起使用")
+    if args.audit_log or args.recalibrate:
+        try:
+            if args.audit_log:
+                st, audit = _replay_log()
+            else:
+                observations = _refresh_github_downloads()
+                if not observations:
+                    raise ValueError("未取得有效的 GitHub 安装包基线，取消校准")
+                STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with _ledger_lock():
+                    st, audit = _replay_log()
+                    st["gh_raw_assets"] = {key: item["count"] for key, item in observations.items()}
+                    for platform, seed in zip(PLATFORMS, args.gh_seed or (0, 0, 0)):
+                        st["gh_counted_" + platform] = seed
+                    _save_stats(st)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            parser.exit(1, f"下载统计操作失败，未覆盖账本。{exc}\n")
+        print(json.dumps({"log": audit, "stats": _stats_payload(st)}, ensure_ascii=False, indent=2))
+        return
+
+    ADMIN_TOKEN = _init_storage()
     srv = ThreadingHTTPServer(("127.0.0.1", 18910), Handler)
     srv.serve_forever()
+
+
+if __name__ == "__main__":
+    _main()
