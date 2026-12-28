@@ -28,6 +28,10 @@
 
 ## ✨ Visual Showcase
 
+### 🎬 Live Demo (3D Perspective Depth Orbital Zone + Dynamic Island + SPlayer-Next)
+
+https://github.com/user-attachments/assets/185c0154-f57a-4a75-bfe5-43f252a4c716
+
 <div align="center">
   <img src="docs/assets/modes-showcase.jpg" alt="WuxianLyric Three Overlay Modes: 3D Perspective Depth Lyrics, Dynamic Island, and Classic Desktop Bar" width="100%" />
 </div>
