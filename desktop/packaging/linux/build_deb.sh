@@ -133,7 +133,7 @@ Section: sound
 Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_KB}
-Maintainer: 325pro <https://github.com/325pro/LimbusLyric-Plus>
+Maintainer: 325pro <https://github.com/325pro/WuxianLyric>
 Homepage: https://aiwuxian.cc/app/
 Depends: libc6 (>= 2.35), libgl1, libegl1, libfontconfig1, libglib2.0-0, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0
 Recommends: libxcb-cursor0

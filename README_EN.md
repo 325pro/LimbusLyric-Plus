@@ -12,11 +12,11 @@
 > *"Built to give everyone a free, better listening experience."*
 
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.0.5%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.5%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)
-[![Android](https://img.shields.io/badge/Android-v1.7.1%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1)
-[![License](https://img.shields.io/github/license/325pro/LimbusLyric-Plus?style=flat-square&color=f4cf8e)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/325pro/LimbusLyric-Plus?style=flat-square&color=yellow)](https://github.com/325pro/LimbusLyric-Plus/stargazers)
+[![Linux](https://img.shields.io/badge/Linux-v3.0.5%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.5)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.5%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)
+[![Android](https://img.shields.io/badge/Android-v1.7.1%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
+[![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
 
 [简体中文](README.md) · **English**
 
@@ -27,6 +27,10 @@
 ---
 
 ## ✨ Visual Showcase
+
+### 🎬 Live Demo (3D Perspective Depth Orbital Zone + Dynamic Island + SPlayer-Next)
+
+https://github.com/user-attachments/assets/185c0154-f57a-4a75-bfe5-43f252a4c716
 
 <div align="center">
   <img src="docs/assets/modes-showcase.jpg" alt="WuxianLyric Three Overlay Modes: 3D Perspective Depth Lyrics, Dynamic Island, and Classic Desktop Bar" width="100%" />
@@ -40,9 +44,9 @@
 
 | Platform | Latest Release | Download | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Linux** | **v3.0.5** (Stable) | [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` & `.rpm` (no FUSE2 needed), Universal & self-contained native Wayland AppImages, Arch/CachyOS `PKGBUILD.source`, one-line installer |
-| **Windows** | **v2.1.1** (Stable)<br>**v3.0.5** (Optional Beta) | [GitHub Releases (v2.1.1)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)<br>[v3.0.5 Beta Portal](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle; Qt6/OpenGL v3.0.5 Beta installs side-by-side without overwriting v2.1.1 |
-| **Android** | **v1.7.1** (Native) | [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
+| **Linux** | **v3.0.5** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.5) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` & `.rpm` (no FUSE2 needed), Universal & self-contained native Wayland AppImages, Arch/CachyOS `PKGBUILD.source`, one-line installer |
+| **Windows** | **v2.1.1** (Stable)<br>**v3.0.5** (Optional Beta) | [GitHub Releases (v2.1.1)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>[v3.0.5 Beta Portal](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle; Qt6/OpenGL v3.0.5 Beta installs side-by-side without overwriting v2.1.1 |
+| **Android** | **v1.7.1** (Native) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
 
 ### ⚡ Linux One-Line Installer (SHA-256 Verified)
 

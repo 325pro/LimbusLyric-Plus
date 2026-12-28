@@ -366,7 +366,7 @@ jobs:
                       h.update(chunk)
               return h.hexdigest().lower()
 
-          base = f"https://github.com/325pro/LimbusLyric-Plus/releases/download/v{version}"
+          base = f"https://github.com/325pro/WuxianLyric/releases/download/v{version}"
           univ_sha, univ_size = file_sha256(univ), univ.stat().st_size
           wl_sha, wl_size = file_sha256(wl), wl.stat().st_size
           univ_url = f"{base}/{univ.name}"
@@ -382,7 +382,7 @@ jobs:
               "version": version,
               "name": f"无限歌词 WuxianLyric Linux v{version}",
               "html_url": "https://aiwuxian.cc/app/",
-              "github_url": f"https://github.com/325pro/LimbusLyric-Plus/releases/tag/v{version}",
+              "github_url": f"https://github.com/325pro/WuxianLyric/releases/tag/v{version}",
               "download_url": univ_url,
               "filename": univ.name,
               "sha256": univ_sha,

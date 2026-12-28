@@ -24254,7 +24254,7 @@ PROJECT_UPDATE_API_URL = 'https://aiwuxian.cc/app/pc_version.json'
 PROJECT_RELEASES_PAGE_URL = 'https://aiwuxian.cc/app/'
 PROJECT_FEEDBACK_PAGE_URL = 'https://aiwuxian.cc/app/#/feedback'
 PROJECT_FEEDBACK_API_URL = 'https://aiwuxian.cc/app/api/feedback'
-PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/LimbusLyric-Plus/releases/latest'
+PROJECT_GITHUB_API_URL = 'https://api.github.com/repos/325pro/WuxianLyric/releases/latest'
 
 
 def _release_announcement_prefs():
@@ -24971,7 +24971,7 @@ def _patch_project_updater(module_globals):
                 if edit is not None:
                     if field != url:
                         edit.setText(url)
-                    edit.setPlaceholderText(PROJECT_UPDATE_API_URL + '（也支持 GitHub Release：325pro/LimbusLyric-Plus）')
+                    edit.setPlaceholderText(PROJECT_UPDATE_API_URL + '（也支持 GitHub Release：325pro/WuxianLyric）')
             except Exception as exc:
                 log('更新接口初始化失败', exc=exc)
             return result

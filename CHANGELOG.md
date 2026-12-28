@@ -1,6 +1,6 @@
 # 更新日志 · Changelog
 
-本文档汇总 **无限歌词 WuxianLyric** 全平台（Linux 正式版 / Windows v3.x 可选实验版 / Windows v2.x 正式版 / Android 原生版）的核心版本演进记录。完整安装包与校验文件请前往 [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases) 或 [官方下载中心](https://aiwuxian.cc/app/)。
+本文档汇总 **无限歌词 WuxianLyric** 全平台（Linux 正式版 / Windows v3.x 可选实验版 / Windows v2.x 正式版 / Android 原生版）的核心版本演进记录。完整安装包与校验文件请前往 [GitHub Releases](https://github.com/325pro/WuxianLyric/releases) 或 [官方下载中心](https://aiwuxian.cc/app/)。
 
 ---
 

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Lightweight zero-dependency feedback collector + visual admin dashboard + live download stats for LimbusLyric."""
 import base64
 import hashlib
@@ -24,7 +24,7 @@ LOGS_DIR = DATA_DIR / "logs"
 STATS_FILE = DATA_DIR / "download_stats.json"
 TOKEN_FILE = DATA_DIR / "admin_token.txt"
 ACCESS_LOG = Path("/opt/1panel/www/sites/aiwuxian.cc/log/access.log")
-GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/LimbusLyric-Plus/releases"
+GITHUB_RELEASES_API = "https://api.github.com/repos/325pro/WuxianLyric/releases"
 DL_LOG_RE = re.compile(
     r'^\s*(?P<ip>\S+)\s+[^"]*?(?:\[(?P<stamp>[^\]"]*)\]\s+)?'
     r'"GET\s+(?P<path>/app/[^\s?"]+\.(?P<ext>apk|exe|zip|appimage|tar\.gz|tgz|deb|rpm))(?=[?\s"])[^"]*"\s+'
