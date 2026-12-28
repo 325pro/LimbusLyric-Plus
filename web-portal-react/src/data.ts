@@ -1,4 +1,4 @@
-export const repo = 'https://github.com/325pro/LimbusLyric-Plus'
+export const repo = 'https://github.com/325pro/WuxianLyric'
 export const allIssues = repo + '/issues'
 export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'

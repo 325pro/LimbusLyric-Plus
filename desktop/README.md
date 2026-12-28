@@ -4,7 +4,7 @@
 >
 > 🌐 官方发布页与下载：https://aiwuxian.cc/app/  
 > 💬 问题反馈直通车：https://aiwuxian.cc/app/#/feedback  
-> 📦 源码仓库：https://github.com/325pro/LimbusLyric-Plus  
+> 📦 源码仓库：https://github.com/325pro/WuxianLyric  
 > 📄 开源协议：GPL-3.0-or-later
 
 ---
@@ -58,7 +58,7 @@ desktop/
 
 适合 Fedora、Ubuntu、Debian、openSUSE、Arch 等几乎所有主流 x86_64 发行版，无需配置 Python 或手动装依赖：
 
-1. 前往 **[官方发布页](https://aiwuxian.cc/app/)** 或 **[GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/latest)** 下载 `WuxianLyric-3.0.0-x86_64.AppImage`。
+1. 前往 **[官方发布页](https://aiwuxian.cc/app/)** 或 **[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/latest)** 下载 `WuxianLyric-3.0.0-x86_64.AppImage`。
 2. 赋予执行权限并直接双击（或终端运行）：
    ```bash
    chmod +x WuxianLyric-3.0.0-x86_64.AppImage

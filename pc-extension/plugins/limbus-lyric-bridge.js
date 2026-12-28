@@ -1,11 +1,12 @@
 /**
- * @name LimbusLyric 巴士提词器直连
+ * @name 无限歌词 WuxianLyric 提词直连
  * @id limbus.lyric.bridge
- * @version 1.2.0
- * @description 与 LimbusLyric 巴士提词器联动：实时显示连接状态，并在切歌/换词时零延迟唤醒提词器同步逐字与双语歌词；歌词就绪时直接推送到提词器，导入歌曲选词后也能自动上屏。
- * @author LimbusLyric
+ * @version 1.2.1
+ * @description 与开源跨平台悬浮歌词「无限歌词 WuxianLyric（原巴士提词器）」联动：实时显示连接状态，切歌/换词零延迟推送逐字与双语歌词，导入歌曲选词自动上屏。
+ * @author 325pro (WuxianLyric)
+ * @homepage https://github.com/325pro/WuxianLyric
  * @apiLevel 2
- * @grant network ui
+ * @grant network control ui
  */
 
 "use strict";

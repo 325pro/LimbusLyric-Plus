@@ -1,4 +1,4 @@
-# Maintainer: 325pro <https://github.com/325pro/LimbusLyric-Plus>
+# Maintainer: 325pro <https://github.com/325pro/WuxianLyric>
 # Arch/CachyOS native Wayland: run makepkg -si -p PKGBUILD.source from this checkout
 # to compile against the current system PySide6, Qt6 and LayerShellQt.
 pkgname=wuxianlyric-bin
@@ -6,7 +6,7 @@ pkgver=3.0.5
 pkgrel=1
 pkgdesc="无限歌词 WuxianLyric — 跨平台三形态全屏艺术字 / 经典桌面歌词 / 灵动岛提词器 (AppImage)"
 arch=('x86_64')
-url="https://github.com/325pro/LimbusLyric-Plus"
+url="https://github.com/325pro/WuxianLyric"
 license=('GPL-3.0-or-later')
 depends=(
     'fuse2'
@@ -24,14 +24,14 @@ conflicts=('wuxianlyric' 'wuxianlyric-git')
 options=('!strip' '!debug')
 
 _appimage="WuxianLyric-v${pkgver}-x86_64.AppImage"
-source=("${_appimage}::https://github.com/325pro/LimbusLyric-Plus/releases/download/v${pkgver}/${_appimage}")
+source=("${_appimage}::https://github.com/325pro/WuxianLyric/releases/download/v${pkgver}/${_appimage}")
 noextract=("${_appimage}")
 
 # ==============================================================================
 # RELEASE CHECKLIST — MUST REPLACE 'SKIP' WITH REAL SHA-256 BEFORE AUR UPLOAD!
 #
 # 1. Download the official release checksum from GitHub Releases (or linux_version.json):
-#      curl -fsSLO "https://github.com/325pro/LimbusLyric-Plus/releases/download/v${pkgver}/${_appimage}.sha256"
+#      curl -fsSLO "https://github.com/325pro/WuxianLyric/releases/download/v${pkgver}/${_appimage}.sha256"
 # 2. Populate sha256sums with the verified 64-hex digest and regenerate .SRCINFO:
 #      REAL_SHA="$(awk '{print $1}' "${_appimage}.sha256")"
 #      sed -i "s/^sha256sums=('SKIP')$/sha256sums=('${REAL_SHA}')/" PKGBUILD

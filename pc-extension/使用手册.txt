@@ -8,7 +8,7 @@
 📢 官方公告 / 权限说明 / MC 公益服（QQ群 1092800713）：
                        https://aiwuxian.cc/app/notice.html
 🐛 问题与建议反馈：    https://aiwuxian.cc/app/#/feedback
-⭐ GitHub 开源仓库：   https://github.com/325pro/LimbusLyric-Plus
+⭐ GitHub 开源仓库：   https://github.com/325pro/WuxianLyric
 
 【界面与截屏设置】
 · 在窗口标题栏找到「界面」，打开「配色方案」，选择「八芒星 · 暗夜封面」。
@@ -124,7 +124,7 @@
 2. 【独立项目在线更新通道（v1.9.0）】
    - 内置「检查更新」已正式切换为本新项目官方 HTTPS 接口
      （https://aiwuxian.cc/app/pc_version.json，国内免代理直连 + SHA-256 校验，
-     亦兼容 GitHub Release：325pro/LimbusLyric-Plus）；旧配置自动无缝迁移。
+     亦兼容 GitHub Release：325pro/WuxianLyric）；旧配置自动无缝迁移。
 3. 【全新图标与默认立绘封面】
    - 全面换装新圆角立绘图标与默认柔和立绘控制面板背景；不覆盖已有自定义背景，
      也可随时在「界面背景」里更换自己的图片或一键恢复纯色。

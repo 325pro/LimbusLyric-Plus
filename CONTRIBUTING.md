@@ -6,12 +6,12 @@
 
 ## 1. 反馈 Bug 或提出建议
 
-- **🐛 提交 Bug**：请使用 [Bug 反馈模板](https://github.com/325pro/LimbusLyric-Plus/issues/new?template=bug_report.yml)，并尽量附上：
+- **🐛 提交 Bug**：请使用 [Bug 反馈模板](https://github.com/325pro/WuxianLyric/issues/new?template=bug_report.yml)，并尽量附上：
   - 操作系统与桌面环境（如 Windows 11 / Arch + Niri Wayland / Android 15 HyperOS）
   - 软件版本号与安装形态（`.deb` / `.rpm` / AppImage / `.exe` / `.apk`）
   - 当前活跃音乐播放器与复现步骤
   - 客户端内置「提交反馈」导出的脱敏日志（会自动过滤敏感目录与凭据）
-- **✨ 功能建议与桌搭分享**：欢迎在 [Feature Request](https://github.com/325pro/LimbusLyric-Plus/issues/new?template=feature_request.yml) 或 [GitHub Discussions](https://github.com/325pro/LimbusLyric-Plus/discussions) 中展开交流。
+- **✨ 功能建议与桌搭分享**：欢迎在 [Feature Request](https://github.com/325pro/WuxianLyric/issues/new?template=feature_request.yml) 或 [GitHub Discussions](https://github.com/325pro/WuxianLyric/discussions) 中展开交流。
 
 ---
 

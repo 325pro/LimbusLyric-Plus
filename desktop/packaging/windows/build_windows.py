@@ -283,7 +283,7 @@ def write_pc_version_manifest(
     """Generate a draft pc_version.json manifest using real built artifact sizes and SHA-256."""
     base = (
         release_base_url
-        or f"https://github.com/325pro/LimbusLyric-Plus/releases/download/v{version}"
+        or f"https://github.com/325pro/WuxianLyric/releases/download/v{version}"
     ).rstrip("/")
     primary_sha = compute_sha256(primary_artifact)
     primary_size = primary_artifact.stat().st_size
@@ -294,7 +294,7 @@ def write_pc_version_manifest(
         "version": version,
         "name": f"无限歌词 WuxianLyric PC v{version}",
         "html_url": "https://aiwuxian.cc/app/",
-        "github_url": f"https://github.com/325pro/LimbusLyric-Plus/releases/tag/v{version}",
+        "github_url": f"https://github.com/325pro/WuxianLyric/releases/tag/v{version}",
         "download_url": primary_url,
         "filename": primary_artifact.name,
         "sha256": primary_sha,

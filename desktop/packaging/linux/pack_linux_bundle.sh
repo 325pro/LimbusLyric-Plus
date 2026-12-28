@@ -820,7 +820,7 @@ cat > "${STAGE}/0-必看_Linux安装与使用说明.txt" <<EOF
 - v${VERSION} 是持续打磨中的跨平台实验重构版，欢迎在主界面点击「提交反馈」（自动附带今日脱敏日志）！
 - 也欢迎点击顶栏「✦ 巴士乐友广场」来社区逛逛、推歌交流！
 - 官网：https://aiwuxian.cc/app/
-- 开源仓库：https://github.com/325pro/LimbusLyric-Plus
+- 开源仓库：https://github.com/325pro/WuxianLyric
 EOF
 
 cat > "${STAGE}/更新说明.txt" <<EOF

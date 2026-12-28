@@ -225,6 +225,6 @@ Ubuntu 22.04+ 默认不再预装 FUSE 2，直接运行裸 `.AppImage` 可能静�
 无需折腾翻墙或找日志文件：
 1. 点击无限歌词主界面右上角暖色高亮按钮 **「💬 提交反馈」**；
 2. 弹窗会自动扫描发行版、会话类型（X11/Wayland）、QPA 与活跃播放器，并默认附带**今日脱敏排障日志**（支持发送前全文预览或取消勾选）；
-3. 写下遇到的问题提交，即可直达开发者反馈箱！也可通过 [官网直连反馈页](https://aiwuxian.cc/app/#/feedback) 或 [GitHub Issues](https://github.com/325pro/LimbusLyric-Plus/issues) 联系我们。
+3. 写下遇到的问题提交，即可直达开发者反馈箱！也可通过 [官网直连反馈页](https://aiwuxian.cc/app/#/feedback) 或 [GitHub Issues](https://github.com/325pro/WuxianLyric/issues) 联系我们。
 
 听歌之余，也欢迎逛逛软件内置插件或网页版 **[✦ 巴士乐友广场](https://aiwuxian.cc/app/#/community)**，分享你在听的好歌与 Linux 桌面截图！

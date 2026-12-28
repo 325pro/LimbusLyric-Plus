@@ -6,7 +6,7 @@ pkgver=3.0.5
 pkgrel=1
 pkgdesc="无限歌词 WuxianLyric — native Wayland / X11 desktop lyrics"
 arch=('x86_64' 'aarch64')
-url="https://github.com/325pro/LimbusLyric-Plus"
+url="https://github.com/325pro/WuxianLyric"
 license=('GPL-3.0-or-later')
 depends=('python' 'pyside6' 'qt6-base' 'qt6-wayland' 'layer-shell-qt' 'wayland'
          'python-requests' 'python-jeepney' 'hicolor-icon-theme')

@@ -11,11 +11,11 @@
 > *「为了让更多人有免费的，更好的体验」*
 
 [![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.0.5%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.5%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)
-[![Android](https://img.shields.io/badge/Android-v1.7.1%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1)
-[![License](https://img.shields.io/github/license/325pro/LimbusLyric-Plus?style=flat-square&color=f4cf8e)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/325pro/LimbusLyric-Plus?style=flat-square&color=yellow)](https://github.com/325pro/LimbusLyric-Plus/stargazers)
+[![Linux](https://img.shields.io/badge/Linux-v3.0.5%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.5)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.5%20Beta-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)
+[![Android](https://img.shields.io/badge/Android-v1.7.1%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
+[![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
 
 **简体中文** · [English](README_EN.md)
 
@@ -26,6 +26,10 @@
 ---
 
 ## ✨ 视觉预览
+
+### 🎬 实机演示（3D 纵深环绕避让 + 顶部灵动岛 + SPlayer-Next 直连）
+
+https://github.com/user-attachments/assets/185c0154-f57a-4a75-bfe5-43f252a4c716
 
 <div align="center">
   <img src="docs/assets/modes-showcase.jpg" alt="无限歌词三形态：3D 透视艺术提词 · 顶部灵动岛歌词 · 经典桌面歌词" width="100%" />
@@ -39,9 +43,9 @@
 
 | 平台 | 当前版本 | 推荐获取方式 | 亮点与说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | **v2.1.1**（正式版）<br>**v3.0.5**（可选实验版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v2.1.1)<br>实验重构版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**；v3.0.5 全新 Qt6/OpenGL 跨平台架构与 v2.1.1 并行安装、互不覆盖 |
-| **Linux** | **v3.0.5**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/v3.0.5) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、一行懒人命令、通用/自包含原生 Wayland AppImage、Arch `PKGBUILD.source` |
-| **Android** | **v1.7.1**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/LimbusLyric-Plus/releases/tag/android-v1.7.1) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
+| **Windows** | **v2.1.1**（正式版）<br>**v3.0.5**（可选实验版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>实验重构版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**；v3.0.5 全新 Qt6/OpenGL 跨平台架构与 v2.1.1 并行安装、互不覆盖 |
+| **Linux** | **v3.0.5**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.5) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、一行懒人命令、通用/自包含原生 Wayland AppImage、Arch `PKGBUILD.source` |
+| **Android** | **v1.7.1**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
 
 ### ⚡ Linux 一行懒人安装（全发行版通用 · 自动校验 SHA-256）
 
@@ -101,7 +105,7 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 - **`v3.0.4`（2026-12-27 · Linux 正式版 & Windows 可选实验版）**：新增通用 OpenGL 2.0 / ES 2.0 硬件加速、全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕、修复 Arch / CachyOS Wayland Qt6 私有 API 跨版本加载问题（#1）、新增全局单实例防多开与三形态柔缓暂停自动隐藏。
 - **`v2.1.1` / `Android v1.7.1`（2026-12-25 · 稳定正式版）**：品牌焕新为 **无限歌词（WuxianLyric）**，实现三态同开与严格译文隔离；Android 端新增挖孔屏灵动岛、桌面歌词锁定后双击快捷解锁与贴底零回弹渲染。
 
-> 📖 查看全平台完整迭代历史：[**CHANGELOG.md**](CHANGELOG.md) · [**GitHub Releases**](https://github.com/325pro/LimbusLyric-Plus/releases)
+> 📖 查看全平台完整迭代历史：[**CHANGELOG.md**](CHANGELOG.md) · [**GitHub Releases**](https://github.com/325pro/WuxianLyric/releases)
 
 ---
 
@@ -170,13 +174,13 @@ python3 web-portal/limbus_feedback_server.py
 
 ## 🤝 交流、反馈与共建
 
-- **🐛 问题反馈 / ✨ 功能建议**：使用客户端内置「提交反馈」（自动附带脱敏排障日志）或提交 [GitHub Issue](https://github.com/325pro/LimbusLyric-Plus/issues/new/choose)
-- **💬 桌搭晒图 / 预设交流**：欢迎前往 [GitHub Discussions](https://github.com/325pro/LimbusLyric-Plus/discussions) 或软件内可选「无限乐友广场」分享你的配色、字体与桌面效果
+- **🐛 问题反馈 / ✨ 功能建议**：使用客户端内置「提交反馈」（自动附带脱敏排障日志）或提交 [GitHub Issue](https://github.com/325pro/WuxianLyric/issues/new/choose)
+- **💬 桌搭晒图 / 预设交流**：欢迎前往 [GitHub Discussions](https://github.com/325pro/WuxianLyric/discussions) 或软件内可选「无限乐友广场」分享你的配色、字体与桌面效果
 - **🤝 参与代码贡献**：请查阅 [CONTRIBUTING.md](CONTRIBUTING.md)
 
 <div align="center">
 
-[![Star History Chart](https://api.star-history.com/svg?repos=325pro/LimbusLyric-Plus&type=Date)](https://www.star-history.com/#325pro/LimbusLyric-Plus&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=325pro/WuxianLyric&type=Date)](https://www.star-history.com/#325pro/WuxianLyric&Date)
 
 </div>
 
