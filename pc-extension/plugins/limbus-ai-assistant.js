@@ -1,9 +1,10 @@
 /**
- * @name LimbusLyric AI 音乐助手
+ * @name 无限歌词 AI 音乐助手
  * @id limbus.ai.assistant
- * @version 1.5.1
- * @description 接入自定义 AI 模型（OpenAI 兼容 / Anthropic / 本地 Ollama），支持长篇乐评与桌面历史、相似歌曲推荐、自动电台、双语歌词翻译与提词器同步、氛围过滤。
- * @author LimbusLyric
+ * @version 1.5.2
+ * @description 无限歌词 WuxianLyric 配套 SPlayer-Next 插件：接入自定义 AI 模型（OpenAI 兼容 / Anthropic / 本地 Ollama），支持长篇乐评与桌面历史、相似歌曲推荐、自动电台、双语歌词翻译与提词器同步、氛围过滤。
+ * @author 325pro (WuxianLyric)
+ * @homepage https://github.com/325pro/LimbusLyric-Plus
  * @apiLevel 5
  * @grant network control ui library
  */
