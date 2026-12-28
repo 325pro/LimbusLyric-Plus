@@ -1,8 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 🌐 官方下载中心（aiwuxian.cc/app）
+  - name: 🌐 官方下载与在线互动预览（aiwuxian.cc/app）
     url: https://aiwuxian.cc/app/
-    about: 下载 Windows / Android 最新正式版与抢先体验版
+    about: 下载 Windows / Linux / Android 全平台最新版本，并可免下载在线体验三态悬浮歌词
+  - name: 🐧 Linux 零基础安装与排障指南
+    url: https://github.com/325pro/LimbusLyric-Plus/blob/main/docs/LINUX_INSTALL_GUIDE.md
+    about: 5 秒选包 · 双击 .deb/.rpm · 一行懒人命令 · Wayland / X11 / Arch 常见问题排查
+  - name: 💬 社区讨论与桌搭预设分享（Discussions）
+    url: https://github.com/325pro/LimbusLyric-Plus/discussions
+    about: 晒出你的 3D 歌词 / 灵动岛桌面搭配、交流配色预设与使用心得
   - name: 📢 常见系统兼容与手机权限说明
     url: https://aiwuxian.cc/app/#/notice
-    about: 查看 iOS / 纯血鸿蒙说明、Android 权限用途及 MC 公益服交流群
+    about: 查看 iOS / 纯血鸿蒙说明、Android 权限用途及交流群信息

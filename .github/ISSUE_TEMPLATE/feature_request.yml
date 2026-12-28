@@ -1,5 +1,5 @@
 name: ✨ 功能建议
-description: 提出新功能点子、界面优化或体验改进建议
+description: 提出新功能点子、视觉动效建议、播放器适配或体验改进想法
 title: "[Feature] "
 labels: ["enhancement"]
 body:
@@ -8,15 +8,16 @@ body:
     attributes:
       label: 目标平台
       options:
-        - Android 手机版
+        - Linux 桌面版
         - Windows 电脑版
-        - 全平台 / 官网
+        - Android 手机版
+        - 全平台 / 官网 / 乐友广场
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: 你的想法或建议
-      placeholder: 描述你希望新增的功能或想改进的使用场景～
+      placeholder: 描述你希望新增的功能、适配的播放器/桌面环境，或想改进的使用场景～
     validations:
       required: true
