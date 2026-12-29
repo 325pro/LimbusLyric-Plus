@@ -59,6 +59,7 @@ from .platform import PlatformBundle, create_platform_bundle
 from .plugins import CommunityPluginError, CommunityPluginManager
 from .single_instance import SingleInstanceGuard
 from .ui import (
+    AiWorkbenchController,
     BeginnerTutorialDialog,
     FeedbackDialog,
     FontLibraryDialog,
@@ -577,6 +578,12 @@ class WuxianApplication(QObject):
             env_info=self.platform.env_info,
             palette=self._active_palette,
         )
+        self.ai_workbench = AiWorkbenchController(
+            self.config,
+            self._current_splayer_bridge,
+            palette=self._active_palette,
+            parent=self,
+        )
         self._connect_signals()
         self._community_staged_ready.connect(
             self._on_community_staged_ready,
@@ -676,6 +683,12 @@ class WuxianApplication(QObject):
         else:
             self.main_window.show()
 
+        try:
+            if hasattr(self, "ai_workbench") and self.ai_workbench is not None:
+                self.ai_workbench.start()
+        except Exception as exc:
+            self.logger.warning("Failed starting AI workbench controller: %s", exc)
+
         # Clean up previous AppImage update `.prev.*` backups ONLY after full startup init succeeds
         if not self._update_backup_cleanup_scheduled:
             self._update_backup_cleanup_scheduled = True
@@ -726,6 +739,12 @@ class WuxianApplication(QObject):
 
         try:
             self.overlay_manager.shutdown()
+        except Exception:
+            pass
+
+        try:
+            if hasattr(self, "ai_workbench") and self.ai_workbench is not None:
+                self.ai_workbench.dispose()
         except Exception:
             pass
 
@@ -800,6 +819,17 @@ class WuxianApplication(QObject):
         mw.linux_welcome_requested.connect(self.open_linux_welcome_dialog)
         mw.release_announcement_requested.connect(self.open_release_announcement_dialog)
 
+        if hasattr(mw, "ai_workbench_requested"):
+            mw.ai_workbench_requested.connect(self._open_ai_workbench)
+        if hasattr(mw, "ai_badge_toggled"):
+            mw.ai_badge_toggled.connect(self._set_ai_badge_visible)
+        ai_workbench = getattr(self, "ai_workbench", None)
+        if ai_workbench is not None:
+            if hasattr(mw, "set_ai_badge_checked"):
+                ai_workbench.badge_visibility_changed.connect(mw.set_ai_badge_checked)
+            if hasattr(mw, "set_ai_review_count"):
+                ai_workbench.review_count_changed.connect(mw.set_ai_review_count)
+
         mw.community_open_requested.connect(self.open_community_plaza)
         mw.community_install_requested.connect(self.install_community_plugin)
         mw.community_check_update_requested.connect(self.check_community_plugin_update)
@@ -812,6 +842,8 @@ class WuxianApplication(QObject):
         mw.app_update_check_requested.connect(lambda: self.check_app_updates(silent_if_latest=False))
         mw.app_update_download_install_requested.connect(self.download_and_apply_app_update)
         mw.quit_requested.connect(self._quit_app)
+
+        self._sync_splayer_ai_auto_save()
 
         # Optional Wave 1 MainWindow signals (safe before & after ui-shell lands)
         if hasattr(mw, "output_pause_toggled"):
@@ -850,11 +882,30 @@ class WuxianApplication(QObject):
         )
 
     def _create_splayer_bridge(self) -> SPlayerBridge:
-        return SPlayerBridge(
+        auto_save_lyric = bool(
+            self.config.get("ai_workbench", "auto_save_lyric", default=True)
+        )
+        bridge = SPlayerBridge(
             api_port=int(self.config.get("splayer", "api_port", default=14558)),
             bridge_port=int(self.config.get("splayer", "bridge_port", default=14568)),
             show_vocalizations=bool(self.config.get("lyrics", "show_vocalizations", default=True)),
+            ai_auto_save_lyric=auto_save_lyric,
         )
+        bridge.ai_auto_save_lyric = auto_save_lyric
+        return bridge
+
+    def _current_splayer_bridge(self) -> SPlayerBridge | None:
+        return getattr(self, "splayer_bridge", None)
+
+    def _open_ai_workbench(self, review_id=None, tab_index: int = 0) -> None:
+        controller = getattr(self, "ai_workbench", None)
+        if controller is not None:
+            controller.open_workbench(review_id=review_id, tab_index=tab_index)
+
+    def _set_ai_badge_visible(self, visible: bool) -> None:
+        controller = getattr(self, "ai_workbench", None)
+        if controller is not None:
+            controller.set_badge_visible(bool(visible))
 
     def _start_splayer_bridge_if_enabled(self) -> None:
         if not bool(self.config.get("splayer", "enabled", default=True)):
@@ -2409,7 +2460,18 @@ class WuxianApplication(QObject):
         self._consumed_mode_settings_signal = None
         self.on_settings_changed(changed_mode=changed_mode)
 
+    def _sync_splayer_ai_auto_save(self) -> None:
+        try:
+            bridge = getattr(self, "splayer_bridge", None)
+            if bridge is not None:
+                bridge.ai_auto_save_lyric = bool(
+                    self.config.get("ai_workbench", "auto_save_lyric", default=True)
+                )
+        except Exception:
+            pass
+
     def on_settings_changed(self, changed_mode: str | None = None) -> None:
+        self._sync_splayer_ai_auto_save()
         if changed_mode in (None, "teleprompter"):
             self.clock_engine.min_stay_ms = 0
             self._recompute_track_visual_override(reroll_random=False, apply=False)
@@ -2456,6 +2518,11 @@ class WuxianApplication(QObject):
         self._track_palette_override = None
         self._random_track_palette_override = None
         self.overlay_manager.set_palette(palette)
+        try:
+            if hasattr(self, "ai_workbench") and self.ai_workbench is not None:
+                self.ai_workbench.apply_palette(palette)
+        except Exception as exc:
+            self.logger.warning("Failed applying palette to AI workbench: %s", exc)
         self._recompute_track_visual_override(reroll_random=False, apply=True)
         if self.demo_mode:
             self._demo_cover_bytes = _generate_demo_cover_png(palette)
@@ -2503,6 +2570,12 @@ class WuxianApplication(QObject):
         old_bridge = self.splayer_bridge
         new_bridge = self._create_splayer_bridge()
         self.splayer_bridge = new_bridge
+        try:
+            new_bridge.ai_auto_save_lyric = bool(
+                self.config.get("ai_workbench", "auto_save_lyric", default=True)
+            )
+        except Exception:
+            pass
         should_start = (
             not self.demo_mode
             and not self._closed
@@ -3054,6 +3127,10 @@ class WuxianApplication(QObject):
         app = QApplication.instance()
         if app is not None:
             app.quit()
+
+
+# Compatibility alias used by controller-oriented integrations/tests.
+WuxianAppController = WuxianApplication
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

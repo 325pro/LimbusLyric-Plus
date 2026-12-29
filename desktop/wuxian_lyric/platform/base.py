@@ -303,6 +303,10 @@ class OverlayWindowHelper(ABC):
     def set_click_through(self, widget: Any, enabled: bool) -> None:
         """Dynamically toggle mouse pass-through (used by Desktop Bar lock/unlock)."""
 
+    def ensure_topmost(self, widget: Any, *, force: bool = False) -> bool:
+        """Restore native overlay stacking if supported and necessary."""
+        return False
+
     def set_exclude_from_capture(self, widget: Any, enabled: bool) -> None:
         """Exclude window from screenshots/screen capture where supported."""
 

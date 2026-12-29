@@ -9,6 +9,10 @@ from .local_lyrics import (
     scan_local_lyrics, to_lrc, to_ttml, writeback_splayer_lyrics,
 )
 from .playback_clock import PlaybackClockEngine, build_mode_frame
+from .splayer_ai import (
+    AiCommandCoordinator, AiLyricStore, AiReviewStore, SPlayerAiError, SPlayerAiRelay,
+    build_export_ttml, local_lyric_status,
+)
 from .splayer_bridge import (
     SPlayerBridge, export_splayer_plugins, parse_now_playing, parse_splayer_lyrics,
     play_track, sync_splayer_plugins,
@@ -22,4 +26,6 @@ __all__ = [
     "scan_local_lyrics", "to_lrc", "to_ttml", "writeback_splayer_lyrics",
     "PlaybackClockEngine", "build_mode_frame", "SPlayerBridge", "export_splayer_plugins",
     "parse_now_playing", "parse_splayer_lyrics", "play_track", "sync_splayer_plugins",
+    "AiCommandCoordinator", "AiLyricStore", "AiReviewStore", "SPlayerAiError",
+    "SPlayerAiRelay", "build_export_ttml", "local_lyric_status",
 ]

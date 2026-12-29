@@ -14,6 +14,11 @@ from .base import OverlayWindowHelper
 
 # Win32 extended window styles
 GWL_EXSTYLE = -20
+HWND_TOPMOST = -1
+GW_HWNDPREV = 3
+WS_EX_TOPMOST = 0x00000008
+WS_EX_TOOLWINDOW = 0x00000080
+SWP_NOOWNERZORDER = 0x0200
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
@@ -50,6 +55,17 @@ WINDOWS_SCREENSHOT_PROCESSES = frozenset(
     }
 )
 _WECHAT_CAPTURE_CLASS_TOKENS = ("screenshot", "snapshot", "capture", "snip", "screen")
+
+
+_IGNORED_ZORDER_CLASSES = frozenset(name.casefold() for name in (
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow",
+    "Xaml_WindowedPopupClass", "Progman", "WorkerW", "#32768", "tooltips_class32",
+))
+
+
+def _is_ignored_zorder_shell_class(cls: str) -> bool:
+    return cls.casefold() in _IGNORED_ZORDER_CLASSES
 
 
 def hex_to_colorref(hex_color: str) -> int | None:
@@ -153,6 +169,12 @@ class _Win32Api:
 
             self.user32.GetForegroundWindow.argtypes = []
             self.user32.GetForegroundWindow.restype = wintypes.HWND
+            self.user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+            self.user32.GetWindow.restype = wintypes.HWND
+            self.user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            self.user32.IsWindowVisible.restype = wintypes.BOOL
+            self.user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            self.user32.GetWindowRect.restype = wintypes.BOOL
 
             self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
             self.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
@@ -257,10 +279,11 @@ class WindowsOverlayHelper(OverlayWindowHelper):
         try:
             ex_style = int(self._api._get_wl(hwnd, GWL_EXSTYLE))
             if pass_through:
-                new_style = ex_style | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE
+                new_style = ex_style | WS_EX_TRANSPARENT | WS_EX_LAYERED
             else:
                 # Preserve WS_EX_LAYERED so WA_TranslucentBackground alpha stays intact.
-                new_style = (ex_style & ~WS_EX_TRANSPARENT) | WS_EX_NOACTIVATE
+                new_style = ex_style & ~WS_EX_TRANSPARENT
+            new_style |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
             if new_style != ex_style:
                 self._api._set_wl(hwnd, GWL_EXSTYLE, new_style)
                 self._api.user32.SetWindowPos(
@@ -274,6 +297,63 @@ class WindowsOverlayHelper(OverlayWindowHelper):
                 )
         except Exception as exc:
             get_logger().warning("Win32 set_click_through failed: %s", exc)
+
+        # Also covers configure_overlay_window(), which delegates style changes here.
+        self.ensure_topmost(widget, force=True)
+
+    def _has_occluding_window(self, hwnd: int) -> bool:
+        from ctypes import wintypes
+
+        user32 = self._api.user32
+        rect, other = wintypes.RECT(), wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return False
+        foreground = user32.GetForegroundWindow()
+        own_pid, pid = os.getpid(), wintypes.DWORD()
+        cls = ctypes.create_unicode_buffer(256)
+        above = hwnd
+        for _ in range(64):
+            above = user32.GetWindow(above, GW_HWNDPREV)
+            if not above or above == hwnd:
+                break
+            if not user32.IsWindowVisible(above):
+                continue
+            pid.value = 0
+            user32.GetWindowThreadProcessId(above, ctypes.byref(pid))
+            if not pid.value or pid.value == own_pid:
+                continue
+            if not user32.GetWindowRect(above, ctypes.byref(other)):
+                continue
+            if other.right <= other.left or other.bottom <= other.top:
+                continue
+            if above != foreground and (
+                other.left >= rect.right or other.right <= rect.left
+                or other.top >= rect.bottom or other.bottom <= rect.top
+            ):
+                continue
+            if user32.GetClassNameW(above, cls, len(cls)) and _is_ignored_zorder_shell_class(cls.value):
+                continue
+            return True
+        return False
+
+    def ensure_topmost(self, widget: Any, *, force: bool = False) -> bool:
+        if not self._api.available or widget is None:
+            return False
+        try:
+            if not widget.isVisible():
+                return False
+            hwnd = _get_widget_hwnd(widget)
+            if not hwnd or not self._api.user32.IsWindowVisible(hwnd) or self.is_screenshot_tool_active():
+                return False
+            if not force and self._api._get_wl(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST:
+                if not self._has_occluding_window(hwnd):
+                    return False
+            return bool(self._api.user32.SetWindowPos(
+                hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            ))
+        except (OSError, RuntimeError, ctypes.ArgumentError):
+            return False
 
     def set_exclude_from_capture(self, widget: Any, enabled: bool) -> None:
         if not self._api.available or widget is None:

@@ -300,7 +300,162 @@ class TestLyricMotionEngine:
 # ===========================================================================
 
 
+def test_windows_topmost_repairs_only_real_occlusion_or_lost_style(monkeypatch):
+    import os
+    from wuxian_lyric.platform import windows_overlay as win
+
+    helper = win.WindowsOverlayHelper()
+    api = MagicMock(available=True)
+    monkeypatch.setattr(helper, "_api", api)
+    monkeypatch.setattr(helper, "is_screenshot_tool_active", lambda: False)
+    widget = MagicMock()
+    hwnd = 0x100000123
+    widget.winId.return_value = hwnd
+    widget.isVisible.return_value = True
+    api._get_wl.return_value = win.WS_EX_TOPMOST
+    user = api.user32
+    user.IsWindowVisible.side_effect = lambda h: h != 3
+    user.GetForegroundWindow.return_value = 0
+    user.GetWindow.side_effect = lambda h, direction: {hwnd: 1, 1: 2, 2: 3, 3: 4, 4: 5}.get(h, 0)
+    user.SetWindowPos.return_value = True
+
+    def get_pid(h, out):
+        out._obj.value = os.getpid() if h == 1 else os.getpid() + 1
+        return 1
+
+    def get_class(h, buf, length):
+        buf.value = "Shell_TrayWnd" if h == 2 else "GameWindow"
+        return len(buf.value)
+
+    def get_rect(h, out):
+        rect = out._obj
+        rect.left, rect.top = (200 if h == 5 else 0), 0
+        rect.right, rect.bottom = rect.left + 100, (0 if h == 4 else 100)
+        return True
+
+    user.GetWindowThreadProcessId.side_effect = get_pid
+    user.GetClassNameW.side_effect = get_class
+    user.GetWindowRect.side_effect = get_rect
+    assert win._is_ignored_zorder_shell_class("SHELL_SECONDARYTRAYWND")
+    assert win._is_ignored_zorder_shell_class("#32768")
+    assert not helper.ensure_topmost(widget)
+    user.SetWindowPos.assert_not_called()
+
+    user.GetForegroundWindow.return_value = 5
+    assert helper.ensure_topmost(widget)
+    user.SetWindowPos.assert_called_once_with(
+        hwnd, win.HWND_TOPMOST, 0, 0, 0, 0,
+        win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOACTIVATE | win.SWP_NOOWNERZORDER,
+    )
+    user.GetWindow.side_effect = lambda h, direction: 6 if h == hwnd else 0
+    assert helper.ensure_topmost(widget)  # overlapping, not foreground
+    user.GetWindow.side_effect = lambda h, direction: 0
+    api._get_wl.return_value = 0
+    assert helper.ensure_topmost(widget)
+    monkeypatch.setattr(helper, "is_screenshot_tool_active", lambda: True)
+    assert not helper.ensure_topmost(widget, force=True)
+    assert user.SetWindowPos.call_count == 3
+
+
+def test_windows_topmost_guard_order_and_sleep(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from wuxian_lyric.overlays import overlay_manager
+
+    monkeypatch.setattr(overlay_manager, "sys", SimpleNamespace(platform="win32"))
+    config = ConfigManager(path=tmp_path / "stack.json")
+    modes = ("teleprompter", "desktop_bar", "dynamic_island")
+    for mode in modes:
+        config.set("overlays", mode, "enabled", True)
+    helper = _StubOverlayHelper()
+    helper.ensure_topmost = MagicMock(return_value=False)
+    manager = OverlayManager(config, helper)
+    try:
+        timer = manager._topmost_guard_timer
+        assert timer.interval() == 600 and not timer.isActive()
+        frames = {mode: _sample_frame(mode) for mode in modes}
+        manager.dispatch_frames(frames)
+        assert timer.isActive()
+        helper.ensure_topmost.reset_mock()
+        helper.ensure_topmost.side_effect = [True, False, False]
+        manager._enforce_windows_topmost()
+        assert [(c.args[0], c.kwargs["force"]) for c in helper.ensure_topmost.call_args_list] == [
+            (manager.teleprompter, False), (manager.desktop_bar, True), (manager.dynamic_island, True),
+        ]
+        helper.ensure_topmost.side_effect = None
+        manager.set_screenshot_suppressed(True)
+        assert not timer.isActive()
+        manager.set_screenshot_suppressed(False)
+        assert timer.isActive()
+        manager.dispatch_frames({mode: _sample_frame(mode, paused_hidden=True) for mode in modes})
+        assert not timer.isActive()
+    finally:
+        manager.close()
+    assert not timer.isActive()
+
+
 class TestOffscreenOverlays:
+    @pytest.mark.parametrize("tick", ["frame", "anim", "retro_wake"])
+    def test_max_stay_excludes_pause_and_suppresses_interlude_replay(self, qapp, monkeypatch, tick):
+        from dataclasses import replace
+
+        tp = TeleprompterWindow(window_helper=_StubOverlayHelper())
+        now = 10000.0
+        monkeypatch.setattr(tp, "_now_ms", lambda: now)
+        try:
+            tp.set_retro_mode(tick == "retro_wake")
+            tp.set_low_perf_opt(tick == "anim")
+            tp.apply_config({"enabled": True, "min_stay_ms": 1500, "max_stay_sec": 1,
+                             "exit_style": "fade", "fade_ms": 500})
+            tp.set_overlay_visible(True)
+            frame = _sample_frame("teleprompter")
+            tp.update_frame(frame)
+            entry = tp._active_entry()
+            assert entry is not None
+            now += 500
+            tp.update_frame(replace(frame, is_playing=False))
+            now += 30000
+            tp.update_frame(frame)
+            assert tp._active_entry() is entry
+            if tick == "retro_wake":
+                assert tp._wake_timer.isActive() and not tp._anim_timer.isActive()
+                assert tp._wake_timer.interval() == 1000
+            now += 1000
+            if tick == "frame":
+                tp.update_frame(frame)
+            elif tick == "anim":
+                tp._on_anim_tick()
+            else:
+                tp._on_wake_tick()
+            assert tp._active_entry() is None
+            assert tp._max_stay_retired_sig == tp._rendered_line_sig is not None
+            if tick != "retro_wake":
+                assert entry.fade_at_ms == now
+            tp.update_frame(frame)
+            now += 3000
+            tp.update_frame(replace(frame, lyric_revision=2))
+            tp.set_overlay_visible(False)
+            tp.set_overlay_visible(True)
+            assert not tp._entries
+
+            tp.update_frame(replace(frame, seek_detected=True))
+            assert tp._active_entry() is not None
+            now += 2000
+            tp.update_frame(frame)
+            assert tp._active_entry() is None
+            tp.apply_config({"max_stay_sec": 0})
+            tp.update_frame(frame)
+            now += 130000
+            tp.update_frame(frame)
+            assert tp._active_entry() is not None
+            tp.apply_config({"max_stay_sec": 1})
+            tp.update_frame(frame)
+            assert tp._active_entry() is None
+            tp.update_frame(_sample_frame("teleprompter", line_index=1, text="下一句"))
+            assert tp._active_entry().line_index == 1
+        finally:
+            tp.set_overlay_visible(False)
+            tp.close()
+
     def test_teleprompter_offscreen_render_and_guide(self, qapp) -> None:
         helper = _StubOverlayHelper()
         tp = TeleprompterWindow(window_helper=helper)

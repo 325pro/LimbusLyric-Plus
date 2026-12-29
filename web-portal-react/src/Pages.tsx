@@ -194,17 +194,17 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 上线 · 后台显卡实测自优化 + 灵动岛双修 + 32 位强兼艺术提词</h2>
-        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与 32 位强兼复古版同步升级（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} &amp; 乐友广场 v1.4.0 上线 · 游戏严格置顶 + 间奏自动退场 + 帖子频道与全端热榜连播</h2>
+        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与巴士乐友广场 v1.4.0 全端同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；另外提供 209 KB 纯 C 32 位「强兼复古版」（现已支持艺术提词）专供 32 位 Win7 / XP / 512MB 老机。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；社区插件 v1.4.0 支持 PC 与 Android 软件内一键热更新，无需重装主程序。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>🧠 后台真显卡性能实测 + 智能自优化：启动后在独立子进程异步实测显卡离屏 FBO 帧耗时，测出老显卡性能不足时自动切脏矩形 CPU + 30 FPS 节流 + 1× 缓存并弹出托盘/首页横幅提醒，仍支持一键「⚡ 仍强行启用 GPU」或「🕹️ 开启复古极速模式」。</span></li>
-          <li><Sparkles /><span>✨ 灵动岛双项核心修复：修复 Linux X11 下悬停展开灵动岛后鼠标下移点击播控即瞬间收起的问题，同时根治 125%/150%+ 高分屏 OpenGL2 逐字扫光提前截断跳句；3D 艺术提词阴影缓存内存直降 75%。</span></li>
-          <li><MessageSquare /><span>🎨 209 KB 纯 C 32 位「强兼复古版」（WuxianLyric_Legacy_Win32_x86.exe）重磅升级：新增全屏斜排艺术提词模式（--art / 托盘一键切换），纯 Win32 GDI 3 层景深堆叠 + 免 Aero 色键全屏穿透、实测私有内存仅 3.31 MiB！</span></li>
-          <li><Sparkles /><span>欢迎通过软件顶栏「💬 提交反馈」（现已自动附带显卡型号、OpenGL 版本、实测耗时与自动优化状态）或「巴士乐友广场」（#/community）分享你的老本/高分屏体验！</span></li>
+          <li><Terminal /><span>🎮 Windows 严格置顶守卫 + 显卡横幅通用修复：游玩无边框游戏/模拟器时 600ms 轻量 Z 序守卫自动无焦点拉回顶层（避让任务栏与截图工具）；全面修复正常显卡切页/搜索时误翻出隐藏性能告警横幅的问题。</span></li>
+          <li><Sparkles /><span>⏳ 艺术提词新增「最长显示」（0–120 秒，默认 15 秒）：按实际播放时长计时（暂停自动冻结），超时柔缓退场并锁定当前句，彻底告别长间奏或纯音乐段落屏幕一直挂字。</span></li>
+          <li><MessageSquare /><span>✦ 巴士乐友广场 v1.4.0 大升级（官网 + PC/Android 插件）：全新「💬 帖子频道」（支持标题、正文、标签与可选配图，点赞不计入推歌荣耀榜）、自动打包周/月热榜歌单与全端一键连播（PC 接 SPlayer-Next 整单入队连播 + 内置连播底栏；网页与手机跨 Tab 常驻连播），同步修复荣耀榜封面缺失！</span></li>
+          <li><Sparkles /><span>完整保留 v3.0.7 后台真显卡测速自优化、灵动岛 X11/高分屏双修、家电级复古极速模式与 209 KB 纯 C 32 位艺术提词强兼版。</span></li>
         </ul>
         <div className="actions">
           <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>

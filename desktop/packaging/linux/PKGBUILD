@@ -2,7 +2,7 @@
 # Arch/CachyOS native Wayland: run makepkg -si -p PKGBUILD.source from this checkout
 # to compile against the current system PySide6, Qt6 and LayerShellQt.
 pkgname=wuxianlyric-bin
-pkgver=3.0.7
+pkgver=3.0.8
 pkgrel=1
 pkgdesc="无限歌词 WuxianLyric — 跨平台三形态全屏艺术字 / 经典桌面歌词 / 灵动岛提词器 (AppImage)"
 arch=('x86_64')

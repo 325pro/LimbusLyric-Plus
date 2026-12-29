@@ -11,7 +11,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import limbus_community_server as api
 
@@ -205,6 +205,7 @@ class CommunityTests(unittest.TestCase):
             board = self.request("GET", "/leaderboard?period=" + period)
             self.assertEqual(pa, board["top_posts"][0]["id"])
             self.assertEqual(pa, board["top_recommenders"][0]["best_post"]["id"])
+            self.assertEqual(board["top_recommenders"][0]["best_post"]["cover_url"], "")
         self.now = timestamp("2026-06-01T00:00:00")
         self.like(b, pa)
         self.like(c, pb)
@@ -322,18 +323,27 @@ class CommunityTests(unittest.TestCase):
         self.post(owner, "旧帖")
         with self.app.transaction(True) as db:
             db.execute("DROP VIEW post_cards")
+            db.execute("ALTER TABLE posts DROP COLUMN post_type")
             db.execute("ALTER TABLE posts DROP COLUMN cover_ext")
             db.execute("ALTER TABLE posts DROP COLUMN cover_ver")
             db.execute("CREATE VIEW post_cards AS SELECT id FROM posts")
         api.Community(clock=lambda: self.now)
-        self.assertEqual(self.request("GET", "/posts")["posts"][0]["cover_url"], "")
+        legacy = self.request("GET", "/posts")["posts"][0]
+        self.assertEqual(legacy["cover_url"], "")
+        self.assertEqual(legacy["post_type"], "song")
         pid = self.post(owner, "新帖", cover_b64="data:image/png;base64," + self.cover_png)["id"]
+        self.like(self.register("封面听众"), pid)
         url = f"{api.PREFIX}/cover/{pid}?v={self.now}"
         for path in ("/posts", "/posts?tab=hot", "/leaderboard?period=week", "/leaderboard?period=month"):
             data = self.request("GET", path)
             post = next(p for p in data.get("posts", data.get("top_posts")) if p["id"] == pid)
             self.assertEqual(post["cover_url"], url)
             self.assertNotIn("cover_ext", post)
+            if path.startswith("/leaderboard"):
+                best = data["top_recommenders"][0]["best_post"]
+                self.assertEqual(best["id"], pid)
+                self.assertEqual(best["cover_url"], url)
+                self.assertEqual(best["platform"], "网易云音乐")
         raw = base64.b64decode(self.cover_png)
         self.check_cover(url, raw)
         self.assertEqual(self.request("GET", "/admin/data" + self.admin + "&section=posts")["items"][0]["cover_url"], url)
@@ -343,6 +353,174 @@ class CommunityTests(unittest.TestCase):
         self.check_cover(f"{api.PREFIX}/admin/cover/{pid}", raw, admin=True)
         self.action("hide", post_id=pid, enabled=False)
         self.check_cover(url, raw)
+
+    def test_discussion_channel_and_moderation(self):
+        owner, reader = self.register("发帖人"), self.register("评论人")
+        song = self.post(owner)["id"]
+        raw = b"\xff\xd8\xff" + bytes(api.MAX_DISCUSSION_IMAGE - 3)
+        data = dict(post_type="discussion", title="聊聊新专辑", content="分享一下大家的听感",
+                    tags=["Album", "讨论"], image_b64=base64.b64encode(raw).decode(), source_client="android")
+        pid = self.request("POST", "/posts", data, owner["token"])["id"]
+        self.request("POST", "/posts", data, owner["token"], 409)
+        self.assertEqual([song], [p["id"] for p in self.request("GET", "/posts?tab=latest")["posts"]])
+        self.assertEqual(2, len(self.request("GET", "/posts?post_type=all")["posts"]))
+        self.action("pin", post_id=pid, enabled=True)
+        self.like(owner, pid, 400)
+        self.like(reader, pid)
+        path = f"/posts/{pid}/comments"
+        cid = self.request("POST", path, {"content": "我也喜欢"}, reader["token"])["id"]
+        self.assertEqual(cid, self.request("GET", path)["comments"][0]["id"])
+        channel = "/posts?post_type=discussion"
+        for tab in ("latest", "hot"):
+            items = self.request("GET", channel + f"&tab={tab}&tag=album&q=ALBUM&limit=1&page=1")["posts"]
+            self.assertEqual([pid], [p["id"] for p in items])
+            post = items[0]
+            self.assertEqual(post["post_type"], "discussion")
+            for key in ("title", "content", "tags", "source_client"):
+                self.assertEqual(post[key], data[key])
+            self.assertEqual(post["image_url"], post["cover_url"])
+            self.assertTrue(post["pinned"])
+            self.assertEqual((post["like_count"], post["comment_count"]), (1, 1))
+            self.assertTrue(all(post[k] == "" for k in ("artist", "album", "platform", "lyric_quote")))
+        self.check_cover(post["image_url"], raw, "image/jpeg")
+        self.request("DELETE", f"/comments/{cid}", token=reader["token"])
+        self.assertEqual([], self.request("GET", path)["comments"])
+        rid = self.request("POST", "/reports", dict(target_type="post", target_id=pid, reason="请协助查看"),
+                           reader["token"])["id"]
+        self.action("hide", post_id=pid, enabled=True)
+        self.assertEqual([], self.request("GET", channel)["posts"])
+        self.request("GET", f"/cover/{pid}", expected=404)
+        item = self.request("GET", "/admin/data" + self.admin + "&section=posts")["items"][0]
+        self.assertEqual((item["id"], item["post_type"]), (pid, "discussion"))
+        self.check_cover(f"{api.PREFIX}/admin/cover/{pid}", raw, "image/jpeg", admin=True)
+        self.action("hide", post_id=pid, enabled=False)
+        self.action("resolve_report", report_id=rid, resolution="done")
+        self.request("DELETE", f"/posts/{pid}", token=owner["token"])
+        self.assertEqual([], self.request("GET", channel)["posts"])
+        self.assertFalse(list(self.app.covers.iterdir()))
+
+    def test_discussion_limits_and_aliases(self):
+        owner = self.register("论坛用户")
+        topic = dict(post_type="discussion", song_title="新话题", comment="一起来讨论", cover_b64=self.cover_png)
+        for change in (dict(post_type="video"), dict(title="短"), dict(content="短"),
+                       dict(content="字" * 2001), dict(tags=["A", "a"]), dict(tags=["a"] * 4),
+                       dict(source_client="other"), dict(content="来试试博 彩"),
+                       dict(image_b64=base64.b64encode(b"\xff\xd8\xff" + bytes(api.MAX_DISCUSSION_IMAGE)).decode())):
+            self.request("POST", "/posts", dict(topic, **change), owner["token"], 400)
+        self.request("GET", "/posts?post_type=other", expected=400)
+        self.request("POST", "/posts", topic, owner["token"])
+        post = self.request("GET", "/posts?post_type=discussion")["posts"][0]
+        self.assertTrue(post["image_url"])
+        self.assertEqual((post["title"], post["content"]), ("新话题", "一起来讨论"))
+        self.action("delete_post", post_id=post["id"])
+        self.assertEqual([], self.request("GET", "/posts?post_type=discussion")["posts"])
+
+    def get_media(self, path, status=200, **headers):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            conn.request("GET", api.PREFIX + path, headers=headers)
+            response = conn.getresponse()
+            raw = response.read()
+            self.assertEqual(response.status, status, raw[:200])
+            self.assertEqual(int(response.getheader("Content-Length")), len(raw))
+            return response.headers, raw
+        finally:
+            conn.close()
+
+    def test_song_only_boards_playlist_exports_and_awards(self):
+        author, poster, voter = (self.register(n) for n in ("推荐作者", "讨论作者", "热心听众"))
+        topic = self.post(poster, "讨论话题", post_type="discussion")["id"]
+        self.like(author, topic)
+        self.like(voter, topic)
+        first = self.post(author, "晨光", cover_b64=self.cover_png, album="清晨")["id"]
+        self.like(voter, first)
+        duplicate = self.post(voter, "晨光", platform="QQ音乐")["id"]
+        second = self.post(author, "夜色")["id"]
+        for period in ("week", "month"):
+            route = "/leaderboard?period=" + period
+            board = self.request("GET", route)
+            self.assertEqual([first, duplicate, second], [p["id"] for p in board["top_posts"]])
+            self.assertEqual([first], [r["best_post"]["id"] for r in board["top_recommenders"]])
+            playlist = board["playlist"]
+            self.assertEqual(playlist["id"], f"{period}-{board['start_at']}")
+            self.assertEqual(playlist["covers"], [board["top_posts"][0]["cover_url"]])
+            self.assertEqual((playlist["track_count"], playlist["total_likes"]), (2, 1))
+            tracks = playlist["tracks"]
+            self.assertEqual([(1, first), (2, second)], [(t["rank"], t["post_id"]) for t in tracks])
+            self.assertEqual(tracks[0]["audio_url"], f"{api.PREFIX}/posts/{first}?audio=1")
+            self.assertEqual((tracks[0]["album"], tracks[0]["author_name"]), ("清晨", "推荐作者"))
+            headers, raw = self.get_media(route + "&format=txt")
+            self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+            self.assertEqual(raw.decode().splitlines(), ["晨光 - 小星", "夜色 - 小星"])
+            _, m3u = self.get_media(route + "&format=m3u")
+            self.assertEqual(m3u.decode().splitlines(), ["#EXTM3U", "#EXTINF:-1,晨光 - 小星",
+                             tracks[0]["audio_url"], "#EXTINF:-1,夜色 - 小星", tracks[1]["audio_url"]])
+        for period in ("month", "week"):
+            self.now = api.period_bounds(period, self.now)[1]
+            winners = self.request("GET", "/leaderboard?period=" + period)["last_winners"]
+            self.assertEqual([first], [w["post_id"] for w in winners])
+
+    def test_audio_cache_range_moderation_and_missing_tracks(self):
+        raw = bytes(range(128))
+
+        def resolve(title, artist):
+            # A second writer must be able to acquire the DB during resolution.
+            with self.app.transaction(True):
+                pass
+            if title == "清晨":
+                return raw, "audio/mpeg", "test-library"
+            return None
+
+        resolver = Mock(side_effect=resolve)
+        self.app = api.Community(clock=lambda: self.now, audio_resolver=resolver)
+        self.server.community = self.app
+        owner = self.register("音源作者")
+        pid = self.post(owner, "清晨")["id"]
+        topic = self.post(owner, "讨论话题", post_type="discussion")["id"]
+        missing = self.post(owner, "无音源")["id"]
+        path = f"/posts/{pid}?audio=1"
+        self.request("GET", f"/posts/{topic}?audio=1", expected=404)
+        resolver.assert_not_called()
+        headers, body = self.get_media(path)
+        self.assertEqual(body, raw)
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertEqual(headers["X-Audio-Source"], "test-library")
+        self.assertEqual(headers["Content-Type"], "audio/mpeg")
+        self.assertEqual(headers["Cache-Control"], "public, max-age=1800")
+        for part, start, end in (("0-15", 0, 15), ("120-", 120, 127), ("-4", 124, 127), ("80-999", 80, 127)):
+            headers, body = self.get_media(path, 206, Range="bytes=" + part)
+            self.assertEqual(headers["Content-Range"], f"bytes {start}-{end}/{len(raw)}")
+            self.assertEqual(body, raw[start:end + 1])
+        headers, _ = self.get_media(path, 416, Range="bytes=200-")
+        self.assertEqual(headers["Content-Range"], "bytes */128")
+        resolver.assert_called_once_with("清晨", "小星")
+        for _ in range(2):
+            err = self.request("GET", f"/posts/{missing}?audio=1", expected=404)
+            self.assertEqual(err["error"], "暂未找到该曲在线音源")
+        self.assertEqual(resolver.call_count, 2)
+        self.now += 300
+        self.request("GET", f"/posts/{missing}?audio=1", expected=404)
+        self.assertEqual(resolver.call_count, 3)
+        self.now += 21600
+        self.get_media(path)
+        self.assertEqual(resolver.call_count, 4)
+        self.action("hide", post_id=pid, enabled=True)
+        self.request("GET", path, expected=404)
+        self.action("delete_post", post_id=pid)
+        self.request("GET", path, expected=404)
+        self.assertEqual(resolver.call_count, 4)
+
+    def test_authorized_audio_local_file_and_revocation(self):
+        pid = self.post(self.register("本地音源"))["id"]
+        path = f"/posts/{pid}?audio=1"
+        track = self.app.audio.library / f"p_{pid}.m4a"
+        track.write_bytes(bytes(range(32)))
+        headers, raw = self.get_media(path, 206, Range="bytes=0-15")
+        self.assertEqual(headers["Content-Type"], "audio/mp4")
+        self.assertEqual(headers["X-Audio-Source"], "local")
+        self.assertEqual(raw, bytes(range(16)))
+        track.unlink()
+        self.request("GET", path, expected=404)
 
     def test_cover_restrictions_and_transaction_cleanup(self):
         owner = self.register("图片安全")
@@ -542,6 +720,27 @@ class CommunityTests(unittest.TestCase):
         admin_posts = {p["id"] for p in self.request("GET", "/admin/data" + self.admin + "&section=posts")["items"]}
         for pid in legacy_ids.values():
             self.assertIn(pid, admin_posts)
+
+    def test_preview_audio_mime_normalization_and_matching(self):
+        self.assertEqual(api._preview_normalize_audio_mime("audio/x-m4p", b""), "audio/mp4")
+        self.assertEqual(api._preview_normalize_audio_mime("audio/x-m4a", b""), "audio/mp4")
+        self.assertEqual(api._preview_normalize_audio_mime("application/octet-stream", b"\x00\x00\x00\x18ftypM4A "), "audio/mp4")
+        self.assertEqual(api._preview_normalize_audio_mime("application/octet-stream", b"ID3\x04\x00"), "audio/mpeg")
+        self.assertEqual(api._preview_normalize_audio_mime("text/html", b"<html>"), "")
+        self.assertGreaterEqual(
+            api._preview_match_score("SOLAR ECLIPSE", "Yuta Imai/Yvya", "SOLAR ECLIPSE", 'Yuta Imai Vs. BEMANI Sound Team "Yvya"'),
+            9,
+        )
+        self.assertGreaterEqual(
+            api._preview_match_score("Le Porteur d'Ombre (游戏《Orzmic》主线第七章最终曲)", "黒皇帝/AKA", "Le Porteur d'Ombre (feat. AKA)", "黒皇帝"),
+            9,
+        )
+        self.assertGreaterEqual(
+            api._preview_match_score("削いで、 (削去、　)", "r-906/初音ミク", "削いで、", "r-906"),
+            9,
+        )
+        queries = api._preview_build_queries("削いで、 (削去、　)", "r-906/初音ミク")
+        self.assertIn("削いで、 r-906", queries)
 
 
 if __name__ == "__main__":

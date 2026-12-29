@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import stat
 import tempfile
@@ -21,11 +22,13 @@ import time
 import unicodedata
 from collections import OrderedDict
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DATA_DIR = Path(os.environ.get("COMMUNITY_DATA_DIR", "/opt/1panel/www/sites/aiwuxian.cc/community_data"))
 PREFIX = "/app/api/community"
@@ -34,7 +37,10 @@ MAX_BODY = 32 * 1024
 MAX_AVATAR = 128 * 1024
 MAX_AVATAR_BODY = 200 * 1024
 MAX_COVER = 160 * 1024
-MAX_POST_BODY = 240 * 1024
+MAX_DISCUSSION_IMAGE = 300 * 1024
+MAX_POST_BODY = 480 * 1024
+MAX_AUDIO = 12 * 1024 * 1024
+MAX_AUDIO_CACHE = 64 * 1024 * 1024
 IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
 SESSION_TTL = 30 * 86400
 PLATFORMS = ("网易云音乐", "QQ音乐", "酷狗音乐")
@@ -50,7 +56,7 @@ TITLES = (
 )
 LIMITS = {
     "admin_login": (10, 900),
-    "avatar": (10, 3600),
+    "avatar": (10, 3600), "audio": (60, 60),
     "captcha": (30, 600), "login": (15, 900), "password": (5, 900),
     "post": (10, 3600), "comment": (30, 3600), "like": (60, 3600), "report": (10, 3600),
 }
@@ -81,6 +87,7 @@ CREATE TABLE IF NOT EXISTS login_failures(ip TEXT,username_norm TEXT,times TEXT 
 CREATE INDEX IF NOT EXISTS failure_expiry ON login_failures(locked_until);
 CREATE TABLE IF NOT EXISTS posts(
  id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),created_at INTEGER NOT NULL,
+ post_type TEXT NOT NULL DEFAULT 'song' CHECK(post_type IN ('song','discussion')),
  song_title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,platform TEXT NOT NULL,
  tags TEXT NOT NULL,lyric_quote TEXT NOT NULL,comment TEXT NOT NULL,source_client TEXT NOT NULL,
  song_key TEXT NOT NULL,search_text TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
@@ -120,7 +127,7 @@ CREATE VIEW authors AS
 """
 POST_CARDS_VIEW = """
 CREATE VIEW post_cards AS
- SELECT p.id,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,p.cover_ext,p.cover_ver,
+ SELECT p.id,p.post_type,p.song_key,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,p.cover_ext,p.cover_ver,
  p.created_at,p.pinned,p.like_count,p.comment_count,a.* FROM posts p JOIN authors a ON a.author_id=p.user_id
  WHERE p.hidden=0 AND p.deleted=0;
 """
@@ -325,10 +332,10 @@ def decode_image(value, limit, label):
     return ext, raw
 
 
-def image_directory(path):
+def media_directory(path):
     path.mkdir(mode=0o700, exist_ok=True)
     if path.is_symlink() or path.is_junction():
-        raise OSError("不允许使用链接作为图片目录")
+        raise OSError("不允许使用链接作为媒体目录")
     if os.name != "nt":
         path.chmod(0o700)
     return path
@@ -340,9 +347,9 @@ def image_file(root, kind, ident, ext):
     return root / f"{kind}_{ident}.{ext}"
 
 
-def read_image(root, kind, ident, ext):
+def read_image(root, kind, ident, ext, post_type="song"):
     path = image_file(root, kind, ident, ext)
-    limit = MAX_COVER if kind == "p" else MAX_AVATAR
+    limit = MAX_AVATAR if kind == "u" else (MAX_DISCUSSION_IMAGE if post_type == "discussion" else MAX_COVER)
     try:
         before = path.lstat()
         require(stat.S_ISREG(before.st_mode), "图片不存在", 404)
@@ -357,8 +364,8 @@ def read_image(root, kind, ident, ext):
     return raw, IMAGE_TYPES[ext]
 
 
-def write_image(target, raw):
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".image-")
+def write_media(target, raw):
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".media-")
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(raw)
@@ -374,7 +381,7 @@ def set_avatar(db, root, uid, now, image=None):
     ext = ""
     if image:
         ext, raw = image
-        write_image(image_file(root, "u", uid, ext), raw)
+        write_media(image_file(root, "u", uid, ext), raw)
     for old in IMAGE_TYPES:
         if old != ext:
             image_file(root, "u", uid, old).unlink(missing_ok=True)
@@ -394,7 +401,10 @@ def author(row):
 
 def card(row):
     result = dict(row)
+    result.pop("song_key", None)
     result["cover_url"] = cover_url(row)
+    if result["post_type"] == "discussion":
+        result.update(title=result["song_title"], content=result["comment"], image_url=result["cover_url"])
     del result["cover_ext"], result["cover_ver"]
     result["author"] = author(row)
     for key in ("author_id", "username", "display_name", "is_admin", "avatar_ext", "avatar_ver",
@@ -476,6 +486,136 @@ def throttle(db, kind, subject, now):
     db.execute("INSERT INTO rate_events(kind,subject,at) VALUES(?,?,?)", (kind, subject, now))
 
 
+AUDIO_MISSING = "暂未找到该曲在线音源"
+
+
+@dataclass(frozen=True)
+class AudioFile:
+    path: Path
+    mime: str
+    source: str
+
+    @contextmanager
+    def open(self):
+        # Serve only bounded regular files, never symlinks, devices or named pipes.
+        path = self.path
+        root = path.parent
+        require(not root.is_symlink() and not root.is_junction(), AUDIO_MISSING, 404)
+        try:
+            before = path.lstat()
+            require(stat.S_ISREG(before.st_mode), AUDIO_MISSING, 404)
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            stream = os.fdopen(os.open(path, flags), "rb")
+        except OSError:
+            raise Problem(AUDIO_MISSING, 404) from None
+        with stream:
+            info = os.fstat(stream.fileno())
+            require(os.path.samestat(before, info) and 0 < info.st_size <= MAX_AUDIO, AUDIO_MISSING, 404)
+            yield stream, info.st_size
+
+
+def audio_range(header, size):
+    """One inclusive HTTP byte range, including open-ended and suffix requests."""
+    match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", header.strip(), re.I)
+    if not match or not (match[1] or match[2]):
+        return None
+    if not match[1]:
+        start, end = max(0, size - int(match[2])), size - 1
+    else:
+        start = int(match[1])
+        end = min(int(match[2]), size - 1) if match[2] else size - 1
+    return (start, end) if start <= end else None
+
+
+class AudioStore:
+    """Only operator-authorized files or library bytes. No URLs from posts or clients."""
+
+    def __init__(self, root, clock):
+        self.library = media_directory(root / "authorized_audio")
+        self.cache = media_directory(root / "audio_cache")
+        self.clock = clock
+        self.metadata = OrderedDict()
+        self.lock = threading.Lock()
+        self.lanes = [threading.Lock() for _ in range(8)]
+        self._trim(0)
+
+    def _trim(self, incoming):
+        files = []
+        for path in self.cache.glob("*.audio"):
+            if re.fullmatch(r"[0-9a-f]{64}\.audio", path.name):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode):
+                    files.append((info.st_mtime_ns, path, info.st_size))
+        used = sum(s for _, _, s in files)
+        for _, path, size in sorted(files):
+            if used + incoming <= MAX_AUDIO_CACHE:
+                break
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:  # A Windows client may still be streaming it.
+                continue
+            used -= size
+        return used + incoming <= MAX_AUDIO_CACHE
+
+    def resolve(self, pid, title, artist, resolver):
+        # Operator-authorized files on disk always take priority; removal revokes immediately.
+        for ext, mime in (("mp3", "audio/mpeg"), ("m4a", "audio/mp4"), ("mp4", "audio/mp4")):
+            path = self.library / f"p_{pid}.{ext}"
+            if path.is_file():
+                return AudioFile(path, mime, "local")
+        if resolver is None:
+            return None
+
+        key = digest(str(pid) + "\0" + normalize(title) + "\0" + normalize(artist)).hex()
+        # Serialize misses for this post without holding SQLite or the cache lock.
+        with self.lanes[int(key[:2], 16) % len(self.lanes)]:
+            with self.lock:
+                item = self.metadata.get(key)
+                if item and item[0] > self.clock():
+                    audio = item[1]
+                    if audio is None or audio.path.is_file():
+                        self.metadata.move_to_end(key)
+                        if audio:
+                            try:
+                                os.utime(audio.path, follow_symlinks=False)
+                            except (OSError, NotImplementedError):
+                                pass  # Missing mtime support must not break playback.
+                        return audio
+            audio = None
+            try:
+                # Trusted library callback: (bytes, MIME type, source label) or None.
+                result = resolver(title, artist)
+            except Exception:
+                # Library failures get the same bounded retry delay as an unavailable track.
+                result = None
+            try:
+                if result is not None:
+                    raw, mime, source = result
+                    if (isinstance(raw, bytes) and 0 < len(raw) <= MAX_AUDIO
+                            and mime in ("audio/mpeg", "audio/mp4")
+                            and isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", source)):
+                        path = self.cache / (key + ".audio")
+                        with self.lock:
+                            if self._trim(len(raw)):
+                                write_media(path, raw)
+                                audio = AudioFile(path, mime, source)
+            except (OSError, ValueError, TypeError):
+                audio = None
+            with self.lock:
+                self.metadata[key] = (self.clock() + (21600 if audio else 300), audio)
+                self.metadata.move_to_end(key)
+                while len(self.metadata) > 1024:
+                    self.metadata.popitem(last=False)
+            return audio
+
+
+def audio_post(db, pid):
+    post = one(db, """SELECT song_title,artist FROM posts
+                      WHERE id=? AND hidden=0 AND deleted=0 AND post_type='song'""", (pid,))
+    require(post, "歌曲不存在或已隐藏", 404)
+    return post
+
+
 class CommunityDB(sqlite3.Connection):
     """One connection per request. Keep file cleanup scoped to its SQLite transaction."""
     covers: Path
@@ -484,7 +624,7 @@ class CommunityDB(sqlite3.Connection):
 
 
 class Community:
-    def __init__(self, data_dir=None, clock=time.time):
+    def __init__(self, data_dir=None, clock=time.time, audio_resolver=None):
         self.clock = clock
         root = Path(data_dir or os.environ.get("COMMUNITY_DATA_DIR", DATA_DIR))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -493,8 +633,10 @@ class Community:
             self.admin_token.encode(), b"limbus_admin_cookie_v1", hashlib.sha256
         ).hexdigest()
         self.path = root / "community.db"
-        self.avatars = image_directory(root.resolve() / "avatars")
-        self.covers = image_directory(root.resolve() / "covers")
+        self.avatars = media_directory(root.resolve() / "avatars")
+        self.covers = media_directory(root.resolve() / "covers")
+        self.audio_resolver = audio_resolver
+        self.audio = AudioStore(root.resolve(), clock)
         self.captchas = Captchas()
         self.dummy_salt = secrets.token_bytes(16)
         db = self.connect()
@@ -511,6 +653,9 @@ class Community:
             if "avatar_ver" not in columns:
                 db.execute("ALTER TABLE users ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0")
             posts = {row["name"] for row in db.execute("PRAGMA table_info(posts)")}
+            if "post_type" not in posts:
+                db.execute("""ALTER TABLE posts ADD COLUMN post_type TEXT NOT NULL DEFAULT 'song'
+                              CHECK(post_type IN ('song','discussion'))""")
             if "cover_ext" not in posts:
                 db.execute("ALTER TABLE posts ADD COLUMN cover_ext TEXT NOT NULL DEFAULT ''")
             if "cover_ver" not in posts:
@@ -647,9 +792,9 @@ class Community:
             if method == "GET" and admin_cover:
                 pid = number(admin_cover[1])
                 with self.transaction() as db:
-                    row = one(db, "SELECT cover_ext FROM posts WHERE id=? AND deleted=0", (pid,))
+                    row = one(db, "SELECT cover_ext,post_type FROM posts WHERE id=? AND deleted=0", (pid,))
                     require(row and row["cover_ext"], "封面不存在", 404)
-                    return read_image(self.covers, "p", pid, row["cover_ext"])
+                    return read_image(self.covers, "p", pid, row["cover_ext"], row["post_type"])
             if method == "GET" and path == "/admin":
                 return render_admin()
             if method == "GET" and path == "/admin/data":
@@ -668,9 +813,9 @@ class Community:
         if method == "GET" and path.startswith("/cover/"):
             pid = number(path.removeprefix("/cover/"))
             with self.transaction() as db:
-                row = one(db, "SELECT cover_ext FROM posts WHERE id=? AND hidden=0 AND deleted=0", (pid,))
+                row = one(db, "SELECT cover_ext,post_type FROM posts WHERE id=? AND hidden=0 AND deleted=0", (pid,))
                 require(row and row["cover_ext"], "封面不存在", 404)
-                return read_image(self.covers, "p", pid, row["cover_ext"])
+                return read_image(self.covers, "p", pid, row["cover_ext"], row["post_type"])
         if method == "GET" and path == "/captcha":
             with self.transaction(True) as db:
                 throttle(db, "captcha", ip, now)
@@ -682,11 +827,27 @@ class Community:
                 return self.login(data, ip, now)
             if path == "/auth/password":
                 return self.change_password(data, token, now)
+        if method == "GET" and q.get("audio") == "1" and (match := re.fullmatch(r"/posts/([0-9]+)", path)):
+            pid = number(match[1])
+            with self.transaction(True) as db:
+                throttle(db, "audio", ip, now)
+            with self.transaction() as db:
+                post = audio_post(db, pid)
+            audio = self.audio.resolve(pid, post["song_title"], post["artist"], self.audio_resolver)
+            require(audio, AUDIO_MISSING, 404)
+            # Moderation can hide or delete a post while the library is resolving it.
+            with self.transaction() as db:
+                audio_post(db, pid)
+            return audio
         if method == "GET" and path == "/leaderboard":
             with self.transaction(True) as db:
                 settle(db, now)
             with self.transaction() as db:
-                return leaderboard(db, q.get("period", "week"), now, token)
+                board = leaderboard(db, q.get("period", "week"), now, token)
+            fmt = q.get("format", "json")
+            if fmt in ("txt", "m3u"):
+                return export_playlist(board["playlist"], fmt)
+            return board
 
         with self.transaction(method != "GET") as db:
             if path.startswith("/posts") and method == "GET":
@@ -729,7 +890,7 @@ class Community:
                 require(user["muted_until"] <= now, "账号正在禁言中", 403)
                 if path == "/posts":
                     throttle(db, "post", str(uid), now)
-                    return post_song(db, data, uid, now)
+                    return create_post(db, data, uid, now)
                 match = re.fullmatch(r"/posts/([0-9]+)/(like|comments)", path)
                 if match:
                     pid = number(match[1])
@@ -764,34 +925,48 @@ def visible_post(db, pid):
     return row[0]
 
 
-def post_song(db, data, uid, now):
-    title = field(data, "song_title", 1, 80)
-    artist = field(data, "artist", 0, 80)
-    album = field(data, "album", 0, 80)
-    platform = field(data, "platform", 1, 20)
+def create_post(db, data, uid, now):
+    post_type = str(data.get("post_type") or "song").strip()
+    require(post_type in ("song", "discussion"), "未知帖子类型")
     client = field(data, "source_client", 1, 10, "web")
-    require(platform in PLATFORMS and client in ("web", "pc", "android"), "不支持的平台或客户端")
-    quote = field(data, "lyric_quote", 0, 180)
-    comment = field(data, "comment", 4, 1000)
+    require(client in ("web", "pc", "android"), "不支持的平台或客户端")
+    if post_type == "discussion":
+        title = field(data, "title", 2, 80, data.get("song_title", ""))
+        comment = field(data, "content", 4, 2000, data.get("comment", ""))
+        artist = album = platform = quote = ""
+        key = "disc:" + (compact(title) or normalize(title))
+        duplicate = "30 分钟内请勿重复发布同标题帖子"
+        value = data.get("image_b64", data.get("cover_b64"))
+        limit, label = MAX_DISCUSSION_IMAGE, "配图"
+    else:
+        title = field(data, "song_title", 1, 80)
+        artist = field(data, "artist", 0, 80)
+        album = field(data, "album", 0, 80)
+        platform = field(data, "platform", 1, 20)
+        require(platform in PLATFORMS, "不支持的平台或客户端")
+        quote = field(data, "lyric_quote", 0, 180)
+        comment = field(data, "comment", 4, 1000)
+        key = compact(title + artist) or normalize(title)
+        duplicate = "30 分钟内请勿重复推荐同一首歌"
+        value = data.get("cover_b64")
+        limit, label = MAX_COVER, "封面"
     tags = data.get("tags", [])
     require(isinstance(tags, list) and len(tags) <= 3, "最多添加 3 个标签")
     tags = [field({"tag": t}, "tag", 1, 16) for t in tags]
     require(len(set(map(normalize, tags))) == len(tags), "标签重复")
     moderate(db, title, artist, album, quote, comment, *tags)
-    key = compact(title + artist) or normalize(title)
     require(not one(db, "SELECT 1 FROM posts WHERE user_id=? AND song_key=? AND created_at>?",
-                    (uid, key, now - 1800)), "30 分钟内请勿重复推荐同一首歌", 409)
+                    (uid, key, now - 1800)), duplicate, 409)
     search = normalize(" ".join([title, artist, album, quote, comment, *tags]))
-    value = data.get("cover_b64")
-    cover = decode_image(value, MAX_COVER, "封面") if value not in (None, "") else None
-    pid = db.execute("""INSERT INTO posts(user_id,created_at,song_title,artist,album,platform,tags,
-                      lyric_quote,comment,source_client,song_key,search_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                     (uid, now, title, artist, album, platform, json.dumps(tags, ensure_ascii=False),
+    cover = decode_image(value, limit, label) if value not in (None, "") else None
+    pid = db.execute("""INSERT INTO posts(user_id,created_at,post_type,song_title,artist,album,platform,tags,
+                      lyric_quote,comment,source_client,song_key,search_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (uid, now, post_type, title, artist, album, platform, json.dumps(tags, ensure_ascii=False),
                       quote, comment, client, key, search)).lastrowid
     if cover:
         ext, raw = cover
         path = image_file(db.covers, "p", pid, ext)
-        write_image(path, raw)
+        write_media(path, raw)
         db.created_cover = path
         db.execute("UPDATE posts SET cover_ext=?,cover_ver=? WHERE id=?", (ext, now, pid))
     db.executemany("INSERT INTO post_tags(post_id,tag) VALUES(?,?)", [(pid, normalize(t)) for t in tags])
@@ -800,17 +975,23 @@ def post_song(db, data, uid, now):
 
 def list_posts(db, q, viewer, now):
     page, limit, offset = pagination(q)
+    post_type = q.get("post_type", "song")
+    require(post_type in ("song", "discussion", "all"), "未知帖子类型")
     tab = q.get("tab", "latest")
+    if tab in ("week", "month"):
+        require(post_type != "discussion", "讨论帖仅支持最新或热门排序")
+        post_type = "song"
     require(tab in ("latest", "hot", "week", "month"), "未知排序")
     start, end = period_bounds(tab, now) if tab in ("week", "month") else (0, 2**63-1)
     search = normalize(field(q, "q", 0, 100))
     tag = normalize(field(q, "tag", 0, 16))
     rows = db.execute("""SELECT c.*,EXISTS(SELECT 1 FROM likes l WHERE l.post_id=c.id AND l.user_id=?
             AND removed_at IS NULL) AS liked FROM post_cards c JOIN posts p ON p.id=c.id
-            WHERE c.created_at>=? AND c.created_at<? AND instr(p.search_text,?)>0
+            WHERE (?='all' OR c.post_type=?) AND c.created_at>=? AND c.created_at<? AND instr(p.search_text,?)>0
             AND (?='' OR EXISTS(SELECT 1 FROM post_tags t WHERE t.post_id=c.id AND t.tag=?))
             ORDER BY c.pinned DESC,CASE WHEN ? THEN c.like_count ELSE 0 END DESC,c.created_at DESC,c.id DESC
-            LIMIT ? OFFSET ?""", (viewer, start, end, search, tag, tag, tab != "latest", limit + 1, offset)).fetchall()
+            LIMIT ? OFFSET ?""", (viewer, post_type, post_type, start, end, search, tag, tag,
+                                   tab != "latest", limit + 1, offset)).fetchall()
     return dict(posts=[card(r) for r in rows[:limit]], page=page, limit=limit, has_more=len(rows) > limit)
 
 
@@ -825,7 +1006,7 @@ def list_comments(db, pid, q):
 
 
 def toggle_like(db, pid, owner, uid, ip, now):
-    require(owner != uid, "不能给自己的推荐点赞，去听听大家的分享吧")
+    require(owner != uid, "不能给自己的帖子点赞")
     removed = db.execute("UPDATE likes SET removed_at=? WHERE post_id=? AND user_id=? AND removed_at IS NULL",
                          (now, pid, uid)).rowcount
     if not removed:
@@ -879,9 +1060,10 @@ def recommenders(db, start, end, limit):
     # Count votes active just before the exclusive period boundary. A vote added
     # or withdrawn after midnight must not change a not-yet-settled leaderboard.
     return db.execute("""WITH scores AS (
-          SELECT p.id,p.user_id,p.song_title,p.artist,count(l.id) AS votes
+          SELECT p.id,p.user_id,p.song_title,p.artist,p.platform,p.cover_ext,p.cover_ver,
+                 count(l.id) AS votes
           FROM posts p JOIN users u ON p.user_id=u.id JOIN likes l ON l.post_id=p.id
-          WHERE p.created_at>=? AND p.created_at<? AND p.hidden=0 AND p.deleted=0 AND u.banned=0
+          WHERE p.post_type='song' AND p.created_at>=? AND p.created_at<? AND p.hidden=0 AND p.deleted=0 AND u.banned=0
           AND l.created_at<? AND (l.removed_at IS NULL OR l.removed_at>=?)
           GROUP BY p.id),
         ranked AS (
@@ -915,16 +1097,53 @@ def settle(db, now, periods=("month", "week")):
     return count
 
 
+def build_playlist(period, start, end, posts):
+    seen, tracks = set(), []
+    for row in posts:
+        key = row["song_key"] or row["id"]
+        if key in seen:
+            continue
+        seen.add(key)
+        tracks.append(dict(
+            rank=len(tracks) + 1, post_id=row["id"], song_title=row["song_title"],
+            artist=row["artist"], album=row["album"], platform=row["platform"], cover_url=cover_url(row),
+            audio_url=f"{PREFIX}/posts/{row['id']}?audio=1", like_count=row["like_count"],
+            author_name=row["display_name"],
+        ))
+        if len(tracks) == 20:
+            break
+    label = "本周" if period == "week" else "本月"
+    first, last = datetime.fromtimestamp(start, CST), datetime.fromtimestamp(end - 1, CST)
+    return dict(id=f"{period}-{start}", period=period, title=f"{label}热榜歌单 · {first:%m/%d} - {last:%m/%d}",
+                start_at=start, end_at=end, track_count=len(tracks), total_likes=sum(t["like_count"] for t in tracks),
+                covers=[t["cover_url"] for t in tracks if t["cover_url"]][:4], tracks=tracks)
+
+
+def export_playlist(playlist, fmt):
+    m3u = fmt == "m3u"
+    lines = ["#EXTM3U"] if m3u else []
+    for track in playlist["tracks"]:
+        # Keep user-supplied newlines out of M3U directives and URLs.
+        label = " ".join(f"{track['song_title']} - {track['artist']}".split())
+        if m3u:
+            lines.extend((f"#EXTINF:-1,{label}", track["audio_url"]))
+        else:
+            lines.append(label)
+    mime = "audio/x-mpegurl" if m3u else "text/plain"
+    return "".join(line + "\n" for line in lines).encode("utf-8"), mime + "; charset=utf-8"
+
+
 def leaderboard(db, period, now, token):
     viewer = require_user(db, token, now)["id"] if token else 0
     start, end = period_bounds(period, now)
     prev, _ = period_bounds(period, now, True)
     posts = db.execute("""SELECT p.*,EXISTS(SELECT 1 FROM likes WHERE post_id=p.id AND user_id=?
                     AND removed_at IS NULL) AS liked FROM post_cards p JOIN users u ON u.id=p.author_id
-                    WHERE u.banned=0 AND p.created_at>=? AND p.created_at<?
-                    ORDER BY p.like_count DESC,p.id LIMIT 20""", (viewer, start, end))
+                    WHERE p.post_type='song' AND u.banned=0 AND p.created_at>=? AND p.created_at<?
+                    ORDER BY p.like_count DESC,p.id LIMIT 20""", (viewer, start, end)).fetchall()
     top = [dict(rank=i, author=author(r), like_count=r["score"],
-                best_post=dict(id=r["id"], song_title=r["song_title"], artist=r["artist"], like_count=r["votes"]))
+                best_post=dict(id=r["id"], song_title=r["song_title"], artist=r["artist"],
+                               platform=r["platform"], cover_url=cover_url(r), like_count=r["votes"]))
            for i, r in enumerate(recommenders(db, start, end, 10), 1)]
     winners = db.execute("""SELECT w.rank,w.like_count,w.post_id,a.*,t.id AS tid,t.name,t.icon,t.style
         FROM leaderboard_awards w JOIN authors a ON a.author_id=w.user_id JOIN titles t ON w.title_id=t.id
@@ -932,7 +1151,7 @@ def leaderboard(db, period, now, token):
     last = [dict(rank=r["rank"], author=author(r), like_count=r["like_count"], post_id=r["post_id"],
                  title=dict(id=r["tid"], name=r["name"], icon=r["icon"], style=r["style"])) for r in winners]
     return dict(period=period, start_at=start, end_at=end, top_posts=[card(r) for r in posts],
-                top_recommenders=top, last_winners=last)
+                top_recommenders=top, last_winners=last, playlist=build_playlist(period, start, end, posts))
 
 
 def audit(db, now, ip, action, detail):
@@ -1056,7 +1275,7 @@ def admin_data(db, q):
     elif section == "titles":
         rows = db.execute("SELECT * FROM titles ORDER BY id DESC LIMIT ? OFFSET ?", args)
     elif section == "posts":
-        rows = db.execute("""SELECT p.id,u.username,p.song_title,p.artist,p.comment,p.tags,p.lyric_quote,p.cover_ext,p.cover_ver,
+        rows = db.execute("""SELECT p.id,p.post_type,u.username,p.song_title,p.artist,p.comment,p.tags,p.lyric_quote,p.cover_ext,p.cover_ver,
                        p.album,p.hidden,p.pinned,p.like_count,p.created_at FROM posts p JOIN users u ON p.user_id=u.id
                        WHERE p.deleted=0 ORDER BY p.id DESC LIMIT ? OFFSET ?""", args)
     elif section == "comments":
@@ -1309,12 +1528,15 @@ function show(r){
   add('编辑',()=>{resetForm(r);$('forge').scrollIntoView()});
   add('授予并佩戴',()=>assign(r,false));add('收回',()=>assign(r,true),true);
  }else if(section==='posts'){
+  const discussion=r.post_type==='discussion';
+  head.append(node('span',discussion?'[帖子]':'[推歌]',discussion?'badge violet':'badge mint'));
   if(r.cover_url){
-   const pic=node('img','','cover');pic.alt='歌曲封面';head.append(pic);
+   const pic=node('img','','cover');pic.alt=discussion?'帖子配图':'歌曲封面';head.append(pic);
    if(r.hidden)hiddenCover(pic,r.id);
    else{pic.loading='lazy';pic.src=r.cover_url}
   }
-  title('#'+r.id+'  '+r.song_title+' / '+r.artist);info('@'+r.username+' · '+date(r.created_at)+' · '+r.like_count+' 赞 · '+r.album);
+  title('#'+r.id+'  '+r.song_title+(r.artist?' / '+r.artist:''));
+  info(['@'+r.username,date(r.created_at),r.like_count+' 赞',r.album].filter(Boolean).join(' · '));
   para([r.lyric_quote,r.comment,JSON.parse(r.tags).join(' · ')].filter(Boolean).join('\n'));
   add(r.pinned?'取消置顶':'置顶',()=>act('pin',{post_id:r.id,enabled:!r.pinned}));
   add(r.hidden?'恢复':'隐藏',()=>act('hide',{post_id:r.id,enabled:!r.hidden}));
@@ -1397,20 +1619,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", self.admin_cookie_header)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        age = getattr(self, "image_cache_age", 0)
+        age = getattr(self, "cache_age", 0)
         self.send_header("Cache-Control", f"public, max-age={age}" if age else "no-store")
         self.send_header("X-Frame-Options", "DENY")
         super().end_headers()
 
     def send_body(self, status, payload, nonce=None):
-        image = isinstance(payload, bytes)
-        self.image_cache_age = 0
-        if image:
+        binary = isinstance(payload, bytes)
+        self.cache_age = 0
+        if binary:
             route = urlsplit(self.path).path
             if route.startswith(PREFIX + "/cover/"):
-                self.image_cache_age = 600
+                self.cache_age = 600
             elif route.startswith(PREFIX + "/avatar/"):
-                self.image_cache_age = 300
+                self.cache_age = 300
             body, mime = payload, nonce
         elif nonce:
             body = payload.encode("utf-8")
@@ -1421,7 +1643,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if image:
+        if binary:
             self.send_header("Content-Security-Policy", "default-src 'none'")
         elif nonce:
             self.send_header("Content-Security-Policy",
@@ -1429,6 +1651,44 @@ class Handler(BaseHTTPRequestHandler):
                              "connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
+
+    def send_audio(self, audio):
+        with audio.open() as (stream, size):
+            ranges = self.headers.get_all("Range", [])
+            start, end = 0, size - 1
+            self.cache_age = 0
+            if ranges:
+                interval = audio_range(ranges[0], size) if len(ranges) == 1 else None
+                if interval is None:
+                    self.send_response(416)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                start, end = interval
+            stream.seek(start)
+            remaining = end - start + 1
+            self.cache_age = 1800
+            self.send_response(206 if ranges else 200)
+            self.send_header("Content-Type", audio.mime)
+            self.send_header("Content-Length", str(remaining))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("X-Audio-Source", audio.source)
+            if ranges:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            # Once headers have gone out, never append a JSON error to a partial stream.
+            try:
+                while remaining:
+                    chunk = stream.read(min(65536, remaining))
+                    if not chunk:
+                        self.close_connection = True
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except OSError:
+                self.close_connection = True
 
     def body(self, path):
         lengths = self.headers.get_all("Content-Length", [])
@@ -1492,7 +1752,9 @@ class Handler(BaseHTTPRequestHandler):
                 lifetime = 0 if logout else 30 * 86400
                 self.admin_cookie_header = (f"limbus_admin={value}; Path={PREFIX}/admin; Max-Age={lifetime}; "
                                             "HttpOnly; Secure; SameSite=Strict")
-            if isinstance(result, tuple):
+            if isinstance(result, AudioFile):
+                self.send_audio(result)
+            elif isinstance(result, tuple):
                 self.send_body(200, result[0], result[1])
             else:
                 self.send_body(200, {"ok": True, **result})
@@ -1502,7 +1764,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Closing with a full receive buffer can reset the socket on Windows
                 # before the peer sees the 413. Discard only a bounded in-flight tail.
                 self.close_connection = True
-                remaining = min(int(self.headers["Content-Length"]), 256 * 1024)
+                remaining = min(int(self.headers["Content-Length"]), MAX_POST_BODY + 16384)
                 deadline = time.monotonic() + 0.2
                 try:
                     self.connection.settimeout(0.05)
@@ -1551,7 +1813,235 @@ class CommunityServer(ThreadingHTTPServer):
             self.slots.release()
 
 
+_PREVIEW_ALLOWED_HOSTS = (
+    "itunes.apple.com",
+    "audio-ssl.itunes.apple.com",
+    "api.deezer.com",
+    "cdnt-preview.dzcdn.net",
+)
+_PREVIEW_ALLOWED_SUFFIXES = (".mzstatic.com", ".dzcdn.net", ".itunes.apple.com")
+_PREVIEW_BAD_TOKENS = ("karaoke", "instrumental", "off vocal", "off-vocal", "8-bit", "music box", "piano cover")
+_PREVIEW_PAREN_RE = re.compile(r"[\(（\[【][^\)）\]】]{1,80}[\)）\]】]")
+_PREVIEW_ARTIST_SPLIT_RE = re.compile(r"\s*(?:/|&|,|、|×|x|vs\.?|feat\.?|ft\.?)\s*", re.I)
+
+
+def _preview_host_allowed(host):
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    return h in _PREVIEW_ALLOWED_HOSTS or any(h.endswith(s) for s in _PREVIEW_ALLOWED_SUFFIXES)
+
+
+def _preview_public_ip_ok(host):
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for _, _, _, _, sockaddr in infos:
+        ip = ipaddress.ip_address(sockaddr[0])
+        if not ip.is_global:
+            return False
+    return True
+
+
+def _preview_normalize_audio_mime(ct, head):
+    ct = (ct or "").split(";", 1)[0].strip().lower()
+    if ct in ("audio/mp4", "audio/x-m4a", "audio/m4a", "audio/x-m4p", "audio/m4p", "audio/aac", "video/mp4"):
+        return "audio/mp4"
+    if ct in ("audio/mpeg", "audio/mp3"):
+        return "audio/mpeg"
+    if head and len(head) >= 12 and head[4:8] == b"ftyp":
+        return "audio/mp4"
+    if head and (head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)):
+        return "audio/mpeg"
+    return ""
+
+
+def _preview_fetch_bytes(url, *, max_bytes, expect_audio=False):
+    class _NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    cur = url
+    opener = build_opener(_NoRedirect())
+    for _ in range(3):
+        parsed = urlsplit(cur)
+        if parsed.scheme != "https" or not _preview_host_allowed(parsed.hostname):
+            return None, ""
+        if not _preview_public_ip_ok(parsed.hostname):
+            return None, ""
+        req = Request(cur, headers={"User-Agent": "WuxianLyric-Community/1.4"})
+        try:
+            with opener.open(req, timeout=8) as resp:
+                code = getattr(resp, "status", 200)
+                if code in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location", "")
+                    if not loc:
+                        return None, ""
+                    cur = loc
+                    continue
+                if code != 200:
+                    return None, ""
+                ct = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                chunks, total = [], 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None, ""
+                    chunks.append(chunk)
+                blob = b"".join(chunks)
+                if expect_audio:
+                    ct = _preview_normalize_audio_mime(ct, blob[:16])
+                    if ct not in ("audio/mpeg", "audio/mp4"):
+                        return None, ""
+                return blob, ct
+        except Exception:
+            return None, ""
+    return None, ""
+
+
+def _preview_strip_parens(text):
+    cleaned = _PREVIEW_PAREN_RE.sub(" ", text or "")
+    return " ".join(cleaned.split()).strip()
+
+
+def _preview_artist_tokens(artist):
+    raw = _preview_strip_parens(artist)
+    parts = [compact(p) for p in _PREVIEW_ARTIST_SPLIT_RE.split(raw) if compact(p)]
+    full = compact(artist)
+    if full and full not in parts:
+        parts.insert(0, full)
+    return parts
+
+
+def _preview_match_score(target_title, target_artist, cand_title, cand_artist):
+    qt_raw, qt_clean = compact(target_title), compact(_preview_strip_parens(target_title))
+    ct_raw, ct_clean = compact(cand_title), compact(_preview_strip_parens(cand_title))
+    if not qt_raw or not ct_raw:
+        return -1
+    if ct_raw == qt_raw or (qt_clean and ct_clean and ct_clean == qt_clean):
+        score = 6
+    elif (qt_raw in ct_raw or ct_raw in qt_raw
+          or (qt_clean and ct_clean and len(min(qt_clean, ct_clean, key=len)) >= 2
+              and (qt_clean in ct_clean or ct_clean in qt_clean))):
+        score = 4
+    else:
+        return -1
+    qa_tokens = _preview_artist_tokens(target_artist)
+    ca_tokens = _preview_artist_tokens(cand_artist)
+    ca_full = compact(cand_artist)
+    if qa_tokens and ca_full:
+        if any(tok == ca_full or tok in ca_tokens for tok in qa_tokens):
+            score += 5
+        elif any((len(tok) >= 2 and (tok in ca_full or any(tok in ct or ct in tok for ct in ca_tokens if len(ct) >= 2)))
+                 for tok in qa_tokens):
+            score += 3
+        else:
+            return -1
+    low_t = normalize(target_title)
+    low_c = normalize(cand_title + " " + cand_artist)
+    for tok in _PREVIEW_BAD_TOKENS:
+        if tok in low_c and tok not in low_t:
+            score -= 5
+    return score
+
+
+def _preview_build_queries(title, artist):
+    t_raw = (title or "").strip()
+    t_clean = _preview_strip_parens(t_raw) or t_raw
+    a_raw = (artist or "").strip()
+    a_parts = [p.strip() for p in _PREVIEW_ARTIST_SPLIT_RE.split(_preview_strip_parens(a_raw)) if p.strip()]
+    a_primary = a_parts[0] if a_parts else a_raw
+    candidates = [
+        " ".join(p for p in (t_raw, a_raw) if p),
+        " ".join(p for p in (t_clean, a_primary) if p),
+        t_clean,
+    ]
+    out = []
+    for q in candidates:
+        q = " ".join(q.split()).strip()
+        if q and q not in out:
+            out.append(q)
+    return out
+
+
+def resolve_public_preview_audio(title, artist):
+    """Resolve official public 30s catalog previews from Apple iTunes or Deezer."""
+    queries = _preview_build_queries(title, artist)
+    if not queries:
+        return None
+    # 1) Apple iTunes Search API (official public previewUrl, localized JP/CN/US storefronts)
+    best_url, best_score = "", 0
+    storefronts = (("JP", "ja_jp"), ("CN", "zh_cn"), ("US", "en_us"))
+    for query in queries:
+        q_enc = quote(query)
+        for country, lang in storefronts:
+            raw, _ = _preview_fetch_bytes(
+                f"https://itunes.apple.com/search?term={q_enc}&media=music&entity=song&limit=6&country={country}&lang={lang}",
+                max_bytes=256 * 1024,
+            )
+            if not raw:
+                continue
+            try:
+                items = json.loads(raw.decode("utf-8", errors="replace")).get("results") or []
+            except Exception:
+                items = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                purl = str(item.get("previewUrl") or "").strip()
+                if not purl:
+                    continue
+                sc = _preview_match_score(title, artist, str(item.get("trackName") or ""), str(item.get("artistName") or ""))
+                if sc > best_score:
+                    best_score, best_url = sc, purl
+            if best_score >= 9:
+                break
+        if best_score >= 8:
+            break
+    if best_url and best_score >= 4:
+        data, mime = _preview_fetch_bytes(best_url, max_bytes=MAX_AUDIO, expect_audio=True)
+        if data and mime:
+            return data, mime, "itunes-preview"
+
+    # 2) Deezer Public Search API (official public preview MP3)
+    best_url, best_score = "", 0
+    for query in queries[:2]:
+        raw, _ = _preview_fetch_bytes(f"https://api.deezer.com/search?q={quote(query)}&limit=6", max_bytes=256 * 1024)
+        if not raw:
+            continue
+        try:
+            items = json.loads(raw.decode("utf-8", errors="replace")).get("data") or []
+        except Exception:
+            items = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            purl = str(item.get("preview") or "").strip()
+            if not purl:
+                continue
+            art = item.get("artist")
+            art_name = art.get("name", "") if isinstance(art, dict) else ""
+            sc = _preview_match_score(title, artist, str(item.get("title") or ""), str(art_name))
+            if sc > best_score:
+                best_score, best_url = sc, purl
+        if best_score >= 8:
+            break
+    if best_url and best_score >= 4:
+        data, mime = _preview_fetch_bytes(best_url, max_bytes=MAX_AUDIO, expect_audio=True)
+        if data and mime:
+            return data, mime, "deezer-preview"
+    return None
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    with CommunityServer(Community()) as server:
+    enable_preview = os.environ.get("COMMUNITY_PREVIEW_AUDIO", "1").strip() != "0"
+    resolver = resolve_public_preview_audio if enable_preview else None
+    with CommunityServer(Community(audio_resolver=resolver)) as server:
         server.serve_forever()

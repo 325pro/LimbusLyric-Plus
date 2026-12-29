@@ -24,7 +24,7 @@ import sys
 from dataclasses import replace
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from ..config import ConfigManager
@@ -118,6 +118,11 @@ class OverlayManager(QObject):
         self._auto_screenshot_suppressed: bool = False
 
         # Background poll timer for OS screenshot tool detection
+        self._topmost_guard_timer = QTimer(self) if sys.platform == "win32" else None
+        if self._topmost_guard_timer is not None:
+            self._topmost_guard_timer.setInterval(600)
+            self._topmost_guard_timer.timeout.connect(self._enforce_windows_topmost)
+
         self._screenshot_poll_timer = QTimer(self)
         self._screenshot_poll_timer.setInterval(_SCREENSHOT_POLL_MS)
         self._screenshot_poll_timer.timeout.connect(self._poll_screenshot_tool)
@@ -347,6 +352,8 @@ class OverlayManager(QObject):
         )
 
     def _init_rendering(self, window: GpuOverlayWindow) -> None:
+        if self._topmost_guard_timer is not None:
+            window.installEventFilter(self)
         window.gpu_failed.connect(self._on_gpu_failure)
         window.set_max_render_fps(self._max_render_fps)
         window.set_retro_mode(self._retro_mode)
@@ -827,6 +834,7 @@ class OverlayManager(QObject):
         if self._closed or not frames:
             return
 
+        guard_changed = self._playback_cleared or self._manually_faded_out
         valid_received = False
         has_active_frame = False
         for mode_id, frame in frames.items():
@@ -835,6 +843,7 @@ class OverlayManager(QObject):
             valid_received = True
             self._last_frames[mode_id] = frame
             effective_paused = bool(frame.paused_hidden) and self._pause_hide_enabled
+            guard_changed |= self._mode_paused_hidden[mode_id] != effective_paused
             self._mode_paused_hidden[mode_id] = effective_paused
             if not effective_paused:
                 has_active_frame = True
@@ -853,6 +862,9 @@ class OverlayManager(QObject):
             self._paused_hidden = False
 
         suppressed = self.is_screenshot_suppressed
+
+        if guard_changed:
+            self._sync_topmost_guard()
 
         # Teleprompter
         if "teleprompter" in self._enabled_modes and "teleprompter" in frames:
@@ -921,6 +933,7 @@ class OverlayManager(QObject):
         if self._closed:
             return
         self._playback_cleared = True
+        self._sync_topmost_guard()
         self._last_frames.clear()
         self._paused_hidden = False
         for mode_id in ALL_OVERLAY_MODES:
@@ -950,6 +963,7 @@ class OverlayManager(QObject):
         if self._closed:
             return
         self._manually_faded_out = True
+        self._sync_topmost_guard()
         suppressed = self.is_screenshot_suppressed
         for surface in (self._teleprompter, self._desktop_bar, self._dynamic_island):
             if surface is None:
@@ -1030,11 +1044,16 @@ class OverlayManager(QObject):
         self._manual_screenshot_suppressed = suppressed
         self._sync_visibility_for_suppression()
 
+    def close(self) -> None:
+        self.shutdown()
+
     def shutdown(self) -> None:
         """Gracefully stop timers and dispose all overlay windows."""
         if self._closed:
             return
         self._closed = True
+        if self._topmost_guard_timer is not None:
+            self._topmost_guard_timer.stop()
         self._screenshot_poll_timer.stop()
 
         for surface in (self._teleprompter, self._desktop_bar, self._dynamic_island):
@@ -1169,6 +1188,8 @@ class OverlayManager(QObject):
                 namespace=namespace,
             )
         self._apply_capture_exclusion(widget)
+        if not prev_visible:
+            self._enforce_windows_topmost(force=True)
 
     def _apply_capture_exclusion(self, widget: Any) -> None:
         if self._overlay_helper is None:
@@ -1178,8 +1199,43 @@ class OverlayManager(QObject):
         except Exception:
             pass
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # Includes autonomous island hover hides and the end of a graceful fade.
+        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._sync_topmost_guard()
+        return super().eventFilter(watched, event)
+
+    def _sync_topmost_guard(self) -> list[GpuOverlayWindow]:
+        timer = self._topmost_guard_timer
+        if timer is None:
+            return []
+        visible = []
+        if (not self._closed and not self._paused_hidden and not self.is_screenshot_suppressed
+                and not self._playback_cleared and not self._manually_faded_out
+                and callable(getattr(self._overlay_helper, "ensure_topmost", None))):
+            for mode, surface in (("teleprompter", self._teleprompter),
+                                  ("desktop_bar", self._desktop_bar),
+                                  ("dynamic_island", self._dynamic_island)):
+                if (mode in self._enabled_modes and not self._is_mode_paused_hidden(mode)
+                        and surface is not None and surface.isVisible()):
+                    visible.append(surface)
+        if visible and not timer.isActive():
+            timer.start()
+        elif not visible and timer.isActive():
+            timer.stop()
+        return visible
+
+    def _enforce_windows_topmost(self, *, force: bool = False) -> None:
+        for surface in self._sync_topmost_guard():
+            # Native checks ignore our own PID. Lift higher siblings after a repair.
+            if self._overlay_helper.ensure_topmost(surface, force=force):
+                force = True
+
     def _ensure_overlay_z_order(self) -> None:
         """Keep interactive DesktopBar & DynamicIsland stacked cleanly above full-screen Teleprompter."""
+        if self._topmost_guard_timer is not None:
+            self._enforce_windows_topmost(force=True)
+            return
         if self._closed or self._teleprompter is None or not self._teleprompter.isVisible():
             return
         for surface in (self._desktop_bar, self._dynamic_island):
@@ -1209,6 +1265,7 @@ class OverlayManager(QObject):
                 anchor_top=False,
                 namespace="wuxian-desktop-bar",
             )
+        self._enforce_windows_topmost(force=True)
         self.bar_lock_changed.emit(locked)
 
     def _on_bar_position_changed(self, x: int, y: int) -> None:
@@ -1287,6 +1344,7 @@ class OverlayManager(QObject):
             return
         suppressed = self.is_screenshot_suppressed
         if suppressed:
+            self._sync_topmost_guard()
             if self._teleprompter is not None:
                 self._teleprompter.set_overlay_visible(False)
             if self._desktop_bar is not None:
@@ -1307,6 +1365,7 @@ class OverlayManager(QObject):
             cached = self._last_frames.get("teleprompter")
             if cached is not None and not cached.paused_hidden:
                 tp.update_frame(cached)
+            self._enforce_windows_topmost(force=True)
 
         if "desktop_bar" in self._enabled_modes and not self._is_mode_paused_hidden("desktop_bar"):
             bar = self._ensure_desktop_bar()

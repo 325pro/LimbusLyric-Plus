@@ -14,6 +14,7 @@ import time
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 
@@ -23,6 +24,13 @@ from ..version import APP_EN_NAME, APP_LEGACY_NAME, APP_VERSION, parse_version_k
 from .local_lyrics import _atomic_write
 from .lyric_parser import _finish, normalize_text, parse_lyric
 from .lyric_providers import LyricProviderEngine, score_candidate
+from .splayer_ai import (
+    AiCommandCoordinator,
+    AiLyricStore,
+    AiReviewStore,
+    SPlayerAiError,
+    SPlayerAiRelay,
+)
 
 _HOST = "127.0.0.1"
 _PROTOCOL = "limbus-splayer-v2"
@@ -145,10 +153,18 @@ class SPlayerBridge:
     """Call poll() from a worker or start() for a background poller and push listener."""
 
     def __init__(self, api_port: int = 14558, bridge_port: int = 14568, *,
-                 show_vocalizations: bool = True, mcp_port: int = 14559, access_key: str = ""):
+                 show_vocalizations: bool = True, mcp_port: int = 14559, access_key: str = "",
+                 ai_review_store=None, ai_lyric_store=None, ai_auto_save_lyric=None):
         self.api_port, self.bridge_port = api_port, bridge_port
         self.mcp_port, self.access_key = mcp_port, access_key
         self.show_vocalizations = show_vocalizations
+        self.ai_review_store = ai_review_store if ai_review_store is not None else AiReviewStore()
+        self.ai_lyric_store = ai_lyric_store if ai_lyric_store is not None else AiLyricStore()
+        self._ai_auto_save_lyric = (
+            None if ai_auto_save_lyric is None else bool(ai_auto_save_lyric)
+        )
+        self._ai_relay = SPlayerAiRelay()
+        self._ai_commands = AiCommandCoordinator()
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -169,6 +185,27 @@ class SPlayerBridge:
         self.lyric_empty = False
         self.lyric_offset_ms = 0
         self.lyric_revision = 0
+
+    @property
+    def ai_auto_save_lyric(self) -> bool:
+        override = getattr(self, "_ai_auto_save_lyric", None)
+        if override is not None:
+            return bool(override)
+        try:
+            from ..config import get_config_dir
+
+            raw = (get_config_dir() / "wuxian_v3_settings.json").read_text(encoding="utf-8-sig")
+            data = json.loads(raw)
+            ai = data.get("ai_workbench") if isinstance(data, dict) else None
+            if isinstance(ai, dict) and type(ai.get("auto_save_lyric")) is bool:
+                return ai["auto_save_lyric"]
+        except Exception:
+            pass
+        return True
+
+    @ai_auto_save_lyric.setter
+    def ai_auto_save_lyric(self, value) -> None:
+        self._ai_auto_save_lyric = bool(value)
 
     @property
     def snapshot(self) -> PlaybackSnapshot | None:
@@ -485,6 +522,7 @@ class SPlayerBridge:
                         "SPlayer push listener failed to bind %s:%s (%s); continuing with polling loop",
                         _HOST, self.bridge_port, exc,
                     )
+            server_ready = self._server is not None
 
             def worker():
                 while not stop.is_set():
@@ -497,6 +535,9 @@ class SPlayerBridge:
 
             self._thread = threading.Thread(target=worker, name="Wuxian-SPlayer-Poll", daemon=True)
             self._thread.start()
+        if server_ready:
+            self._ai_relay.open()
+            self._ai_commands.open()
 
     def shutdown(self, *, blocking: bool = True, join_timeout: float = 3.5) -> threading.Thread | None:
         """Stop bridge server and poller. Set blocking=False to tear down cleanly off the GUI thread."""
@@ -515,6 +556,16 @@ class SPlayerBridge:
             self._pending = ""
             self._online = False
             self._set_lyric()
+
+        # Wake long-poll waiters and interrupt in-flight relay sockets off the GUI path.
+        try:
+            self._ai_commands.close()
+        except Exception:
+            pass
+        try:
+            self._ai_relay.close()
+        except Exception:
+            pass
 
         def _teardown() -> None:
             if server is not None:
@@ -560,64 +611,390 @@ class SPlayerBridge:
             self._wake.set()
         return success
 
+    # -- AI assistant bridge support -------------------------------------------------
+    def ai_command_status(self) -> dict:
+        return self._ai_commands.status()
+
+    def request_ai_command(self, action: str, force_refresh: bool = False, payload=None) -> dict:
+        if action not in AiCommandCoordinator.ACTIONS:
+            return {"ok": False, "message": "不支持的 AI 请求。"}
+        if self._server is None:
+            return {"ok": False, "message": "提词器直连未开启。请先启用 SPlayer-Next 直连。"}
+        return self._ai_commands.request_command(action, force_refresh, payload=payload)
+
+    def _apply_ai_review_push(self, client, origin, payload):
+        def check_push():
+            self._ai_commands.check_command_push(payload, "generate_review", client, origin)
+
+        check_push()
+        result = self.ai_review_store.add(payload, before_commit=check_push)
+        if not result.get("ok"):
+            reason = result.get("reason", "review-storage-failed")
+            status = {"invalid-review-payload": 400, "stale-ai-review": 409}.get(reason, 500)
+            raise SPlayerAiError(status, reason)
+        record = result["record"]
+        self._ai_commands.complete_command_push(
+            payload, "generate_review", origin,
+            record["id"], record["title"], "已生成最新乐评",
+        )
+        return {
+            "ok": True,
+            "id": record["id"],
+            "revision": result["revision"],
+            "count": result["count"],
+        }
+
+    def _apply_ai_lyric_save(self, client, origin, payload):
+        def check_push():
+            self._ai_commands.check_command_push(payload, "translate_lyric", client, origin)
+
+        check_push()
+        if payload.get("automatic") is True and not self.ai_auto_save_lyric:
+            return {"ok": False, "reason": "auto-save-disabled"}
+        result = self.ai_lyric_store.save(payload, overwrite=True, before_commit=check_push)
+        if not result.get("ok"):
+            reason = result.get("reason", "lyric-write-failed")
+            raise SPlayerAiError(400 if reason == "invalid-lyric-payload" else 500, reason)
+        record = result.get("record") or {}
+        message = "已写入播放器歌词库" if result.get("mode") == "repo" else "已保存至暂存目录"
+        self._ai_commands.complete_command_push(
+            payload, "translate_lyric", origin,
+            record.get("id"), record.get("title", ""), message,
+        )
+        return result
+
+    def _apply_ai_lyric_push(self, client, origin, payload):
+        key = payload.get("trackKey")
+        lines = payload.get("lines")
+        track_obj = payload.get("track")
+        if (
+            not isinstance(key, str)
+            or not key
+            or len(key) > 2048
+            or not isinstance(lines, list)
+            or not lines
+        ):
+            raise SPlayerAiError(400, "invalid-lyric-payload")
+        if track_obj is not None and (
+            not isinstance(track_obj, dict) or _track_key(track_obj) != key
+        ):
+            raise SPlayerAiError(400, "invalid-lyric-payload")
+        with self._lock:
+            if self._server is None:
+                raise SPlayerAiError(503, "bridge-unavailable")
+            if not self._online or not self._key or self._key != key:
+                self._wake.set()
+                raise SPlayerAiError(409, "track-not-current")
+            if self._snapshot is not None:
+                track = self._snapshot.track
+            else:
+                track = TrackInfo(
+                    title=str((track_obj or {}).get("title") or key),
+                    track_id=key,
+                    player_name="SPlayer-Next",
+                    player_id="splayer",
+                    source_platform="splayer",
+                )
+            epoch = self._epoch
+            show_vocalizations = self.show_vocalizations
+        try:
+            parsed = parse_splayer_lyrics(
+                {"lines": lines, "lyric_empty": False}, track, show_vocalizations
+            )
+        except _ERRORS as exc:
+            raise SPlayerAiError(422, "lyric-ingest-failed") from exc
+        if not parsed.lines and not parsed.is_instrumental:
+            raise SPlayerAiError(422, "lyric-ingest-failed")
+        with self._lock:
+            if self._server is None:
+                raise SPlayerAiError(503, "bridge-unavailable")
+            if epoch != self._epoch or not self._online or self._key != key:
+                self._wake.set()
+                raise SPlayerAiError(409, "track-not-current")
+            self._set_lyric(parsed, force_bump=True)
+            if "lyricOffsetMs" in payload:
+                self.lyric_offset_ms = round(_num(payload["lyricOffsetMs"]))
+            revision = self.lyric_revision
+            self._wake.set()
+        response = {"ok": True, "lines": len(parsed.lines), "revision": revision}
+        if payload.get("saveToPlayer") is True and self.ai_auto_save_lyric:
+            response["saved"] = self.ai_lyric_store.save(payload)
+        return response
+
+
+_CORS_ALLOWED_HEADERS = (
+    "X-Limbus-Bridge, X-Limbus-Client, X-Limbus-Token, "
+    "X-Limbus-Relay-Token, Content-Type"
+)
+_CORS_ALLOWED_HEADER_NAMES = frozenset(
+    {"x-limbus-bridge", "x-limbus-client", "x-limbus-token", "x-limbus-relay-token", "content-type"}
+)
+_BRIDGE_POST_LIMITS = {
+    "/notify": 65536,
+    "/push-lyrics": _LIMIT,
+    "/push-ai-lyrics": _LIMIT,
+    "/push-ai-review": 262144,
+    "/save-ai-lyric": _LIMIT,
+    "/ai-command/result": 16384,
+    "/ai-relay/start": 524288,
+    "/ai-relay/cancel": 4096,
+}
+_OPTIONS_METHODS = {
+    "/pair": "GET",
+    "/ping": "GET",
+    "/status": "GET",
+    "/notify": "POST",
+    "/push-lyrics": "POST",
+    "/push-ai-lyrics": "POST",
+    "/push-ai-review": "POST",
+    "/save-ai-lyric": "POST",
+    "/ai-command/poll": "GET",
+    "/ai-command/result": "POST",
+    "/ai-relay/start": "POST",
+    "/ai-relay/poll": "GET",
+    "/ai-relay/cancel": "POST",
+}
+
+
+def _origin_allowed(origin: str) -> bool:
+    if not isinstance(origin, str):
+        return False
+    origin = origin.strip()
+    if not origin:
+        return False
+    low = origin.lower()
+    if low in (
+        "null",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ):
+        return True
+    if low.startswith("file://"):
+        return True
+    try:
+        parsed = urlsplit(origin)
+        scheme = parsed.scheme.lower()
+        if scheme == "app":
+            return True
+        if scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+            if parsed.username is not None or parsed.password is not None:
+                return False
+            _ = parsed.port
+            return bool(parsed.netloc)
+    except ValueError:
+        return False
+    return False
+
 
 class _Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(3)
+        self._cors_origin = ""
 
     def log_message(self, *args):
         pass
 
     def _reply(self, status, body):
-        raw = json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError):
+            status = 500
+            raw = b'{"ok":false,"error":"serialization-failed"}'
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Origin")
+            if self._cors_origin:
+                self.send_header("Access-Control-Allow-Origin", self._cors_origin)
+                if self.command == "OPTIONS" and status == 200:
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", _CORS_ALLOWED_HEADERS)
+            self.end_headers()
+            self.wfile.write(raw)
+        except OSError:
+            pass
+
+    def _check_source(self):
+        self._cors_origin = ""
+        host_values = self.headers.get_all("Host", [])
+        port = self.server.server_port
+        allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if len(host_values) != 1 or host_values[0].strip().lower() not in allowed_hosts:
+            return False, "invalid-host"
+        origin_values = self.headers.get_all("Origin", [])
+        if origin_values:
+            if len(origin_values) != 1:
+                return False, "invalid-origin"
+            origin = origin_values[0].strip()
+            if not _origin_allowed(origin):
+                return False, "invalid-origin"
+            self._cors_origin = origin
+        return True, ""
+
+    def _read_json_body(self, limit):
+        if self.headers.get("Transfer-Encoding"):
+            return 413, {"ok": False, "error": "bad-length"}
+        length_raw = (self.headers.get("Content-Length") or "").strip()
+        if not re.fullmatch(r"[0-9]+", length_raw):
+            return 413, {"ok": False, "error": "bad-length"}
+        length = int(length_raw)
+        if not 0 < length <= limit:
+            return 413, {"ok": False, "error": "bad-length"}
+        if self.headers.get_content_type() != "application/json":
+            return 415, {"ok": False, "error": "expected-json"}
+        try:
+            data = self.rfile.read(length)
+        except OSError:
+            return 400, {"ok": False, "error": "bad-request"}
+        if len(data) != length:
+            return 400, {"ok": False, "error": "bad-request"}
+        try:
+            body = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeError, RecursionError):
+            return 400, {"ok": False, "error": "bad-request"}
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "bad-request"}
+        return None, body
 
     def _dispatch(self):
         bridge = self.server.bridge
+        ok, code = self._check_source()
+        if not ok:
+            return 403, {"ok": False, "error": code}
+        path = self.path.partition("?")[0].rstrip("/") or "/"
+        query = self.path.partition("?")[2]
+        if self.command == "GET" and path == "/ping":
+            return 200, {"ok": True, "app": "LimbusLyric", "protocol": _PROTOCOL}
         client = self.headers.get("X-Limbus-Client", "")
         token = self.headers.get("X-Limbus-Token", "")
-        if (self.headers.get("Host") != f"{_HOST}:{self.server.server_port}" or self.headers.get("Origin")
-                or self.headers.get("X-Limbus-Bridge") != _PROTOCOL
-                or not re.fullmatch(r"[a-f0-9]{32}", client) or not token.isascii()):
-            return 403, {"error": "invalid-client"}
+        if (
+            self.headers.get("X-Limbus-Bridge") != _PROTOCOL
+            or not re.fullmatch(r"[a-f0-9]{32}", client)
+            or not token.isascii()
+        ):
+            return 403, {"ok": False, "error": "invalid-client"}
         with bridge._lock:
             if bridge._server is not self.server:
-                return 503, {"error": "closing"}
-            if self.path == "/pair" and self.command == "GET":
+                return 503, {"ok": False, "error": "closing"}
+            if self.command == "GET" and path == "/pair":
                 if len(bridge._sessions) >= 64:
                     bridge._sessions.pop(next(iter(bridge._sessions)))
-                token = secrets.token_urlsafe(32)
-                bridge._sessions[client] = [token, -1]
-                return 200, dict(ok=True, app=APP_LEGACY_NAME, protocol=_PROTOCOL, client=client, token=token)
+                new_token = secrets.token_urlsafe(32)
+                bridge._sessions[client] = [new_token, -1]
+                return 200, dict(
+                    ok=True, app=APP_LEGACY_NAME, protocol=_PROTOCOL,
+                    client=client, token=new_token,
+                )
             session = bridge._sessions.get(client)
             if not session or not secrets.compare_digest(token, session[0]):
-                return 401, {"error": "bad-token"}
-            if self.path == "/status" and self.command == "GET":
+                return 401, {"ok": False, "error": "bad-token"}
+            if self.command == "GET" and path == "/status":
                 return 200, dict(bridge.status(), client=client)
-        if self.command != "POST" or self.path not in ("/notify", "/push-lyrics"):
-            return 404, {"error": "unknown-endpoint"}
-        length = int(self.headers.get("Content-Length", 0))
-        push = self.path == "/push-lyrics"
-        if self.headers.get("Transfer-Encoding") or not 0 < length <= (_LIMIT if push else 65536):
-            return 413, {"error": "bad-length"}
-        if self.headers.get_content_type() != "application/json":
-            return 415, {"error": "expected-json"}
-        body = json.loads(self.rfile.read(length))
-        if not isinstance(body, dict):
-            return 400, {"error": "bad-request"}
-        return bridge._event(client, token, body, push)
+
+        if self.command == "GET":
+            if path == "/ai-relay/poll":
+                try:
+                    values = parse_qs(query, keep_blank_values=True, max_num_fields=3)
+                    ids, waits = values.get("id", []), values.get("wait", ["0"])
+                    if (
+                        len(ids) != 1
+                        or len(waits) != 1
+                        or not re.fullmatch(r"(?:[0-9]|1[0-5])", waits[0])
+                    ):
+                        raise ValueError
+                except ValueError:
+                    raise SPlayerAiError(400, "invalid-relay-query") from None
+                job_token = self.headers.get("X-Limbus-Relay-Token", "")
+                return 200, bridge._ai_relay.poll(ids[0], client, job_token, int(waits[0]))
+            if path == "/ai-command/poll":
+                try:
+                    values = parse_qs(query, keep_blank_values=True, max_num_fields=4)
+                    waits = values.get("wait", ["0"])
+                    if len(waits) != 1 or not re.fullmatch(r"(?:[0-9]|1[0-5])", waits[0]):
+                        raise ValueError
+                except ValueError:
+                    raise SPlayerAiError(400, "invalid-command-wait") from None
+
+                def authorized():
+                    with bridge._lock:
+                        if bridge._server is not self.server:
+                            return False
+                        sess = bridge._sessions.get(client)
+                        return bool(sess and secrets.compare_digest(token, sess[0]))
+
+                return 200, bridge._ai_commands.poll(
+                    client, int(waits[0]), authorized=authorized,
+                    origin=self.headers.get("Origin", ""),
+                )
+            return 404, {"ok": False, "error": "unknown-endpoint"}
+
+        if self.command != "POST" or path not in _BRIDGE_POST_LIMITS:
+            return 404, {"ok": False, "error": "unknown-endpoint"}
+        error_status, body = self._read_json_body(_BRIDGE_POST_LIMITS.get(path, _LIMIT))
+        if error_status is not None:
+            return error_status, body
+        origin = self.headers.get("Origin", "")
+        if path in ("/notify", "/push-lyrics"):
+            return bridge._event(client, token, body, path == "/push-lyrics")
+        if path == "/push-ai-review":
+            return 200, bridge._apply_ai_review_push(client, origin, body)
+        if path == "/save-ai-lyric":
+            return 200, bridge._apply_ai_lyric_save(client, origin, body)
+        if path == "/push-ai-lyrics":
+            return 200, bridge._apply_ai_lyric_push(client, origin, body)
+        if path == "/ai-command/result":
+            return 200, bridge._ai_commands.report_result(body)
+        if path == "/ai-relay/start":
+            return 200, bridge._ai_relay.start(client, body)
+        if path == "/ai-relay/cancel":
+            job_token = self.headers.get("X-Limbus-Relay-Token", "")
+            return 200, bridge._ai_relay.cancel(
+                body.get("id"), client, job_token, ack=body.get("ack") is True
+            )
+        return 404, {"ok": False, "error": "unknown-endpoint"}
+
+    def do_OPTIONS(self):
+        self._cors_origin = ""
+        try:
+            ok, code = self._check_source()
+            if not ok:
+                self._reply(403, {"ok": False, "error": code})
+                return
+            if not self.headers.get_all("Origin", []):
+                self._reply(403, {"ok": False, "error": "origin-required"})
+                return
+            path = self.path.partition("?")[0].rstrip("/") or "/"
+            requested_method = (self.headers.get("Access-Control-Request-Method") or "").strip().upper()
+            if _OPTIONS_METHODS.get(path) != requested_method:
+                self._reply(403, {"ok": False, "error": "invalid-preflight"})
+                return
+            requested_headers = {
+                name.strip().lower()
+                for name in (self.headers.get("Access-Control-Request-Headers") or "").split(",")
+                if name.strip()
+            }
+            if not requested_headers <= _CORS_ALLOWED_HEADER_NAMES:
+                self._reply(403, {"ok": False, "error": "invalid-preflight"})
+                return
+            self._reply(200, {"ok": True})
+        except Exception:
+            _log.exception("SPlayer bridge preflight failed")
+            self._reply(500, {"ok": False, "error": "preflight-failed"})
 
     def do_GET(self):
         try:
             status, body = self._dispatch()
+        except SPlayerAiError as exc:
+            status, body = exc.status, {"ok": False, "error": exc.error}
         except _ERRORS:
-            status, body = 400, {"error": "bad-request"}
+            status, body = 400, {"ok": False, "error": "bad-request"}
+        except Exception:
+            _log.exception("SPlayer bridge request failed")
+            status, body = 500, {"ok": False, "error": "bridge-operation-failed"}
         self._reply(status, body)
 
     do_POST = do_GET

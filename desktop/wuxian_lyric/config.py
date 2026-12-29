@@ -116,6 +116,7 @@ def default_settings() -> dict[str, Any]:
             "legacy_v2_extended_migrated": False,
             "legacy_v2_player_migrated": False,
             "legacy_v2_font_scope_migrated": False,
+            "legacy_v2_ai_workbench_migrated": False,
         },
         "overlays": {
             # Strict 3-mode simultaneous independent toggles & bilingual configs
@@ -172,6 +173,7 @@ def default_settings() -> dict[str, Any]:
                 "exit_profiles": {},  # exit_style -> {"fade_ms": int, "flavor": float}
                 "stagger_ms": 48,
                 "min_stay_ms": 1400,
+                "max_stay_sec": 15,
                 "min_stay_max_extra_hold": 3,
                 "fade_ms": 520,
                 "translation_scale_pct": 74,
@@ -336,6 +338,15 @@ def default_settings() -> dict[str, Any]:
         },
         "community": {
             "auto_check_updates": False,  # zero background traffic until user opts in/installs
+        },
+        "ai_workbench": {
+            "auto_popup": True,
+            "always_on_top": True,
+            "desktop_badge": True,
+            "auto_save_lyric": True,
+            "font_size": 15,
+            "geometry": None,   # [x, y, w, h] or None
+            "badge_pos": None,  # [x, y] or None
         },
     }
 
@@ -520,6 +531,8 @@ class ConfigManager:
                 self.migrate_legacy_v2_player_if_present(raw_parsed=raw_parsed)
             if not self.corrupt_detected and not self._data["general"].get("legacy_v2_font_scope_migrated", False):
                 self.migrate_legacy_v2_font_scope_if_present()
+            if not self.corrupt_detected and not self._data["general"].get("legacy_v2_ai_workbench_migrated", False):
+                self.migrate_legacy_ai_workbench_if_present(raw_parsed=raw_parsed)
             return copy.deepcopy(self._data)
 
     @classmethod
@@ -1388,6 +1401,59 @@ class ConfigManager:
             self.save()
             return True
 
+    def migrate_legacy_ai_workbench_if_present(
+        self, *, raw_parsed: dict[str, Any] | None = None
+    ) -> bool:
+        """One-time import of v2.1.1 ``ext_settings.json`` ``splayer_ai_review`` fields."""
+        with self._lock:
+            if self.corrupt_detected or self._data["general"].get("legacy_v2_ai_workbench_migrated", False):
+                return False
+            ext_settings_path = self.path.parent / "ext_settings.json"
+            ext_status, ext_data = self._read_json_dict_status(ext_settings_path)
+            if ext_status != "ok" or not isinstance(ext_data, dict):
+                return False
+            legacy = ext_data.get("splayer_ai_review")
+            if not isinstance(legacy, dict):
+                return False
+            if raw_parsed is None:
+                raw_parsed = self._read_json_dict(self.path) or {}
+            raw_ai = raw_parsed.get("ai_workbench") if isinstance(raw_parsed, dict) else None
+            explicit_keys = set(raw_ai.keys()) if isinstance(raw_ai, dict) else set()
+            defaults = default_settings()
+            ai = self._data.setdefault("ai_workbench", copy.deepcopy(defaults["ai_workbench"]))
+            ai_def = defaults["ai_workbench"]
+            if not isinstance(ai, dict):
+                ai = copy.deepcopy(ai_def)
+                self._data["ai_workbench"] = ai
+            for key in ("auto_popup", "always_on_top", "desktop_badge", "auto_save_lyric"):
+                if key in legacy and key not in explicit_keys and ai.get(key) == ai_def.get(key):
+                    ai[key] = bool(legacy[key])
+            if (
+                "font_size" in legacy
+                and "font_size" not in explicit_keys
+                and ai.get("font_size") == ai_def.get("font_size")
+            ):
+                if type(legacy["font_size"]) is int:
+                    ai["font_size"] = min(22, max(12, legacy["font_size"]))
+            for key, length in (("geometry", 4), ("badge_pos", 2)):
+                value = legacy.get(key)
+                if key in explicit_keys or ai.get(key) != ai_def.get(key):
+                    continue
+                if (
+                    isinstance(value, (list, tuple))
+                    and len(value) == length
+                    and all(type(item) is int and abs(item) <= 65536 for item in value)
+                ):
+                    cleaned = list(value)
+                    if key == "geometry" and min(cleaned[2:]) <= 0:
+                        cleaned = None
+                    ai[key] = cleaned
+            self._data["general"]["legacy_v2_ai_workbench_migrated"] = True
+            self._sanitize_in_place()
+            self._revision += 1
+            self.save()
+            return True
+
     def _sanitize_in_place(self, *, player_mode_changed_key: str = "") -> None:
         gen = self._data["general"]
         normalize_player_and_mode_settings(self._data, changed_key=player_mode_changed_key)
@@ -1403,6 +1469,7 @@ class ConfigManager:
         gen["legacy_v2_extended_migrated"] = bool(gen.get("legacy_v2_extended_migrated", False))
         gen["legacy_v2_player_migrated"] = bool(gen.get("legacy_v2_player_migrated", False))
         gen["legacy_v2_font_scope_migrated"] = bool(gen.get("legacy_v2_font_scope_migrated", False))
+        gen["legacy_v2_ai_workbench_migrated"] = bool(gen.get("legacy_v2_ai_workbench_migrated", False))
         for mode_id in ("teleprompter", "desktop_bar", "dynamic_island"):
             cfg = self._data["overlays"][mode_id]
             if cfg.get("bilingual_mode") not in ALL_BILINGUAL_MODES:
@@ -1474,6 +1541,7 @@ class ConfigManager:
         tp["depth_layers"] = self._clamp_int(tp.get("depth_layers", 5), 2, 16, 5)
         tp["visible_subtitle_count"] = self._clamp_int(tp.get("visible_subtitle_count", 1), 1, 5, 1)
         tp["min_stay_ms"] = self._clamp_int(tp.get("min_stay_ms", 1400), 0, 10000, 1400)
+        tp["max_stay_sec"] = self._clamp_int(tp.get("max_stay_sec", 15), 0, 120, 15)
         tp["min_stay_max_extra_hold"] = self._clamp_int(tp.get("min_stay_max_extra_hold", 3), 0, 6, 3)
         tp["fade_ms"] = self._clamp_int(tp.get("fade_ms", 520), 0, 300000, 520)
 
@@ -1617,6 +1685,35 @@ class ConfigManager:
 
         if not isinstance(self._data.get("song_styles"), dict):
             self._data["song_styles"] = {}
+
+        ai_defaults = default_settings()["ai_workbench"]
+        ai = self._data.get("ai_workbench")
+        if not isinstance(ai, dict):
+            ai = copy.deepcopy(ai_defaults)
+            self._data["ai_workbench"] = ai
+        for key in ("auto_popup", "always_on_top", "desktop_badge", "auto_save_lyric"):
+            value = ai.get(key)
+            ai[key] = value if type(value) is bool else ai_defaults[key]
+        ai["font_size"] = self._clamp_int(ai.get("font_size", 15), 12, 22, 15)
+        raw_geom = ai.get("geometry")
+        if (
+            isinstance(raw_geom, (list, tuple))
+            and len(raw_geom) == 4
+            and all(type(item) is int and abs(item) <= 65536 for item in raw_geom)
+            and min(raw_geom[2:]) > 0
+        ):
+            ai["geometry"] = list(raw_geom)
+        else:
+            ai["geometry"] = None
+        raw_badge = ai.get("badge_pos")
+        if (
+            isinstance(raw_badge, (list, tuple))
+            and len(raw_badge) == 2
+            and all(type(item) is int and abs(item) <= 65536 for item in raw_badge)
+        ):
+            ai["badge_pos"] = list(raw_badge)
+        else:
+            ai["badge_pos"] = None
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:

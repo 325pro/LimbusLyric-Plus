@@ -3,6 +3,10 @@ import base64
 import json
 import os
 import queue
+import random
+import shutil
+import signal
+import subprocess
 import re
 import stat
 import sys
@@ -17,7 +21,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 _HISTORY = _HOST = _window = None
 _DarkDialog = None
-USER_AGENT = 'LimbusLyric-Community-PC/1.3.0'
+USER_AGENT = 'LimbusLyric-Community-PC/1.4.0'
 BROWSER_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
 PLATFORMS = ('网易云音乐', 'QQ音乐', '酷狗音乐')
@@ -463,6 +467,46 @@ QScrollBar:vertical { width: 6px; background: transparent; margin: 2px 0; }
 QScrollBar::handle:vertical { background: %(thumb)s; min-height: 32px; border-radius: 3px; }
 QScrollBar::handle:vertical:hover { background: %(accent)s; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QFrame#playlistCard {
+    background: %(surface)s;
+    border: 1px solid %(accent)s;
+    border-radius: 13px;
+}
+QFrame#playlistCard:hover { border: 1px solid %(rose)s; }
+QFrame#playlistDock {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 %(surface)s, stop:0.55 %(field)s, stop:1 %(surface)s);
+    border: 1px solid %(accent)s;
+    border-radius: 12px;
+}
+QFrame#playlistQueueRow {
+    background: %(field)s;
+    border: 1px solid %(border)s;
+    border-radius: 9px;
+}
+QLabel#playlistInfo { font-size: 13px; font-weight: bold; color: %(text)s; }
+QLabel#playlistTime { color: %(muted)s; font-size: 12px; }
+QSlider::groove:horizontal {
+    height: 5px;
+    background: %(track)s;
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: %(accent)s;
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    background: %(accent)s;
+    border: 1px solid %(rose)s;
+    width: 12px;
+    margin: -5px 0;
+    border-radius: 6px;
+}
+QSlider::handle:horizontal:hover { background: %(rose)s; }
+QSlider::handle:horizontal:disabled {
+    background: %(track)s;
+    border-color: %(border)s;
+}
 """ % p
 
 
@@ -798,10 +842,10 @@ def _fetch_avatar(results, base, path):
 
 
 def _fetch_cover(results, base, path):
-    _fetch_image(results, base, path, 256 * 1024)
+    _fetch_image(results, base, path, 300 * 1024)
 
 
-def _square(raw, side):
+def _square(raw, side, fit=False):
     if raw.startswith(b'\x89PNG\r\n\x1a\n'):
         fmt = b'png'
     elif raw.startswith(b'\xff\xd8\xff'):
@@ -819,14 +863,18 @@ def _square(raw, side):
     size = reader.size()
     if size.isEmpty() or size.width() * size.height() > 32000000:
         raise ValueError('图片无法读取或分辨率过大，请换一张图片。')
-    scaled = size.scaled(side, side, C.Qt.KeepAspectRatioByExpanding)
+    scaled = size.scaled(side, side, C.Qt.KeepAspectRatio if fit else C.Qt.KeepAspectRatioByExpanding)
     if max(scaled.width(), scaled.height()) > 8192:
         raise ValueError('图片比例过于狭长，请先裁剪。')
-    if min(size.width(), size.height()) > side:
+    if (max if fit else min)(size.width(), size.height()) > side:
         reader.setScaledSize(scaled)
     image = reader.read()
     if image.isNull():
         raise ValueError('图片解码失败，请尝试 JPG 或 PNG 图片。')
+    if fit:
+        if max(image.width(), image.height()) > side:
+            image = image.scaled(side, side, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation)
+        return G.QPixmap.fromImage(image)
     pic = G.QPixmap.fromImage(image).scaled(side, side, C.Qt.KeepAspectRatioByExpanding, C.Qt.SmoothTransformation)
     return pic.copy((pic.width() - side) // 2, (pic.height() - side) // 2, side, side)
 
@@ -950,19 +998,19 @@ def _read_cover_file(path_val):
     return data
 
 
-def _encode_cover(pix):
+def _encode_cover(pix, limit=140 * 1024):
     for quality in (90, 82, 74, 66, 58, 50, 42, 34, 26, 20):
         out = C.QBuffer()
         out.open(C.QIODevice.WriteOnly)
         if pix.save(out, 'JPEG', quality):
             data = bytes(out.data())
-            if 0 < len(data) <= 140 * 1024:
+            if 0 < len(data) <= limit:
                 return data
     out = C.QBuffer()
     out.open(C.QIODevice.WriteOnly)
     if pix.save(out, 'PNG'):
         data = bytes(out.data())
-        if 0 < len(data) <= 140 * 1024:
+        if 0 < len(data) <= limit:
             return data
     raise ValueError('封面图片过大，请换一张更简洁的图片。')
 
@@ -1258,6 +1306,11 @@ def _detect_active_player(host=None):
 
 def _splayer_mcp_config():
     candidates = []
+    if os.name != 'nt':
+        root = (Path.home() / 'Library/Application Support' if sys.platform == 'darwin'
+                else Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config'))
+        for name in ('SPlayer-Next', 'splayer-next'):
+            candidates.append(root / name / 'app-data/config/settings.json')
     appdata = os.environ.get('APPDATA', '')
     if appdata:
         candidates.append(Path(appdata) / 'SPlayer-Next' / 'app-data' / 'config' / 'settings.json')
@@ -1339,18 +1392,71 @@ def _extract_mcp_songs(result):
     return items
 
 
+def _mcp_best_song(title, artist, songs):
+    best_song, best_score = None, -1.0
+    for song in songs:
+        name = song.get('title') or song.get('name') or song.get('songName') or ''
+        raw_artists = song.get('artists') or song.get('artist') or song.get('singer') or []
+        if isinstance(raw_artists, str):
+            artists = [raw_artists]
+        elif isinstance(raw_artists, dict):
+            artists = [raw_artists.get('name', '')]
+        elif isinstance(raw_artists, list):
+            artists = [a.get('name') if isinstance(a, dict) else str(a) for a in raw_artists if a]
+        else:
+            artists = []
+        score = _song_score(title, artist, name, artists)
+        if score > best_score:
+            best_song, best_score = song, score
+    return best_song if best_score >= (115 if _norm_text(artist) else 100) else None
+
+
+def _mcp_track_args(best_song, p_props):
+    play_args = {}
+    raw_id = best_song.get('id') or best_song.get('songId') or best_song.get('trackId') or best_song.get('mid') or best_song.get('songmid')
+    raw_source = best_song.get('source') or best_song.get('platform') or best_song.get('provider')
+    if p_props:
+        for key in ('track', 'song'):
+            if key in p_props and isinstance(p_props[key], dict) and p_props[key].get('type', 'object') == 'object':
+                play_args[key] = best_song
+        if not play_args:
+            for key in ('id', 'songId', 'trackId', 'song_id', 'track_id'):
+                if key in p_props and raw_id is not None:
+                    prop_type = (p_props[key] or {}).get('type') if isinstance(p_props[key], dict) else ''
+                    play_args[key] = str(raw_id) if prop_type == 'string' else raw_id
+                    break
+            for key in ('source', 'platform', 'provider'):
+                if key in p_props and raw_source:
+                    play_args[key] = raw_source
+                    break
+            for key in ('title', 'name', 'artist', 'artists', 'album', 'cover', 'duration', 'mid', 'songmid'):
+                if key in p_props and key in best_song and key not in play_args:
+                    play_args[key] = best_song[key]
+    else:
+        if raw_id is not None:
+            play_args['id'] = raw_id
+        if raw_source:
+            play_args['source'] = raw_source
+    return play_args
+
+
 def _splayer_mcp_play(title, artist, post_platform=''):
-    """Fallback direct playback via SPlayer-Next's local loopback MCP server (127.0.0.1 only)."""
+    track = dict(song_title=title, artist=artist, platform=post_platform)
+    return _splayer_mcp_play_playlist([track])[0]
+
+
+def _splayer_mcp_play_playlist(tracks, cancel=None):
+    """One loopback session. Only retry a different engine if nothing started."""
+    tracks = tracks[:20]
+    total = len(tracks)
+    queued = 0
     cfg = _splayer_mcp_config()
-    if not cfg:
-        return False
-    query = (str(title or '').strip() + ' ' + str(artist or '').strip()).strip()
-    if not query:
-        return False
+    if not cfg or not total:
+        return False, 0, total
     try:
         import requests
     except Exception:
-        return False
+        return False, 0, total
     url = 'http://127.0.0.1:%d/mcp' % cfg['port']
     headers = {
         'Content-Type': 'application/json',
@@ -1362,6 +1468,8 @@ def _splayer_mcp_play(title, artist, post_platform=''):
     session.trust_env = False
     try:
         def rpc(req_id, method, params=None):
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError()
             body = {'jsonrpc': '2.0', 'method': method}
             if req_id is not None:
                 body['id'] = req_id
@@ -1379,10 +1487,10 @@ def _splayer_mcp_play(title, artist, post_platform=''):
         init = rpc(1, 'initialize', {
             'protocolVersion': '2025-03-26',
             'capabilities': {},
-            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.3.0'},
+            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.4.0'},
         })
         if not init or init.get('error'):
-            return False
+            return False, 0, total
         rpc(None, 'notifications/initialized', {})
 
         tools_resp = rpc(2, 'tools/list', {})
@@ -1401,76 +1509,47 @@ def _splayer_mcp_play(title, artist, post_platform=''):
         s_props = tools.get(search_tool, {})
         search_args = {}
         q_key = next((k for k in ('keyword', 'query', 'keywords', 'q', 'text') if k in s_props), 'keyword')
-        search_args[q_key] = query
         if 'limit' in s_props:
             search_args['limit'] = 8
         elif 'pageSize' in s_props:
             search_args['pageSize'] = 8
 
-        search_resp = rpc(3, 'tools/call', {'name': search_tool, 'arguments': search_args})
-        if not search_resp or search_resp.get('error'):
-            return False
-        songs = _extract_mcp_songs(search_resp.get('result') or {})
-        if not songs:
-            return False
-
-        best_song, best_score = None, -1.0
-        for song in songs:
-            name = song.get('title') or song.get('name') or song.get('songName') or ''
-            raw_artists = song.get('artists') or song.get('artist') or song.get('singer') or []
-            if isinstance(raw_artists, str):
-                artists = [raw_artists]
-            elif isinstance(raw_artists, list):
-                artists = [a.get('name') if isinstance(a, dict) else str(a) for a in raw_artists if a]
-            else:
-                artists = []
-            score = _song_score(title, artist, name, artists)
-            if score > best_score:
-                best_song, best_score = song, score
-        if best_song is None:
-            return False
-
-        p_props = tools.get(play_tool, {})
-        play_args = {}
-        raw_id = best_song.get('id') or best_song.get('songId') or best_song.get('trackId') or best_song.get('mid')
-        raw_source = best_song.get('source') or best_song.get('platform') or best_song.get('provider')
-        if p_props:
-            for key in ('track', 'song'):
-                if key in p_props and isinstance(p_props[key], dict) and p_props[key].get('type') == 'object':
-                    play_args[key] = best_song
-            if not play_args:
-                for key in ('id', 'songId', 'trackId', 'song_id', 'track_id'):
-                    if key in p_props and raw_id is not None:
-                        prop_type = (p_props[key] or {}).get('type') if isinstance(p_props[key], dict) else ''
-                        play_args[key] = str(raw_id) if prop_type == 'string' else raw_id
-                        break
-                for key in ('source', 'platform', 'provider'):
-                    if key in p_props and raw_source:
-                        play_args[key] = raw_source
-                        break
-                for key in ('title', 'name', 'artist', 'artists', 'album', 'cover', 'duration', 'mid', 'songmid'):
-                    if key in p_props and key in best_song and key not in play_args:
-                        play_args[key] = best_song[key]
-        else:
-            if raw_id is not None:
-                play_args['id'] = raw_id
-            if raw_source:
-                play_args['source'] = raw_source
-        if not play_args:
-            return False
-
-        play_resp = rpc(4, 'tools/call', {'name': play_tool, 'arguments': play_args})
-        if not play_resp or play_resp.get('error'):
-            return False
-        res_obj = play_resp.get('result') or {}
-        return not bool(res_obj.get('isError'))
+        for i, track in enumerate(tracks):
+            tool = 'add_to_queue' if queued else play_tool
+            if queued and tool not in tools:
+                break
+            title = str(track.get('song_title') or '').strip()
+            artist = str(track.get('artist') or '').strip()
+            if not title:
+                continue
+            search_args[q_key] = (title + ' ' + artist).strip()
+            resp = rpc(3 + 2*i, 'tools/call', {'name': search_tool, 'arguments': search_args})
+            result = resp.get('result') or {}
+            if resp.get('error') or result.get('isError'):
+                continue
+            best = _mcp_best_song(title, artist, _extract_mcp_songs(result))
+            if not best:
+                continue
+            args = _mcp_track_args(best, tools.get(tool, {}))
+            if not args:
+                continue
+            resp = rpc(4 + 2*i, 'tools/call', {'name': tool, 'arguments': args})
+            result = resp.get('result')
+            if not isinstance(result, dict) or resp.get('error') or result.get('isError'):
+                continue
+            details = result.get('structuredContent') or result
+            if isinstance(details, dict) and (details.get('success') is False or details.get('ok') is False):
+                continue
+            queued += 1
     except Exception:
-        return False
+        # A disconnected MCP must not start a second player over an existing queue.
+        pass
     finally:
         try:
             session.close()
         except Exception:
             pass
+    return bool(queued), queued, total
 
 
 def _search_netease(query, title, artist):
@@ -1758,6 +1837,879 @@ def _open_listen_url(url):
     return False, scheme
 
 
+def _playlist_caption(track):
+    return ' - '.join(str(v) for v in (track.get('song_title'), track.get('artist')) if v)
+
+
+def _clip_duration(path):
+    """Best effort for command-line players. Completion always uses process exit."""
+    probe = shutil.which('ffprobe')
+    if probe:
+        try:
+            seconds = subprocess.check_output(
+                [probe, '-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration',
+                 '-of', 'default=noprint_wrappers=1:nokey=1', str(path)],
+                stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+            return max(0, int(float(seconds) * 1000))
+        except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
+            pass
+    return 0
+
+
+def _fetch_clip(base, track, folder, cancel):
+    # Only the current post's same-origin audio resource; never forward a session.
+    route = '/posts/%d?audio=1' % int(track['post_id'])
+    path = track.get('audio_url')
+    if path not in (route, '/app/api/community' + route):
+        raise ValueError('invalid audio path')
+    with _http_request('GET', _resource_url(base, path), headers={'User-Agent': USER_AGENT},
+                       timeout=(4, 15), stream=True, allow_redirects=False) as response:
+        mime = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
+        ext = {'audio/mpeg': 'mp3', 'audio/mp4': 'm4a'}.get(mime)
+        if response.status_code != 200 or not ext or cancel.is_set():
+            raise ValueError('audio unavailable')
+        dest = folder / ('track.' + ext)
+        with dest.open('xb') as out:
+            for chunk in response.iter_content(65536):
+                if cancel.is_set() or out.tell() + len(chunk) > 12 * 1024 * 1024:
+                    raise ValueError('cancelled or oversized audio')
+                out.write(chunk)
+            if not out.tell():
+                raise ValueError('empty audio')
+    duration = _clip_duration(dest) if os.name != 'nt' and not cancel.is_set() else 0
+    return dest, duration
+
+
+def _playlist_worker(results, cancel, base, tracks, folder):
+    # Per-job mailbox and directory: stale downloads cannot replace the live clip.
+    try:
+        if folder is None:
+            result = _splayer_mcp_play_playlist(tracks, cancel)
+        else:
+            result = _fetch_clip(base, tracks[0], folder, cancel)
+    except Exception:
+        result = None
+    finally:
+        if cancel.is_set() and folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+    results.put(result)
+
+
+def _mci(command):
+    import ctypes
+    buf = ctypes.create_unicode_buffer(256)
+    error = ctypes.windll.winmm.mciSendStringW(command, buf, len(buf), None)
+    if error:
+        raise OSError(error, 'MCI')
+    return buf.value.strip()
+
+
+class _ClipPlayer:
+    """Native MCI on Windows, otherwise one local player process per clip."""
+    def __init__(self):
+        self.program = None
+        self.proc = None
+        self.opened = False
+        self.paused = False
+        self.length = self.position = 0
+
+    def available(self):
+        if os.name == 'nt':
+            return True
+        for name in ('ffplay', 'mpv', 'gst-play-1.0'):
+            self.program = shutil.which(name)
+            if self.program:
+                self.kind = name
+                return True
+        return False
+
+    def play(self, path, duration):
+        self.path = path
+        self.position = 0
+        self.length = duration
+        self.paused = False
+        if os.name == 'nt':
+            _mci('open "%s" type mpegvideo alias wuxian_pl' % path)
+            self.opened = True
+            _mci('set wuxian_pl time format milliseconds')
+            self.length = int(_mci('status wuxian_pl length'))
+            if self.length <= 0:
+                raise ValueError('invalid length')
+            _mci('play wuxian_pl')
+        else:
+            self._launch(0)
+
+    def _launch(self, ms):
+        if self.kind == 'ffplay':
+            args = ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-protocol_whitelist', 'file']
+            if ms:
+                args += ['-ss', '%.3f' % (ms / 1000)]
+        elif self.kind == 'mpv':
+            args = ['--no-config', '--no-video', '--really-quiet', '--start=%.3f' % (ms / 1000)]
+        else:
+            args = ['--quiet']
+        self.proc = subprocess.Popen([self.program, *args, str(self.path)], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.started = time.monotonic() - ms / 1000
+
+    def pause_or_resume(self):
+        if self.opened:
+            if self.paused:
+                try:
+                    _mci('resume wuxian_pl')
+                except OSError:
+                    _mci('play wuxian_pl')
+            else:
+                _mci('pause wuxian_pl')
+        elif self.proc:
+            if self.paused:
+                self.proc.send_signal(signal.SIGCONT)
+                self.started = time.monotonic() - self.position / 1000
+            else:
+                self.proc.send_signal(signal.SIGSTOP)
+                self.position = int(1000 * (time.monotonic() - self.started))
+        self.paused = not self.paused
+
+    def seek(self, ms):
+        ms = min(ms, max(0, self.length - 1))
+        if self.opened:
+            _mci('seek wuxian_pl to %d' % ms)
+            if not self.paused:
+                _mci('play wuxian_pl')
+        elif self.proc and self.kind != 'gst-play-1.0':
+            self.stop()
+            self._launch(ms)
+            if self.paused:
+                self.proc.send_signal(signal.SIGSTOP)
+        self.position = ms
+
+    def ended(self):
+        if self.paused:
+            return False
+        if self.opened:
+            self.position = int(_mci('status wuxian_pl position'))
+            if _mci('status wuxian_pl mode') == 'stopped':
+                if self.position + 500 < self.length:
+                    raise OSError('early stop')
+                return True
+        elif self.proc:
+            self.position = int(1000 * (time.monotonic() - self.started))
+            status = self.proc.poll()
+            if status is not None:
+                if status or self.position < 300:
+                    raise OSError('player failed')
+                return True
+        return False
+
+    def stop(self):
+        if self.opened:
+            try:
+                _mci('close wuxian_pl')
+            except OSError:
+                pass
+            self.opened = False
+        if self.proc:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+            self.proc = None
+
+
+class _PlaylistDock:
+    """Bottom dock for built-in playlist playback plus leaderboard playlist card."""
+    MODES = (('order', '顺序'), ('repeat', '循环'), ('shuffle', '随机'))
+
+    def __init__(self, plaza, box):
+        self.plaza = plaza
+        self.clip = _ClipPlayer()
+        self.cancel = None
+        self.results = queue.SimpleQueue()
+        self.job_kind = ''
+        self.job_folder = None
+        self.temp_dirs = []
+        self.tracks = []
+        self.playlist = {}
+        self.index = 0
+        self.state = 'idle'
+        self.paused = False
+        self.mode = 'order'
+        self.failed_streak = 0
+        self.dragging = False
+        self.queue_dialog = None
+        self._splayer_total = 0
+        self._timer = C.QTimer(plaza.dialog)
+        self._timer.setInterval(250)
+        self._timer.timeout.connect(self.poll)
+        self.timer = self._timer
+
+        dock = self
+
+        class SeekSlider(W.QSlider):
+            def __init__(self):
+                super().__init__(C.Qt.Horizontal)
+                self._pressed = False
+                self.setRange(0, 1000)
+                self.setSingleStep(5)
+                self.setPageStep(50)
+
+            def _value_at(self, x):
+                span = self.maximum() - self.minimum()
+                if span <= 0 or self.width() <= 0:
+                    return self.minimum()
+                ratio = max(0.0, min(1.0, float(x) / float(self.width())))
+                return self.minimum() + int(round(span * ratio))
+
+            def mousePressEvent(self, event):
+                if event.button() == C.Qt.LeftButton and self.isEnabled():
+                    self._pressed = True
+                    dock.dragging = True
+                    self.setSliderDown(True)
+                    self.setValue(self._value_at(event.pos().x()))
+                    dock._update_time_from_slider()
+                    event.accept()
+                    return
+                super().mousePressEvent(event)
+
+            def mouseMoveEvent(self, event):
+                if self._pressed and (event.buttons() & C.Qt.LeftButton):
+                    self.setValue(self._value_at(event.pos().x()))
+                    dock._update_time_from_slider()
+                    event.accept()
+                    return
+                super().mouseMoveEvent(event)
+
+            def mouseReleaseEvent(self, event):
+                if self._pressed and event.button() == C.Qt.LeftButton:
+                    self._pressed = False
+                    self.setSliderDown(False)
+                    self.setValue(self._value_at(event.pos().x()))
+                    dock.dragging = False
+                    dock._seek_to_slider()
+                    event.accept()
+                    return
+                super().mouseReleaseEvent(event)
+
+        self.frame = W.QFrame()
+        self.frame.setObjectName('playlistDock')
+        box.addWidget(self.frame)
+        self.frame.setVisible(False)
+        outer = W.QVBoxLayout(self.frame)
+        outer.setContentsMargins(14, 9, 14, 9)
+        outer.setSpacing(7)
+
+        top = W.QHBoxLayout()
+        top.setSpacing(10)
+        self.info_label = _label(top, '未在播放', 'playlistInfo', False)
+        top.addStretch(1)
+        self.time_label = _label(top, '00:00 / 00:00', 'playlistTime', False)
+        self.close_btn = W.QPushButton('✕')
+        self.close_btn.setObjectName('action')
+        self.close_btn.setFixedWidth(34)
+        self.close_btn.setToolTip('关闭内置连播')
+        self.close_btn.setCursor(C.Qt.PointingHandCursor)
+        self.close_btn.clicked.connect(self.plaza.guard(self.close))
+        top.addWidget(self.close_btn)
+        outer.addLayout(top)
+
+        self.slider = SeekSlider()
+        self.slider.setEnabled(False)
+        outer.addWidget(self.slider)
+
+        controls = W.QHBoxLayout()
+        controls.setSpacing(8)
+        self.prev_btn = self._action_button(controls, '⏮ 上一首', self.prev_track)
+        self.play_btn = self._action_button(controls, '▶ 播放', self.toggle_pause)
+        self.next_btn = self._action_button(controls, '⏭ 下一首', self.next_track)
+        self.mode_btn = self._action_button(controls, '顺序', self.cycle_mode)
+        self.mode_btn.setToolTip('播放模式：顺序 / 循环 / 随机')
+        self.queue_btn = self._action_button(controls, '队列', self.show_queue)
+        controls.addStretch(1)
+        outer.addLayout(controls)
+
+    @staticmethod
+    def _fmt_time(ms):
+        seconds = max(0, int(ms or 0)) // 1000
+        return '%02d:%02d' % (seconds // 60, seconds % 60)
+
+    def _action_button(self, layout, text, fn, name='pill'):
+        btn = W.QPushButton(text)
+        btn.setObjectName(name)
+        btn.setCursor(C.Qt.PointingHandCursor)
+        btn.clicked.connect(self.plaza.guard(fn))
+        layout.addWidget(btn)
+        return btn
+
+    def _start_timer(self):
+        if not self._timer.isActive():
+            self._timer.start(250)
+
+    def _discard_dir(self, folder):
+        if folder is None:
+            return
+        self.temp_dirs = [p for p in self.temp_dirs if p != folder]
+        try:
+            shutil.rmtree(str(folder), ignore_errors=True)
+        except Exception:
+            pass
+
+    def _purge_dirs(self):
+        dirs = list(self.temp_dirs)
+        self.temp_dirs = []
+        for folder in dirs:
+            try:
+                shutil.rmtree(str(folder), ignore_errors=True)
+            except Exception:
+                pass
+
+    def _stop_playback(self):
+        if self.cancel is not None:
+            self.cancel.set()
+            self.cancel = None
+        try:
+            self.clip.stop()
+        except Exception:
+            pass
+        try:
+            self.clip.paused = False
+        except Exception:
+            pass
+        self.state = 'idle'
+        self.paused = False
+        self.job_kind = ''
+        if self.job_folder is not None:
+            folder = self.job_folder
+            self.job_folder = None
+            self._discard_dir(folder)
+        self._purge_dirs()
+        self.results = queue.SimpleQueue()
+
+    def _shutdown_playback(self, hide=True):
+        self._stop_playback()
+        self._refresh_play_button()
+        try:
+            self.slider.setEnabled(False)
+            self.slider.setValue(0)
+        except RuntimeError:
+            pass
+        if hide:
+            self.frame.hide()
+
+    def _launch_job(self, kind, base, job_tracks, folder=None):
+        cancel = threading.Event()
+        results = queue.SimpleQueue()
+        self.cancel = cancel
+        self.results = results
+        self.job_kind = kind
+        self.job_folder = folder
+        threading.Thread(
+            target=_playlist_worker,
+            args=(results, cancel, base, job_tracks, folder),
+            daemon=True,
+            name='CommunityPlaylist',
+        ).start()
+        self._start_timer()
+
+    def _refresh_play_button(self):
+        if self.state == 'playing':
+            text = '▶ 播放' if self.paused else '⏸ 暂停'
+        else:
+            text = '▶ 播放'
+        self.play_btn.setText(text)
+
+    def _update_info(self):
+        if not self.tracks:
+            self.info_label.setText('未在播放')
+            self.info_label.setToolTip('')
+            return
+        idx = max(0, min(self.index, len(self.tracks) - 1))
+        caption = _playlist_caption(self.tracks[idx]) or '未知曲目'
+        text = '%d/%d · %s' % (idx + 1, len(self.tracks), caption)
+        self.info_label.setText(text)
+        self.info_label.setToolTip(text)
+
+    def _update_time(self, position=None, length=None):
+        if self.state == 'loading':
+            self.time_label.setText('缓冲中…')
+            return
+        if length is None:
+            length = int(getattr(self.clip, 'length', 0) or 0)
+        if position is None:
+            position = int(getattr(self.clip, 'position', 0) or 0)
+        self.time_label.setText('%s / %s' % (self._fmt_time(position), self._fmt_time(length)))
+
+    def _update_time_from_slider(self):
+        if self.state != 'playing':
+            return
+        length = int(getattr(self.clip, 'length', 0) or 0)
+        if length <= 0:
+            return
+        ms = int(length * self.slider.value() / 1000.0)
+        self._update_time(ms, length)
+
+    def _seek_to_slider(self):
+        if self.state != 'playing':
+            return
+        length = int(getattr(self.clip, 'length', 0) or 0)
+        if length <= 0:
+            return
+        ms = int(length * self.slider.value() / 1000.0)
+        try:
+            self.clip.seek(ms)
+        except Exception:
+            self.plaza.notice.setText('进度调整失败，请稍后再试。')
+            return
+        self._update_time(ms, length)
+
+    def _find_start(self, tracks, start_track):
+        if isinstance(start_track, int) and not isinstance(start_track, bool):
+            if 0 <= start_track < len(tracks):
+                return start_track
+        if isinstance(start_track, str) and start_track:
+            for i, track in enumerate(tracks):
+                if str(track.get('song_title') or '') == start_track:
+                    return i
+        if isinstance(start_track, dict):
+            pid = start_track.get('post_id')
+            if pid is None:
+                pid = start_track.get('id')
+            title = start_track.get('song_title') or start_track.get('title')
+            if pid is not None:
+                for i, track in enumerate(tracks):
+                    if str(track.get('post_id')) == str(pid):
+                        return i
+            if title:
+                for i, track in enumerate(tracks):
+                    if str(track.get('song_title') or '') == str(title):
+                        return i
+        return 0
+
+    def _caption(self):
+        if 0 <= self.index < len(self.tracks):
+            return _playlist_caption(self.tracks[self.index]) or '当前歌曲'
+        return '当前歌曲'
+
+    def _period(self):
+        return self._period_for(self.playlist)
+
+    def card(self, playlist):
+        if self.plaza.closed or not isinstance(playlist, dict):
+            return
+        tracks = list(playlist.get('tracks') or [])
+        if not tracks:
+            return
+        inner = _card(self.plaza.listing)
+        frame = inner.parentWidget()
+        if frame is not None:
+            frame.setObjectName('playlistCard')
+            try:
+                self.plaza.listing.removeWidget(frame)
+                self.plaza.listing.insertWidget(0, frame)
+            except Exception:
+                pass
+            try:
+                frame.style().unpolish(frame)
+                frame.style().polish(frame)
+            except Exception:
+                pass
+        period_label = '本周' if self._period_for(playlist) == 'week' else '本月'
+        title = str(playlist.get('title') or '').strip()
+        heading = '🎧 ' + title if title else '🎧 ' + period_label + '热榜歌单'
+        _label(inner, heading, 'song', False)
+        likes = playlist.get('total_likes')
+        if likes is None:
+            likes = 0
+            for track in tracks:
+                try:
+                    likes += int(track.get('like_count') or 0)
+                except (TypeError, ValueError):
+                    pass
+        try:
+            likes = int(likes or 0)
+        except (TypeError, ValueError):
+            likes = 0
+        _label(inner, '共 %d 首 · 累计获赞 %d' % (len(tracks), likes), 'quiet', False)
+        buttons = _row(inner)
+        self.plaza.button(buttons, '▶ 一键连播歌单', lambda p=playlist: self.start(p), True)
+        builtin_btn = self.plaza.button(buttons, '🎧 内置连播',
+                                        lambda p=playlist: self.start(p, builtin=True))
+        builtin_btn.setObjectName('pill')
+        copy_btn = self.plaza.button(buttons, '📋 复制导入歌单', lambda ts=tracks: self.copy_tracks(ts))
+        copy_btn.setObjectName('pill')
+
+    def _period_for(self, playlist):
+        period = str((playlist or {}).get('period') or '')
+        if period in ('week', 'month'):
+            return period
+        title = str((playlist or {}).get('title') or '')
+        if '本周' in title:
+            return 'week'
+        if '本月' in title:
+            return 'month'
+        return 'week' if getattr(self.plaza, 'tab', 0) == 3 else 'month'
+
+    def copy_tracks(self, tracks):
+        lines = [_playlist_caption(track) for track in (tracks or [])]
+        lines = [line for line in lines if line]
+        try:
+            clipboard = W.QApplication.clipboard()
+            if clipboard is None:
+                raise RuntimeError('clipboard unavailable')
+            clipboard.setText('\n'.join(lines))
+        except Exception:
+            self.plaza.notice.setText('复制失败，请重试。')
+            return
+        self.plaza.notice.setText('已复制 %d 首歌单曲目（歌名 - 歌手），可粘贴导入播放器。' % len(lines))
+
+    def start(self, playlist, start_track=None, builtin=False):
+        if self.plaza.closed:
+            return
+        tracks = list((playlist or {}).get('tracks') or [])
+        if not tracks:
+            self.plaza.notice.setText('该歌单暂无可播放曲目。')
+            return
+        start_index = self._find_start(tracks, start_track)
+        self._stop_playback()
+        self.frame.hide()
+        self.playlist = dict(playlist)
+        self.tracks = tracks
+        self.index = start_index
+        self.failed_streak = 0
+        self.dragging = False
+        self.slider.setValue(0)
+        self.slider.setEnabled(False)
+        self._refresh_play_button()
+        self._update_info()
+        self._update_time(0, 0)
+
+        prefs = ''
+        try:
+            combo = getattr(self.plaza, 'prefs_combo', None)
+            if combo is not None:
+                prefs = combo.currentText()
+        except Exception:
+            prefs = ''
+        if not builtin and _splayer_mcp_config() and prefs not in ('网易云音乐', 'QQ音乐', '酷狗音乐'):
+            ordered_tracks = tracks[start_index:] + tracks[:start_index]
+            self._start_splayer(ordered_tracks, len(tracks))
+            return
+        self._start_builtin(start_index)
+
+    def _start_splayer(self, ordered_tracks, total):
+        self.state = 'loading'
+        self.frame.hide()
+        self._splayer_total = total
+        self.plaza.notice.setText('正在将热榜歌单导入 SPlayer-Next 队列…')
+        self._launch_job('splayer', self.plaza.host['api_base'], ordered_tracks, None)
+
+    def _start_builtin(self, start_index):
+        self.index = start_index
+        if not self.clip.available():
+            self._stop_playback()
+            self.frame.hide()
+            period = self._period()
+            url = 'https://aiwuxian.cc/app/#/community?playlist=%s&autoplay=1' % period
+            opened, _ = _open_listen_url(url)
+            if opened:
+                self.plaza.notice.setText('当前设备未检测到内置播放器，已在浏览器打开热榜歌单网页连播。')
+            else:
+                self.plaza.notice.setText('当前设备未检测到内置播放器，请在浏览器打开 aiwuxian.cc 收听热榜歌单。')
+            return
+        self.frame.show()
+        self.plaza.notice.setText('正在加载热榜歌单：%d/%d · %s' % (
+            self.index + 1, len(self.tracks), self._caption()))
+        self._load_current()
+
+    def _load_current(self):
+        if not self.tracks:
+            return
+        if not 0 <= self.index < len(self.tracks):
+            self.index = 0
+        self._stop_playback()
+        self.frame.show()
+        self.state = 'loading'
+        self.paused = False
+        self.dragging = False
+        self.slider.setEnabled(False)
+        self.slider.setValue(0)
+        self._refresh_play_button()
+        self._update_info()
+        self._update_time(0, 0)
+        try:
+            folder = Path(tempfile.mkdtemp(prefix='wuxian_pl_'))
+        except Exception:
+            self._shutdown_playback(hide=True)
+            self.plaza.notice.setText('无法创建临时目录，内置连播已停止。')
+            return
+        self.temp_dirs.append(folder)
+        track = self.tracks[self.index]
+        self._launch_job('clip', self.plaza.host['api_base'], [track], folder)
+
+    def _next_index(self):
+        n = len(self.tracks)
+        if n <= 0:
+            return None
+        if self.mode == 'shuffle':
+            if n == 1:
+                return 0
+            choices = [i for i in range(n) if i != self.index]
+            return random.choice(choices)
+        nxt = self.index + 1
+        if nxt >= n:
+            return 0 if self.mode == 'repeat' else None
+        return nxt
+
+    def prev_track(self):
+        if not self.tracks:
+            return
+        self.failed_streak = 0
+        self.index = (self.index - 1) % len(self.tracks)
+        self._load_current()
+
+    def next_track(self):
+        if not self.tracks:
+            return
+        nxt = self._next_index()
+        if nxt is None:
+            self.plaza.notice.setText('已是歌单最后一首。')
+            return
+        self.failed_streak = 0
+        self.index = nxt
+        self._load_current()
+
+    def cycle_mode(self):
+        keys = [key for key, _ in self.MODES]
+        try:
+            pos = keys.index(self.mode)
+        except ValueError:
+            pos = 0
+        self.mode, label = self.MODES[(pos + 1) % len(self.MODES)]
+        self.mode_btn.setText(label)
+        self.plaza.notice.setText('播放模式已切换：' + label)
+
+    def toggle_pause(self):
+        if self.state != 'playing':
+            return
+        try:
+            self.clip.pause_or_resume()
+        except Exception:
+            self.plaza.notice.setText('暂停或继续播放失败，请稍后再试。')
+            return
+        self.paused = bool(getattr(self.clip, 'paused', False))
+        self._refresh_play_button()
+
+    def poll(self):
+        if self.plaza.closed:
+            self._timer.stop()
+            return
+        self._poll_result()
+        if self.state == 'playing':
+            self._poll_clip()
+        if self.state not in ('loading', 'playing') and self._timer.isActive():
+            self._timer.stop()
+
+    def _poll_result(self):
+        try:
+            result = self.results.get_nowait()
+        except queue.Empty:
+            return
+        except Exception:
+            return
+        kind = self.job_kind
+        if kind == 'splayer':
+            self.job_kind = ''
+            self.cancel = None
+            ok, queued, total = False, 0, 0
+            if isinstance(result, tuple) and len(result) >= 3:
+                ok, queued, total = bool(result[0]), int(result[1] or 0), int(result[2] or 0)
+            if ok and queued >= 1:
+                total = total or self._splayer_total or len(self.tracks)
+                self.state = 'idle'
+                self.frame.hide()
+                self.plaza.notice.setText(
+                    '已将热榜 %d/%d 首导入 SPlayer-Next 队列连播（联动悬浮歌词）' % (queued, total))
+                return
+            self.state = 'idle'
+            self._start_builtin(self.index)
+            return
+        if kind != 'clip':
+            return
+        self.job_kind = ''
+        folder = self.job_folder
+        self.job_folder = None
+        if not isinstance(result, tuple) or len(result) < 2:
+            if folder is not None:
+                self._discard_dir(folder)
+            self._fail_track('《%s》暂无在线试听音源，已跳过。' % self._caption())
+            return
+        path, duration = result[0], result[1]
+        try:
+            self.clip.play(path, duration)
+        except Exception:
+            if folder is not None:
+                self._discard_dir(folder)
+            self._fail_track('《%s》播放失败，已跳过。' % self._caption())
+            return
+        self.failed_streak = 0
+        self.state = 'playing'
+        self.paused = False
+        self.slider.setEnabled(True)
+        self.slider.setValue(0)
+        self._refresh_play_button()
+        self._update_time(0)
+        self.plaza.notice.setText('内置连播中：%d/%d · %s' % (
+            self.index + 1, len(self.tracks), self._caption()))
+
+    def _poll_clip(self):
+        if self.state != 'playing':
+            return
+        try:
+            ended = self.clip.ended()
+        except Exception:
+            self._fail_track('《%s》播放失败，已跳过。' % self._caption())
+            return
+        length = int(getattr(self.clip, 'length', 0) or 0)
+        position = int(getattr(self.clip, 'position', 0) or 0)
+        if length > 0:
+            position = min(max(position, 0), length)
+        if not self.dragging:
+            if length > 0:
+                self.slider.setValue(int(round(1000.0 * position / length)))
+            self._update_time(position, length)
+        if not ended:
+            return
+        nxt = self._next_index()
+        if nxt is None:
+            self._shutdown_playback(hide=True)
+            self.plaza.notice.setText('热榜歌单已按顺序播放完毕。')
+            return
+        self.index = nxt
+        self._load_current()
+
+    def _fail_track(self, message):
+        try:
+            self.clip.stop()
+        except Exception:
+            pass
+        self.state = 'idle'
+        self.paused = False
+        self.job_kind = ''
+        self._refresh_play_button()
+        self.slider.setEnabled(False)
+        if self.job_folder is not None:
+            folder = self.job_folder
+            self.job_folder = None
+            self._discard_dir(folder)
+        self.failed_streak += 1
+        if self.failed_streak >= max(1, len(self.tracks)):
+            self._shutdown_playback(hide=True)
+            self.plaza.notice.setText('当前榜单暂未找到可在线试听的音源，可点击单曲「一键收听」在原平台播放')
+            return
+        self.plaza.notice.setText(message)
+        nxt = self._next_index()
+        if nxt is None:
+            self._shutdown_playback(hide=True)
+            return
+        self.index = nxt
+        self._load_current()
+
+    def show_queue(self):
+        if not self.tracks:
+            return
+        dlg, box = self.plaza.popup('热榜歌单队列', 560, 480)
+        area, inner = _scroll(box)
+        for i, track in enumerate(list(self.tracks)):
+            current = i == self.index
+            row_frame = W.QFrame()
+            row_frame.setObjectName('track' if current else 'playlistQueueRow')
+            inner.addWidget(row_frame)
+            line = W.QHBoxLayout(row_frame)
+            line.setContentsMargins(10, 7, 10, 7)
+            line.setSpacing(8)
+            caption = _playlist_caption(track) or '未知曲目'
+            label = '%02d%s  %s' % (i + 1, '  ▶ 正在播放' if current else '', caption)
+            btn = W.QPushButton(label)
+            btn.setObjectName('primary' if current else 'pill')
+            btn.setCursor(C.Qt.PointingHandCursor)
+            btn.setToolTip('点击立即切换播放')
+            btn.clicked.connect(self.plaza.guard(lambda idx=i, d=dlg: self._queue_select(idx, d)))
+            line.addWidget(btn, 1)
+            platform_btn = W.QPushButton('原平台听完整版')
+            platform_btn.setObjectName('action')
+            platform_btn.setCursor(C.Qt.PointingHandCursor)
+            platform_btn.clicked.connect(self.plaza.guard(lambda t=track: self._open_original(t)))
+            line.addWidget(platform_btn)
+        self.queue_dialog = dlg
+
+        def cleared(*_):
+            if self.queue_dialog is dlg:
+                self.queue_dialog = None
+        dlg.finished.connect(cleared)
+
+    def _queue_select(self, index, dlg):
+        try:
+            dlg.close()
+        except RuntimeError:
+            pass
+        if not 0 <= index < len(self.tracks):
+            return
+        self.failed_streak = 0
+        self.index = index
+        self._load_current()
+
+    def _open_original(self, track):
+        title = str(track.get('song_title') or '').strip()
+        artist = str(track.get('artist') or '').strip()
+        platform = str(track.get('platform') or '网易云音乐')
+        canonical = _normalize_player_name(platform) or '网易云音乐'
+        web_key = {
+            '网易云音乐': 'netease', 'QQ音乐': 'qq', '酷狗音乐': 'kugou',
+            'Spotify': 'spotify', 'Apple Music': 'apple',
+        }.get(canonical, 'netease')
+        query = (title + ' ' + artist).strip()
+        url = _web_search_url(web_key, query)
+        opened, _ = _open_listen_url(url)
+        if opened:
+            self.plaza.notice.setText('已在浏览器打开%s搜索《%s》完整版。' % (platform, title))
+        else:
+            self.plaza.notice.setText('未能打开原平台，请稍后再试。')
+
+    def close(self):
+        self._timer.stop()
+        if self.queue_dialog is not None:
+            try:
+                self.queue_dialog.close()
+            except RuntimeError:
+                pass
+            self.queue_dialog = None
+        self._stop_playback()
+        try:
+            self.clip.stop()
+        except Exception:
+            pass
+        for folder in list(self.temp_dirs):
+            try:
+                shutil.rmtree(str(folder), ignore_errors=True)
+            except Exception:
+                pass
+        self.temp_dirs = []
+        self.tracks = []
+        self.playlist = {}
+        self.index = 0
+        self.failed_streak = 0
+        self.dragging = False
+        self.state = 'idle'
+        self.paused = False
+        try:
+            self.slider.setValue(0)
+            self.slider.setEnabled(False)
+            self.info_label.setText('未在播放')
+            self.time_label.setText('00:00 / 00:00')
+            self._refresh_play_button()
+            self.frame.hide()
+        except RuntimeError:
+            pass
+
+
 class Plaza:
     def __init__(self, host):
         global _HISTORY
@@ -1819,6 +2771,7 @@ class Plaza:
         hero_row.addStretch()
         publish_btn = self.button(hero_row, '✦ 发布推歌', self.publish, True)
         publish_btn.setObjectName('heroPrimary')
+        self.button(hero_row, '💬 发布帖子', self.publish_discussion)
 
         self.account_card = W.QFrame()
         self.account_card.setObjectName('profileStrip')
@@ -1828,12 +2781,20 @@ class Plaza:
         self.account.setSpacing(10)
 
         filters = _row(box)
+        self.discussion_order = 'latest'
         self.tabs = []
-        for index, title in enumerate(('最新推荐', '热门推歌', '🏆 周榜', '👑 月榜')):
+        for index, title in enumerate(('最新推荐', '热门推歌', '💬 帖子频道', '🏆 周榜', '👑 月榜')):
             btn = self.button(filters, title, lambda i=index: self.feed(i))
             btn.setCheckable(True)
             btn.setObjectName('tab')
             self.tabs.append(btn)
+        filters.addStretch()
+        filters = _row(box)
+        self.order_buttons = {}
+        for order, caption in (('latest', '最新'), ('hot', '热门')):
+            sort_btn = self.pill(filters, caption, lambda o=order: self._sort_discussion(o))
+            sort_btn.setCheckable(True)
+            self.order_buttons[order] = sort_btn
         self.search = _input(filters, '搜索歌曲 / 歌手 / 标签', 100)
         self.search.setObjectName('search')
         self.search.setMinimumWidth(160)
@@ -1864,6 +2825,7 @@ class Plaza:
         self.prev = self.button(footer, '上一页', lambda: self.feed(page=self.page - 1))
         self.counter = _label(footer, '', 'quiet', False)
         self.next = self.button(footer, '下一页', lambda: self.feed(page=self.page + 1))
+        self.playback = _PlaylistDock(self, box)
         self.page = 1
         self.account_bar()
         if self.token:
@@ -1919,6 +2881,7 @@ class Plaza:
     def shutdown(self, *_):
         global _window, _HISTORY
         self.closed = True
+        self.playback.close()
         self.timer.stop()
         self.avatar_timer.stop()
         self.listen_timer.stop()
@@ -2103,6 +3066,53 @@ class Plaza:
         row.addWidget(holder)
         raw = post.get('cover_url') or ''
         path = self._cover_path(raw, self.host['api_base'])
+        self._request_cover(path, holder, side)
+        return holder
+
+    def discussion_image(self, box, post):
+        path = self._cover_path(post.get('image_url') or post.get('cover_url'), self.host['api_base'])
+        if not path:
+            return
+        view = self
+
+        class Photo(W.QLabel):
+            pic = None
+
+            def display(self, raw):
+                if not raw:
+                    self.setText('配图暂时无法加载')
+                    return
+                self.pic = _square(raw, 640, fit=True)
+                self.raw = raw
+                self.setCursor(C.Qt.PointingHandCursor)
+                self.fit_width()
+
+            def fit_width(self):
+                if self.pic is not None:
+                    pic = self.pic.scaled(min(self.pic.width(), max(1, self.width())), 300,
+                                          C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation)
+                    self.setFixedHeight(pic.height())
+                    self.setPixmap(pic)
+
+            def resizeEvent(self, event):
+                super().resizeEvent(event)
+                if event.oldSize().width() != event.size().width():
+                    self.fit_width()
+
+            def mouseReleaseEvent(self, event):
+                if self.pic is not None and event.button() == C.Qt.LeftButton:
+                    _, outer = view.popup('查看配图', 760, 620)
+                    _, inner = _scroll(outer)
+                    _label(inner, '').setPixmap(_square(self.raw, 960, fit=True))
+
+        photo = Photo('正在加载配图…')
+        photo.setSizePolicy(W.QSizePolicy.Ignored, W.QSizePolicy.Fixed)
+        photo.setToolTip('点击查看大图')
+        box.addWidget(photo)
+        self._request_cover(path, photo, 0)
+
+    def _request_cover(self, path, holder, side):
+        # Keep compressed bytes in the LRU for full-size discussion images.
         expiry, image = self.cover_cache.get(path, (0, None))
         if path and expiry > time.monotonic():
             self.cover_cache.move_to_end(path)
@@ -2115,13 +3125,15 @@ class Plaza:
                     self.avatar_timer.start(90)
             if path in self.cover_pending:
                 self.cover_pending[path].append((holder, side))
-        if image is None:
+        if not side:
+            if expiry > time.monotonic():
+                holder.display(image)
+        elif image is None:
             holder.setPixmap(_vinyl_icon(side, pal=self.palette))
         elif side == 64:
             holder.setPixmap(image)
         else:
             holder.setPixmap(image.scaled(side, side, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation))
-        return holder
 
     def poll_avatars(self):
         while True:
@@ -2146,22 +3158,25 @@ class Plaza:
                 path, raw = self.cover_results.get_nowait()
             except queue.Empty:
                 break
+            pending = self.cover_pending.pop(path, [])
             try:
-                image = _rounded_pixmap(_square(raw, 64), 64, 10)
+                image = (raw or None) if pending and not pending[0][1] else _rounded_pixmap(_square(raw, 64), 64, 10)
             except Exception:
                 image = None
             self.cover_cache[path] = (time.monotonic() + (300 if image is not None else 20), image)
             if len(self.cover_cache) > 96:
                 self.cover_cache.popitem(last=False)
-            for label, side in self.cover_pending.pop(path, []):
+            for label, side in pending:
                 try:
-                    if image is None:
+                    if not side:
+                        label.display(image)
+                    elif image is None:
                         label.setPixmap(_vinyl_icon(side, pal=self.palette))
                     elif side == 64:
                         label.setPixmap(image)
                     else:
                         label.setPixmap(image.scaled(side, side, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation))
-                except RuntimeError:
+                except (RuntimeError, ValueError):
                     pass
         if not self.avatar_pending and not self.cover_pending:
             self.avatar_timer.stop()
@@ -2205,6 +3220,7 @@ class Plaza:
     def _resolve_and_open_song(self, title, artist, post_platform, pref_player, button=None):
         if self.closed:
             return
+        self.playback.close()
         if button is not None:
             try:
                 button.setEnabled(False)
@@ -2333,6 +3349,7 @@ class Plaza:
 
     def signed_out(self):
         self.pending.clear()
+        self.playback.close()
         self.token = ''
         for child in self.dialog.findChildren(W.QDialog):
             child.close()
@@ -2415,22 +3432,36 @@ class Plaza:
         (code if register else password).returnPressed.connect(self.guard(submit))
         username.setFocus()
 
+    def _sort_discussion(self, order):
+        self.discussion_order = order
+        self.feed(2)
+
     def feed(self, tab=None, page=1):
         if self.closed:
             return
         if tab is not None:
+            if (self.tab == 2) != (tab == 2):
+                self.search.clear()
             self.tab = tab
+        discussion = self.tab == 2
+        for order, button in self.order_buttons.items():
+            button.setVisible(discussion)
+            button.setChecked(order == self.discussion_order)
+        self.search.setPlaceholderText('搜索标题 / 正文 / 标签' if discussion else '搜索歌曲 / 歌手 / 标签')
         self.page = max(1, page)
         for i, button in enumerate(self.tabs):
             button.setChecked(i == self.tab)
         self.prev.setEnabled(False)
         self.next.setEnabled(False)
         self.counter.setText('')
-        self.notice.setText('正在读取推荐…')
+        self.notice.setText('正在读取帖子…' if discussion else '正在读取推荐…')
         query = self.search.text().strip()
-        board = self.tab >= 2
+        board = self.tab >= 3
         if board:
-            path = '/leaderboard?period=' + ('week' if self.tab == 2 else 'month')
+            path = '/leaderboard?period=' + ('week' if self.tab == 3 else 'month')
+        elif discussion:
+            path = '/posts?' + urlencode(dict(post_type='discussion', tab=self.discussion_order,
+                                              page=self.page, limit=20, q=query))
         else:
             path = '/posts?' + urlencode(dict(tab='hot' if self.tab else 'latest', page=self.page,
                                               limit=20, q=query))
@@ -2451,15 +3482,17 @@ class Plaza:
                     fields = [post[k] for k in ('song_title', 'artist', 'album', 'comment', 'lyric_quote')]
                     if query.casefold() not in ' '.join(fields + post['tags']).casefold():
                         continue
-                self.post(post, rank if board else None)
+                self.post(post, rank if board else None, data.get('playlist') if board else None)
                 shown += 1
-            if not shown:
+            if not shown and discussion:
+                _label(self.listing, '没有匹配的帖子。' if query else '还没有帖子，来聊聊吧。', 'quiet')
+            elif not shown:
                 _label(self.listing, '没有找到匹配的歌曲，换个关键词试试。' if query else
                        '这里还没有推荐，欢迎分享你喜欢的第一首歌。', 'quiet')
             self.prev.setEnabled(not board and self.page > 1)
             self.next.setEnabled(bool(data.get('has_more')))
             self.counter.setText('第 %d 页' % self.page if not board else '榜内搜索 · Top 20')
-            self.notice.setText('共显示 %d 首推荐' % shown)
+            self.notice.setText(('共显示 %d 篇帖子' if discussion else '共显示 %d 首推荐') % shown)
 
         def retry():
             self.prev.setEnabled(not board and self.page > 1)
@@ -2469,7 +3502,10 @@ class Plaza:
         self.call(path, loaded, key='feed', failed=retry)
 
     def rankings(self, data):
-        period = '本周' if self.tab == 2 else '本月'
+        period = '本周' if self.tab == 3 else '本月'
+        playlist = data.get('playlist') or {}
+        if playlist.get('tracks'):
+            self.playback.card(playlist)
         box = _card(self.listing)
         _label(box, period + '推荐者荣耀榜 · Top 10', 'song')
         for item in data['top_recommenders']:
@@ -2481,6 +3517,8 @@ class Plaza:
                    (item['like_count'], best.get('song_title', ''), best.get('artist', '')), 'quiet', False)
             row.addStretch()
             row.addWidget(self.listen_button(best))
+            if playlist.get('tracks'):
+                self.pill(row, '▶ 连播', lambda p=best: self.playback.start(playlist, p))
         if not data['top_recommenders']:
             _label(box, '榜单等待第一份喜欢。', 'quiet')
         _label(box, '上期获奖头衔', 'song')
@@ -2495,33 +3533,7 @@ class Plaza:
         user = self.profile['user'] if self.profile else {}
         return user.get('is_admin') or user.get('id') == author['id']
 
-    def post(self, post, rank):
-        pid = post['id']
-        inner = _card(self.listing)
-        author = post['author']
-        head = _row(inner)
-        if rank:
-            _label(head, '%02d' % rank, 'tag', False)
-        if post.get('pinned'):
-            _label(head, '置顶', 'tag', False)
-        self.avatar(head, author)
-        name_box = W.QVBoxLayout()
-        name_box.setSpacing(1)
-        name_line = W.QHBoxLayout()
-        name_line.setSpacing(6)
-        name = _label(name_line, author['display_name'], 'author', False)
-        name.setToolTip('@' + str(author.get('username', '')))
-        if author.get('is_admin'):
-            _label(name_line, '管理员', 'admin', False)
-        name_box.addLayout(name_line)
-        _label(name_box, time.strftime('%Y-%m-%d %H:%M', time.localtime(post.get('created_at', 0))),
-               'quiet', False)
-        head.addLayout(name_box)
-        _badge(head, author.get('title'))
-        head.addStretch()
-        client = {'web': '网页', 'pc': 'PC 插件', 'android': 'Android 插件'}.get(post.get('source_client'), '其他')
-        _label(head, client, 'client', False)
-
+    def _song_body(self, inner, post, playlist):
         track = W.QFrame()
         track.setObjectName('track')
         inner.addWidget(track)
@@ -2553,10 +3565,51 @@ class Plaza:
         listen = self.listen_button(post)
         bar.addWidget(listen, 0, C.Qt.AlignVCenter)
 
+        if playlist and playlist.get('tracks'):
+            self.pill(bar, '▶ 连播', lambda: self.playback.start(playlist, post))
         if post.get('lyric_quote'):
             _label(inner, '“ ' + post['lyric_quote'] + ' ”', 'quote')
         if post.get('comment'):
             _label(inner, post['comment'])
+
+    def post(self, post, rank, playlist=None):
+        pid = post['id']
+        inner = _card(self.listing)
+        author = post['author']
+        head = _row(inner)
+        if rank:
+            _label(head, '%02d' % rank, 'tag', False)
+        if post.get('pinned'):
+            _label(head, '置顶', 'tag', False)
+        self.avatar(head, author)
+        name_box = W.QVBoxLayout()
+        name_box.setSpacing(1)
+        name_line = W.QHBoxLayout()
+        name_line.setSpacing(6)
+        name = _label(name_line, author['display_name'], 'author', False)
+        name.setToolTip('@' + str(author.get('username', '')))
+        if author.get('is_admin'):
+            _label(name_line, '管理员', 'admin', False)
+        name_box.addLayout(name_line)
+        _label(name_box, time.strftime('%Y-%m-%d %H:%M', time.localtime(post.get('created_at', 0))),
+               'quiet', False)
+        head.addLayout(name_box)
+        _badge(head, author.get('title'))
+        head.addStretch()
+        client = {'web': '网页', 'pc': 'PC 插件', 'android': 'Android 插件'}.get(post.get('source_client'), '其他')
+        _label(head, client, 'client', False)
+
+        if post.get('post_type') == 'discussion':
+            _label(inner, post.get('title') or post.get('song_title', ''), 'song')
+            _label(inner, post.get('content') or post.get('comment', ''))
+            self.discussion_image(inner, post)
+            if post.get('tags'):
+                tags = _row(inner)
+                for index, tag in enumerate(post['tags']):
+                    _tag_chip(tags, tag, index, pal=self.palette)
+                tags.addStretch()
+        else:
+            self._song_body(inner, post, playlist)
 
         divider = W.QFrame()
         divider.setObjectName('divider')
@@ -2577,7 +3630,7 @@ class Plaza:
             if not self.member():
                 return
             if self.profile['user']['id'] == post['author']['id']:
-                self.notice.setText('这是你自己的推荐，可以给其他乐友的分享点赞。')
+                self.notice.setText('这是你自己的帖子，可以给其他乐友的分享点赞。')
                 return
             like.setEnabled(False)
 
@@ -2934,85 +3987,33 @@ class Plaza:
         self.button(box, '提交举报', lambda: self.call('/reports', sent, dict(
             target_type=kind, target_id=ident, reason=reason.toPlainText().strip()), dlg=dlg), True)
 
-    def publish(self):
-        if not self.member():
-            return
-        dlg, outer_box = self.popup('发布推歌', 540, 640)
-        _, box = _scroll(outer_box)
+    def _tag_editor(self, dlg, box, presets):
         selected_tags = []
         custom_tags = []
-        cover_data = {'b64': '', 'mode': '', 'auto_title': '', 'pending': False, 'seq': 0}
-        cover_queue = queue.SimpleQueue()
-        cover_poll_state = {
-            'seq': 0,
-            'title': '',
-            'artist': '',
-            'deadline': 0.0,
-            'worker_done': True,
-            'wait_vinyl': False,
-        }
-        cover_timer = C.QTimer(dlg)
-        cover_timer.setInterval(120)
         preset_buttons = {}
-
-        self.button(box, '✨ 一键填入当前正在听的歌', lambda: fill())
-        song = _input(box, '歌名（必填）')
-        artist = _input(box, '歌手（选填）')
-        album = _input(box, '专辑（选填）')
-        platform = W.QComboBox()
-        platform.addItems(PLATFORMS)
-        box.addWidget(platform)
-
-        cover_line = _row(box)
-        preview = W.QLabel()
-        preview.setFixedSize(72, 72)
-        preview.setObjectName('coverPreview')
-        preview.setAlignment(C.Qt.AlignCenter)
-        preview.setPixmap(_cover_placeholder(72, pal=self.palette))
-        cover_line.addWidget(preview)
-        cover_side = W.QVBoxLayout()
-        cover_side.setSpacing(4)
-        _label(cover_side, '歌曲封面', 'quiet', False)
-        cover_hint = _label(cover_side, '', 'quiet', True)
-        cover_buttons = W.QHBoxLayout()
-        cover_buttons.setSpacing(6)
-        choose_btn = self.button(cover_buttons, '选择封面', lambda: choose_cover())
-        clear_btn = self.button(cover_buttons, '清除', lambda: clear_cover())
-        cover_buttons.addStretch()
-        cover_side.addLayout(cover_buttons)
-        cover_side.addStretch()
-        cover_line.addLayout(cover_side, 1)
-
-        tag_count = _label(box, '歌曲标签 0 / 3', 'quiet', False)
+        tag_count = _label(box, '标签 0 / 3', 'quiet', False)
         tag_grid = W.QGridLayout()
         tag_grid.setSpacing(6)
-        for index, name in enumerate(PRESET_TAGS):
+        columns = 3 if len(presets) == 6 else 4
+        for index, name in enumerate(presets):
             btn = W.QPushButton('#' + name)
             btn.setObjectName('tagToggle')
             btn.setCheckable(True)
             btn.setCursor(C.Qt.PointingHandCursor)
             btn.clicked.connect(self.guard(lambda checked=False, n=name: toggle_preset(n)))
-            tag_grid.addWidget(btn, index // 4, index % 4)
+            tag_grid.addWidget(btn, index // columns, index % columns)
             preset_buttons[name] = btn
         box.addLayout(tag_grid)
         custom_row = _row(box)
         tag_input = _input(custom_row, '自定义标签，按回车添加', 16)
         tag_input.returnPressed.connect(self.guard(lambda: add_custom()))
-        add_btn = self.button(custom_row, '+ 添加', lambda: add_custom())
+        self.button(custom_row, '+ 添加', lambda: add_custom())
         chips_row = _row(box)
-
-        quote = W.QPlainTextEdit()
-        quote.setPlaceholderText('精选歌词（选填，最多 180 字）')
-        quote.setMaximumHeight(85)
-        box.addWidget(quote)
-        reason = W.QPlainTextEdit()
-        reason.setPlaceholderText('为什么喜欢这首歌？写给乐友的推荐理由（4～1000 字）')
-        box.addWidget(reason)
 
         def refresh_tags():
             for name, button in preset_buttons.items():
                 button.setChecked(name in selected_tags)
-            tag_count.setText('歌曲标签 %d / 3' % len(selected_tags))
+            tag_count.setText('标签 %d / 3' % len(selected_tags))
             _clear(chips_row)
             for name in list(custom_tags):
                 if name not in selected_tags:
@@ -3062,11 +4063,124 @@ class Plaza:
                 dlg.notice.setText('最多添加 3 个标签，请先移除一个标签。')
                 return
             selected_tags.append(value)
-            if value not in PRESET_TAGS:
+            if value not in presets:
                 custom_tags.append(value)
             tag_input.clear()
             refresh_tags()
             dlg.notice.setText('已添加标签 #%s' % value)
+
+        refresh_tags()
+        return selected_tags
+
+    def publish_discussion(self):
+        if not self.member():
+            return
+        dlg, outer = self.popup('发布帖子', 540, 580)
+        _, box = _scroll(outer)
+        title = _input(box, '帖子标题（2～80 字）', 80)
+        body = W.QPlainTextEdit()
+        body.setPlaceholderText('想和乐友分享什么？（4～2000 字）')
+        body.setMinimumHeight(140)
+        box.addWidget(body)
+        tags = self._tag_editor(dlg, box, ('日常聊天', '歌单交流', '提词器美化', '老机点亮', '求歌寻曲', '功能建议'))
+        image_b64 = ''
+        row = _row(box)
+        preview = _label(row, '可选一张配图', 'quiet')
+
+        def choose():
+            nonlocal image_b64
+            path, _ = W.QFileDialog.getOpenFileName(dlg, '选择配图', '', '图片 (*.jpg *.jpeg *.png *.webp)')
+            if not path:
+                return
+            try:
+                pic = _square(_read_cover_file(path), 960, fit=True)
+                data = _encode_cover(pic, 210 * 1024)  # 280 KiB including base64 expansion
+            except (ValueError, OSError):
+                dlg.notice.setText('配图无法读取或过大，请换一张图片。')
+                return
+            image_b64 = base64.b64encode(data).decode('ascii')
+            preview.setPixmap(pic.scaled(160, 88, C.Qt.KeepAspectRatio, C.Qt.SmoothTransformation))
+            dlg.notice.setText('')
+
+        def remove():
+            nonlocal image_b64
+            image_b64 = ''
+            preview.setText('可选一张配图')
+
+        def published(_):
+            dlg.accept()
+            self.search.clear()
+            self.discussion_order = 'latest'
+            self.feed(2)
+
+        def submit():
+            name, content = title.text().strip(), body.toPlainText().strip()
+            if not 2 <= len(name) <= 80 or not 4 <= len(content) <= 2000:
+                dlg.notice.setText('请输入 2～80 字的标题和 4～2000 字的正文。')
+                return
+            self.call('/posts', published, dict(post_type='discussion', title=name, content=content,
+                                                tags=list(tags), image_b64=image_b64, source_client='pc'), dlg=dlg)
+
+        self.button(row, '选择配图', choose)
+        self.pill(row, '移除', remove)
+        self.button(outer, '发布帖子', submit, True)
+        title.setFocus()
+
+    def publish(self):
+        if not self.member():
+            return
+        dlg, outer_box = self.popup('发布推歌', 540, 640)
+        _, box = _scroll(outer_box)
+        cover_data = {'b64': '', 'mode': '', 'auto_title': '', 'pending': False, 'seq': 0}
+        cover_queue = queue.SimpleQueue()
+        cover_poll_state = {
+            'seq': 0,
+            'title': '',
+            'artist': '',
+            'deadline': 0.0,
+            'worker_done': True,
+            'wait_vinyl': False,
+        }
+        cover_timer = C.QTimer(dlg)
+        cover_timer.setInterval(120)
+
+        self.button(box, '✨ 一键填入当前正在听的歌', lambda: fill())
+        song = _input(box, '歌名（必填）')
+        artist = _input(box, '歌手（选填）')
+        album = _input(box, '专辑（选填）')
+        platform = W.QComboBox()
+        platform.addItems(PLATFORMS)
+        box.addWidget(platform)
+
+        cover_line = _row(box)
+        preview = W.QLabel()
+        preview.setFixedSize(72, 72)
+        preview.setObjectName('coverPreview')
+        preview.setAlignment(C.Qt.AlignCenter)
+        preview.setPixmap(_cover_placeholder(72, pal=self.palette))
+        cover_line.addWidget(preview)
+        cover_side = W.QVBoxLayout()
+        cover_side.setSpacing(4)
+        _label(cover_side, '歌曲封面', 'quiet', False)
+        cover_hint = _label(cover_side, '', 'quiet', True)
+        cover_buttons = W.QHBoxLayout()
+        cover_buttons.setSpacing(6)
+        choose_btn = self.button(cover_buttons, '选择封面', lambda: choose_cover())
+        clear_btn = self.button(cover_buttons, '清除', lambda: clear_cover())
+        cover_buttons.addStretch()
+        cover_side.addLayout(cover_buttons)
+        cover_side.addStretch()
+        cover_line.addLayout(cover_side, 1)
+
+        selected_tags = self._tag_editor(dlg, box, PRESET_TAGS)
+
+        quote = W.QPlainTextEdit()
+        quote.setPlaceholderText('精选歌词（选填，最多 180 字）')
+        quote.setMaximumHeight(85)
+        box.addWidget(quote)
+        reason = W.QPlainTextEdit()
+        reason.setPlaceholderText('为什么喜欢这首歌？写给乐友的推荐理由（4～1000 字）')
+        box.addWidget(reason)
 
         def stop_cover_poll():
             try:
@@ -3441,7 +4555,6 @@ class Plaza:
         song.textEdited.connect(self.guard(on_song_edited))
         cover_timer.timeout.connect(self.guard(poll_cover))
         dlg.finished.connect(on_dlg_finished)
-        refresh_tags()
         sync_cover_ui()
         fill(auto_open=True)
 

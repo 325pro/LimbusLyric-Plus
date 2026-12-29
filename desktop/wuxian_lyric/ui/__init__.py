@@ -11,6 +11,11 @@ from .dialogs import (
     load_registered_custom_fonts,
     should_show_announcement,
 )
+from .ai_workbench import (
+    AiDesktopBadge,
+    AiWorkbenchController,
+    AiWorkbenchWindow,
+)
 from .display_area_widget import (
     DisplayAreaCard,
     format_area_badge,
@@ -41,6 +46,9 @@ __all__ = [
     "DEFAULT_THEME_ID",
     "FEEDBACK_CATEGORIES",
     "THEME_PRESETS",
+    "AiDesktopBadge",
+    "AiWorkbenchController",
+    "AiWorkbenchWindow",
     "BeginnerTutorialDialog",
     "DisplayAreaCard",
     "FeedbackDialog",

@@ -100,7 +100,8 @@ private fun Uri.asset(): String? {
 private class LocalClient(private val plugin: CommunityPluginManager) : WebViewClient() {
     private val headers = mapOf(
         "Content-Security-Policy" to ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-            "img-src data: $COMMUNITY_ORIGIN${API}avatar/ $COMMUNITY_ORIGIN${API}cover/; connect-src $COMMUNITY_ORIGIN$API; base-uri 'none'; form-action 'none'; " +
+            "img-src data: $COMMUNITY_ORIGIN${API}avatar/ $COMMUNITY_ORIGIN${API}cover/; connect-src $COMMUNITY_ORIGIN$API; " +
+            "media-src $COMMUNITY_ORIGIN${API}posts/; base-uri 'none'; form-action 'none'; " +
             "frame-src 'none'; frame-ancestors 'none'; worker-src 'none'; object-src 'none'"),
         "X-Content-Type-Options" to "nosniff",
         "Referrer-Policy" to "no-referrer",
@@ -1013,6 +1014,7 @@ class CommunityActivity : ComponentActivity() {
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW

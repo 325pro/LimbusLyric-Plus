@@ -5,6 +5,7 @@ import {
 import {
   ArrowRight, AudioLines, Award, Check, ChevronDown, Crown, Disc3, Flag, Flame,
   Heart, ImagePlus, KeyRound, LogOut, MessageCircle, Music2, PenLine, Pin, Play, Plus, Quote,
+  Copy, Download, Headphones, ListMusic, Pause, Repeat, Shuffle, SkipBack, SkipForward,
   RefreshCw, Search, Send, ShieldCheck, Sparkles, Trash2, Trophy, X,
 } from 'lucide-react'
 import './community.css'
@@ -12,11 +13,12 @@ import './community.css'
 const base = '/app/api/community'
 const tokenKey = 'limbus_community_token'
 const tags = ['燃曲', '治愈', '日语', '二次元', '纯音乐', '深夜', '怀旧', '欧美']
+const discussionTags = ['日常聊天', '歌单交流', '提词器美化', '老机点亮', '求歌寻曲', '功能建议']
 const platforms = ['网易云音乐', 'QQ音乐', '酷狗音乐']
 const sources = { web: '网页', pc: 'PC 插件', android: 'Android 插件' }
 const tabs = [
-  ['latest', '最新推荐', Sparkles], ['hot', '热门推歌', Flame],
-  ['week', '本周榜单', Trophy], ['month', '本月榜单', Crown],
+  ['latest', '最新推歌', Sparkles], ['hot', '热门推歌', Flame],
+  ['discussion', '帖子频道', MessageCircle], ['week', '周榜', Trophy], ['month', '月榜', Crown],
 ] as const
 type Tab = typeof tabs[number][0]
 type Title = { id: number; name: string; icon: string; style: string; description?: string }
@@ -25,23 +27,30 @@ type Profile = {
   user: Author & { muted_until: number }; current_title: Title | null; titles: Title[]
   unread: number; stats: { posts: number; likes: number; comments: number }
 }
-type Song = { id: number; song_title: string; artist: string; like_count: number }
+type Song = { id: number; song_title: string; artist: string; like_count: number; platform?: string; cover_url?: string }
+type Track = Omit<Song, 'id'> & { post_id: number; album: string; audio_url: string; author_name: string }
+type Playlist = {
+  id: string; title: string; period: 'week' | 'month'; covers: string[]
+  track_count: number; total_likes: number; tracks: Track[]
+}
 type Post = Song & {
-  cover_url?: string
+  post_type?: 'song' | 'discussion'; title?: string; content?: string; image_url?: string
   author: Author; album: string; platform: string; tags: string[]; lyric_quote: string; comment: string
   source_client: keyof typeof sources; created_at: number; pinned: boolean; liked: boolean; comment_count: number
 }
 type Reply = { id: number; author: Author; content: string; created_at: number }
 type Ranking = { rank: number; author: Author; like_count: number }
 type Board = {
+  period: 'week' | 'month'; playlist?: Playlist
   top_posts: Post[]; top_recommenders: (Ranking & { best_post: Song })[]
   last_winners: (Ranking & { post_id: number; title: Title })[]
 }
 type Target = { target_type: 'post' | 'comment'; target_id: number }
-type Panel = 'login' | 'register' | 'password' | 'publish' | 'titles' | Target
+type Panel = 'login' | 'register' | 'password' | 'publish' | 'discussion' | 'titles' | Target
 type Options = { body?: object; method?: 'DELETE'; signal?: AbortSignal; anonymous?: boolean }
 type Api = <T = void>(path: string, options?: Options) => Promise<T>
 type Session = {
+  player: ReturnType<typeof usePlayer>
   updateProfile: (data: Profile) => void
   api: Api; me: Profile | null; open: (panel: Panel) => void; notify: (message: string) => void
   refresh: () => void; logout: () => void; ready: boolean
@@ -61,7 +70,7 @@ function Badge({ title }: { title: Title }) {
     title={title.description}><span>{title.icon} {title.name}</span></span>
 }
 
-async function squareImage(file: File, pixels: 128 | 240) {
+async function prepareImage(file: File, pixels: 128 | 240 | 960) {
   if (!file.size || file.size > 16 * 1024 * 1024) throw Error('请选择 16 MB 以内的照片。')
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const header = String.fromCharCode(...bytes)
@@ -72,20 +81,24 @@ async function squareImage(file: File, pixels: 128 | 240) {
   const picture = await createImageBitmap(file).catch(() => { throw Error('图片无法读取，请换一张试试。') })
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = pixels
+    const { width, height } = picture
+    const fit = pixels === 960
+    const scale = Math.min(1, pixels / Math.max(width, height))
+    canvas.width = fit ? Math.max(1, Math.round(width * scale)) : pixels
+    canvas.height = fit ? Math.max(1, Math.round(height * scale)) : pixels
     const ctx = canvas.getContext('2d')
     if (!ctx) throw Error('无法处理图片，请更新浏览器组件。')
-    const { width, height } = picture
     const side = Math.min(width, height)
     ctx.fillStyle = '#241829'
     ctx.fillRect(0, 0, pixels, pixels)
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(picture, (width - side) / 2, (height - side) / 2, side, side, 0, 0, pixels, pixels)
-    // Bound the encoded string too: 128 KiB of base64 is at most 96 KiB of image data.
-    for (const quality of [0.84, 0.7, 0.55]) {
+    if (fit) ctx.drawImage(picture, 0, 0, canvas.width, canvas.height)
+    else ctx.drawImage(picture, (width - side) / 2, (height - side) / 2, side, side, 0, 0, pixels, pixels)
+    const maxEncoded = fit ? Math.floor(280 * 1024 * 4 / 3) : 128 * 1024
+    for (const quality of [0.84, 0.7, 0.55, 0.4, 0.28]) {
       let encoded = canvas.toDataURL('image/webp', quality)
       if (!encoded.startsWith('data:image/webp;')) encoded = canvas.toDataURL('image/jpeg', quality)
-      if (encoded.length <= 128 * 1024 && /^data:image\/(webp|jpeg);base64,/.test(encoded)) return encoded
+      if (encoded.length <= maxEncoded && /^data:image\/(webp|jpeg);base64,/.test(encoded)) return encoded
     }
     throw Error('图片压缩失败，请换一张图片。')
   } finally { picture.close() }
@@ -136,7 +149,7 @@ function Dialog({ heading, close, children, busy }: {
   </dialog>
 }
 
-function TagEditor({ selected, change }: { selected: string[]; change: (items: string[]) => void }) {
+function TagEditor({ selected, change, discussion }: { discussion: boolean; selected: string[]; change: (items: string[]) => void }) {
   const [draft, setDraft] = useState('')
   const [hint, setHint] = useState('')
   function toggle(tag: string) {
@@ -156,8 +169,8 @@ function TagEditor({ selected, change }: { selected: string[]; change: (items: s
     if (selected.length < 3) setDraft('')
   }
   return <div className="ly-tag-edit">
-    <span>歌曲标签 <small>{selected.length} / 3</small></span>
-    <div className="ly-tags">{Array.from(new Set([...tags, ...selected])).map(tag =>
+    <span>{discussion ? '帖子标签' : '歌曲标签'} <small>{selected.length} / 3</small></span>
+    <div className="ly-tags">{Array.from(new Set([...(discussion ? discussionTags : tags), ...selected])).map(tag =>
       <button key={tag} type="button" aria-pressed={selected.includes(tag)} onClick={() => toggle(tag)}>#{tag}</button>)}</div>
     <div className="ly-inline"><input maxLength={16} aria-label="自定义标签" placeholder="自定义标签，按回车添加"
       value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
@@ -168,32 +181,84 @@ function TagEditor({ selected, change }: { selected: string[]; change: (items: s
   </div>
 }
 
-type Challenge = { captcha_id: string; svg: string; expires_in: number }
-function CommunityDialog({ panel, close, signedIn, published, equipped }: {
-  panel: Panel; close: () => void; signedIn: (data: Profile & { token: string }) => void
-  published: () => void; equipped: (profile: Profile) => void
+function PostDraft({ discussion, active, cropping, setCropping }: {
+  discussion: boolean; active: boolean; cropping: boolean; setCropping: (busy: boolean) => void
 }) {
-  const { api, me, open, notify } = usePlaza()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const coverInput = useRef<HTMLInputElement>(null)
   const [cover, setCover] = useState('')
-  const [cropping, setCropping] = useState(false)
   const [coverError, setCoverError] = useState('')
   async function chooseCover(file: File) {
     setCropping(true)
     setCoverError('')
-    try { setCover(await squareImage(file, 240)) }
+    try { setCover(await prepareImage(file, discussion ? 960 : 240)) }
     catch (e) { setCoverError(message(e)) }
     finally { setCropping(false) }
   }
+  // Inactive drafts keep their inputs but do not participate in validation or FormData.
+  return <fieldset className="ly-draft" hidden={!active} disabled={!active}>
+    {discussion ? <>
+      <label>帖子标题<input required name="title" minLength={2} maxLength={80} placeholder="用 2–80 个字概括你想聊的话题" /></label>
+      <label>正文<textarea name="content" required rows={7} minLength={4} maxLength={2000}
+        placeholder="和乐友分享你的想法，4–2000 字。" /></label>
+    </> : <div className="ly-pair">
+      <label>歌名<input required name="song_title" maxLength={80} placeholder="想和大家分享哪首歌？" /></label>
+      <label>歌手（选填）<input name="artist" maxLength={80} /></label>
+      <label>专辑（选填）<input name="album" maxLength={80} /></label>
+      <label>音乐平台<select name="platform">{platforms.map(p => <option key={p}>{p}</option>)}</select></label>
+    </div>}
+    <div className="ly-cover-edit">
+      <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (file) void chooseCover(file)
+      }} />
+      <button type="button" className="ly-cover-square" aria-label={discussion ? '选择帖子配图' : '选择歌曲封面'} disabled={cropping}
+        onClick={() => coverInput.current?.click()}>
+        {cover ? <img src={cover} alt={discussion ? '帖子配图预览' : '裁切后的歌曲封面'} /> : <ImagePlus aria-hidden="true" />}
+      </button>
+      <div>
+        <strong>{discussion ? '帖子配图' : '歌曲封面'}（选填）</strong>
+        <small>JPG、PNG 或 WebP · {discussion ? '保留比例，最长边 960 px，限 280 KB' : '自动居中裁切为 240 × 240'}</small>
+        <div className="ly-inline">
+          <button type="button" disabled={cropping} onClick={() => coverInput.current?.click()}>
+            {cropping ? '正在处理…' : cover ? '重新选择' : '选择图片'}
+          </button>
+          {cover && <button type="button" disabled={cropping} onClick={() => { setCover(''); setCoverError('') }}>移除</button>}
+        </div>
+        {coverError && <p role="alert" className="ly-error">{coverError}</p>}
+      </div>
+    </div>
+    {cover && <input type="hidden" name="picture" value={cover.split(',')[1]} />}
+    {selected.map(tag => <input key={tag} type="hidden" name="tags" value={tag} />)}
+    <TagEditor selected={selected} change={setSelected} discussion={discussion} />
+    {discussion ? <small>请勿发布外链。30 分钟内请勿重复发布同标题帖子。</small> : <>
+      <label>精选歌词（选填）<textarea name="lyric_quote" rows={2} maxLength={180} placeholder="摘录一句打动你的歌词" /></label>
+      <label>推荐理由<textarea name="comment" required minLength={4} maxLength={1000} rows={4}
+        placeholder="你在什么时候听到它？分享让你心动的瞬间，4–1000 字。" /></label>
+      <small>请勿发布外链。每首歌 30 分钟内只能推荐一次。</small>
+    </>}
+  </fieldset>
+}
+
+type Challenge = { captcha_id: string; svg: string; expires_in: number }
+function CommunityDialog({ panel, close, signedIn, published, equipped }: {
+  panel: Panel; close: () => void; signedIn: (data: Profile & { token: string }) => void
+  published: (discussion: boolean) => void; equipped: (profile: Profile) => void
+}) {
+  const { api, me, open, notify } = usePlaza()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const publishing = panel === 'publish' || panel === 'discussion'
+  const [discussion, setDiscussion] = useState(panel === 'discussion')
+  const [cropping, setCropping] = useState(false)
   const [captcha, setCaptcha] = useState<Challenge | null>(null)
   const [refreshId, setRefreshId] = useState(0)
   const [captchaError, setCaptchaError] = useState('')
   const isRegister = panel === 'register'
   const isAuth = isRegister || panel === 'login'
-  const heading = typeof panel === 'object' ? '举报' + (panel.target_type === 'post' ? '推歌' : '评论') :
+  const heading = typeof panel === 'object' ? '举报' + (panel.target_type === 'post' ? '帖子' : '评论') :
+    publishing ? (discussion ? '发布帖子' : '发布推歌') :
     { register: '加入乐友广场', login: '登录乐友广场', publish: '发布推歌', titles: '我的头衔', password: '修改密码' }[panel]
 
   useEffect(() => {
@@ -232,13 +297,20 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
         }
         return
       }
-      if (panel === 'publish') {
-        await api('/posts', { body: {
-          song_title: text('song_title'), artist: text('artist'), album: text('album'), platform: text('platform'),
-          tags: selected, lyric_quote: text('lyric_quote'), comment: text('comment'), source_client: 'web',
-          ...(cover && { cover_b64: cover.split(',')[1] }),
+      if (publishing) {
+        const shared = { tags: data.getAll('tags'), source_client: 'web' }
+        const image = text('picture')
+        if (discussion && (Array.from(text('title')).length < 2 || Array.from(text('content')).length < 4)) {
+          throw Error('请填写至少 2 个字的标题和 4 个字的正文。')
+        }
+        await api('/posts', { body: discussion ? {
+          ...shared, post_type: 'discussion', title: text('title'), content: text('content'),
+          ...(image && { image_b64: image }),
+        } : {
+          ...shared, song_title: text('song_title'), artist: text('artist'), album: text('album'), platform: text('platform'),
+          lyric_quote: text('lyric_quote'), comment: text('comment'), ...(image && { cover_b64: image }),
         } })
-        published()
+        published(discussion)
         return
       }
       if (panel === 'password') {
@@ -289,40 +361,13 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
           <label>确认新密码<input name="confirm" required type="password" autoComplete="new-password" maxLength={64} /></label>
           <small>修改成功后，其他设备需要重新登录。</small>
         </>}
-        {panel === 'publish' && <>
-          <div className="ly-pair">
-            <label>歌名<input required name="song_title" maxLength={80} placeholder="想和大家分享哪首歌？" /></label>
-            <label>歌手（选填）<input name="artist" maxLength={80} /></label>
-            <label>专辑（选填）<input name="album" maxLength={80} /></label>
-            <label>音乐平台<select name="platform">{platforms.map(p => <option key={p}>{p}</option>)}</select></label>
+        {publishing && <>
+          <div className="ly-switch" role="group" aria-label="发布类型">
+            <button type="button" disabled={cropping} aria-pressed={!discussion} onClick={() => { setDiscussion(false); setError('') }}><Music2 />推歌</button>
+            <button type="button" disabled={cropping} aria-pressed={discussion} onClick={() => { setDiscussion(true); setError('') }}><MessageCircle />帖子</button>
           </div>
-          <div className="ly-cover-edit">
-            <input ref={coverInput} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
-              const file = event.currentTarget.files?.[0]
-              event.currentTarget.value = ''
-              if (file) void chooseCover(file)
-            }} />
-            <button type="button" className="ly-cover-square" aria-label="选择歌曲封面" disabled={cropping}
-              onClick={() => coverInput.current?.click()}>
-              {cover ? <img src={cover} alt="裁切后的歌曲封面" /> : <ImagePlus aria-hidden="true" />}
-            </button>
-            <div>
-              <strong>歌曲封面（选填）</strong>
-              <small>JPG、PNG 或 WebP · 自动居中裁切为 240 × 240</small>
-              <div className="ly-inline">
-                <button type="button" disabled={cropping} onClick={() => coverInput.current?.click()}>
-                  {cropping ? '正在处理…' : cover ? '重新选择' : '选择图片'}
-                </button>
-                {cover && <button type="button" disabled={cropping} onClick={() => { setCover(''); setCoverError('') }}>移除</button>}
-              </div>
-              {coverError && <p role="alert" className="ly-error">{coverError}</p>}
-            </div>
-          </div>
-          <TagEditor selected={selected} change={setSelected} />
-          <label>精选歌词（选填）<textarea name="lyric_quote" rows={2} maxLength={180} placeholder="摘录一句打动你的歌词" /></label>
-          <label>推荐理由<textarea name="comment" required minLength={4} maxLength={1000} rows={4}
-            placeholder="你在什么时候听到它？分享让你心动的瞬间，4–1000 字。" /></label>
-          <small>请勿发布外链。每首歌 30 分钟内只能推荐一次。</small>
+          {[false, true].map(kind => <PostDraft key={String(kind)} discussion={kind} active={kind === discussion}
+            cropping={cropping} setCropping={setCropping} />)}
         </>}
         {typeof panel === 'object' && <label>举报原因<textarea name="reason" required minLength={2} maxLength={200}
           rows={4} placeholder="请简要说明问题，2–200 字。" /></label>}
@@ -337,7 +382,7 @@ function CommunityDialog({ panel, close, signedIn, published, equipped }: {
         </>}
         {error && <p className="ly-error" role="alert">{error}</p>}
         {panel !== 'titles' && <button className="btn solid" disabled={cropping || (isRegister && !captcha)}>
-          {busy ? '正在提交…' : panel === 'login' ? '登录' : isRegister ? '注册并登录' : panel === 'publish' ? '发布推歌' : panel === 'password' ? '确认修改' : '提交举报'}
+          {busy ? '正在提交…' : panel === 'login' ? '登录' : isRegister ? '注册并登录' : publishing ? heading : panel === 'password' ? '确认修改' : '提交举报'}
           <ArrowRight />
         </button>}
         {isAuth && <button type="button" className="text-link" onClick={() => open(isRegister ? 'login' : 'register')}>
@@ -387,7 +432,7 @@ function usePages<T extends { id: number }>(url: string, collection: 'posts' | '
   const pager = <>
     {error && <p role="alert" className="ly-error">{error}</p>}
     {(more || error || loading) && <button className="ly-more" disabled={loading} onClick={() => load(page + 1)}>
-      {loading ? '正在加载…' : error ? '重新加载' : collection === 'posts' ? '加载更多推荐' : '加载更多评论'}
+      {loading ? '正在加载…' : error ? '重新加载' : collection === 'posts' ? '加载更多' : '加载更多评论'}
       {error ? <RefreshCw /> : <ChevronDown />}
     </button>}
   </>
@@ -400,7 +445,7 @@ function Actions({ kind, id, author, removed }: {
   const { api, me, open, notify } = usePlaza()
   const [pending, setPending] = useState(false)
   const own = me?.user.id === author.id
-  const label = kind === 'post' ? '推歌' : '评论'
+  const label = kind === 'post' ? '帖子' : '评论'
   async function remove() {
     if (pending || !window.confirm('确定删除这条' + label + '吗？删除后无法恢复。')) return
     setPending(true)
@@ -470,50 +515,57 @@ const listeningSites = new Map([
   ['Apple Music', 'https://music.apple.com/search?term='],
 ])
 
-function ListenLink({ post }: { post: Post }) {
-  const platform = listeningSites.has(post.platform) ? post.platform : '网易云音乐'
+function ListenLink({ post, compact }: { post: Pick<Song, 'song_title' | 'artist' | 'platform'>; compact?: boolean }) {
+  const platform = post.platform && listeningSites.has(post.platform) ? post.platform : '网易云音乐'
   const query = [post.song_title, post.artist].filter(Boolean).join(' ')
   const label = '在' + platform + '搜索「' + query + '」（新标签页）'
-  return <a className="ly-listen" target="_blank" rel="noopener noreferrer" title={label} aria-label={label}
+  return <a className={compact ? 'ly-external' : 'ly-listen'} target="_blank" rel="noopener noreferrer" title={label} aria-label={label}
     href={listeningSites.get(platform)! + encodeURIComponent(query)}>
-    <Play fill="currentColor" aria-hidden="true" />
-    <span>一键收听{platform !== post.platform && <small>网易云搜索</small>}</span>
+    {compact ? <>{platform}收听 <ArrowRight aria-hidden="true" /></> : <>
+      <Play fill="currentColor" aria-hidden="true" />
+      <span>一键收听{platform !== post.platform && <small>网易云搜索</small>}</span>
+    </>}
   </a>
 }
 
-function SongCover({ post }: { post: Post }) {
+function validCover(src?: string) {
+  return src && /^\/app\/api\/community\/cover\/[1-9]\d*\?v=\d+$/.test(src) ? src : ''
+}
+
+function SongCover({ post }: { post: Pick<Song, 'id' | 'song_title' | 'cover_url'> }) {
   const [failed, setFailed] = useState('')
-  const src = post.cover_url || ''
-  if (src !== failed && src.startsWith(base + '/cover/' + post.id + '?v=') && /^\/app\/api\/community\/cover\/[1-9]\d*\?v=\d+$/.test(src)) {
+  const src = validCover(post.cover_url)
+  if (src !== failed && src.startsWith(base + '/cover/' + post.id + '?v=')) {
     return <img className="ly-cover" src={src} alt={post.song_title + ' 封面'} width={68} height={68}
       loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
   }
   return <div className="ly-disc" data-hue={post.id % 4} aria-hidden="true"><Music2 /></div>
 }
 
-function SongCard({ post, rank, remove, onLike, filter }: {
-  post: Post; rank?: number; remove: () => void
+type CardProps = {
+  post: Post; remove: () => void
   onLike: (like: Pick<Post, 'liked' | 'like_count'>) => void; filter: (tag: string) => void
-}) {
-  const { me, api, open, notify } = usePlaza()
-  const [expanded, setExpanded] = useState(false)
-  const [pending, setPending] = useState(false)
-  const [comments, setComments] = useState(post.comment_count)
-  useEffect(() => setComments(post.comment_count), [post.comment_count])
-  async function like() {
-    if (pending) return
-    if (!me) return open('login')
-    if (post.author.id === me.user.id) return notify('不能给自己的推歌点赞，去听听其他乐友的推荐吧。')
-    setPending(true)
-    try {
-      onLike(await api<Pick<Post, 'liked' | 'like_count'>>('/posts/' + post.id + '/like', { body: {} }))
-    } catch (e) { notify(message(e)) } finally { setPending(false) }
-  }
-  return <article className="glass ly-post">
-    <div className="ly-meta">
-      <Identity author={post.author} />
-      <small>{sources[post.source_client]} · <time dateTime={new Date(post.created_at * 1000).toISOString()}>{date(post.created_at)}</time></small>
+}
+
+function DiscussionCard(props: CardProps) {
+  const { post } = props
+  const image = validCover(post.image_url || post.cover_url)
+  const title = post.title || post.song_title
+  return <PostCard {...props}>
+    <div className="ly-meta ly-topic-title">
+      {post.pinned && <span className="ly-pinned"><Pin />置顶</span>}
+      <h3>{title}</h3>
     </div>
+    <p className="ly-reason">{post.content || post.comment}</p>
+    {image && <a className="ly-photo" href={image} target="_blank" rel="noopener noreferrer" aria-label="在新标签页查看大图">
+      <img src={image} alt={title + ' 的配图'} loading="lazy" decoding="async" />
+    </a>}
+  </PostCard>
+}
+
+function SongCard({ rank, playlist, ...props }: CardProps & { rank?: number; playlist?: Playlist }) {
+  const { post } = props
+  return <PostCard {...props}>
     <div className="ly-song">
       <SongCover post={post} />
       <div className="ly-song-info">
@@ -525,10 +577,37 @@ function SongCard({ post, rank, remove, onLike, filter }: {
         </div>
         {(post.artist || post.album) && <p>{[post.artist, post.album].filter(Boolean).join(' · ')}</p>}
       </div>
-      <ListenLink post={post} />
+      <div className="ly-song-actions">
+        {playlist && <PlaySong song={post} playlist={playlist} />}
+        <ListenLink post={post} compact={!!playlist} />
+      </div>
     </div>
     {post.lyric_quote && <blockquote><Quote aria-hidden="true" /><span>{post.lyric_quote}</span></blockquote>}
     <p className="ly-reason">{post.comment}</p>
+  </PostCard>
+}
+
+function PostCard({ post, remove, onLike, filter, children }: CardProps & { children: ReactNode }) {
+  const { me, api, open, notify } = usePlaza()
+  const [expanded, setExpanded] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [comments, setComments] = useState(post.comment_count)
+  useEffect(() => setComments(post.comment_count), [post.comment_count])
+  async function like() {
+    if (pending) return
+    if (!me) return open('login')
+    if (post.author.id === me.user.id) return notify(post.post_type === 'discussion' ? '不能给自己的帖子点赞。' : '不能给自己的推歌点赞，去听听其他乐友的推荐吧。')
+    setPending(true)
+    try {
+      onLike(await api<Pick<Post, 'liked' | 'like_count'>>('/posts/' + post.id + '/like', { body: {} }))
+    } catch (e) { notify(message(e)) } finally { setPending(false) }
+  }
+  return <article className="glass ly-post">
+    <div className="ly-meta">
+      <Identity author={post.author} />
+      <small>{sources[post.source_client]} · <time dateTime={new Date(post.created_at * 1000).toISOString()}>{date(post.created_at)}</time></small>
+    </div>
+    {children}
     {!!post.tags.length && <div className="ly-post-tags">{post.tags.map(tag =>
       <button key={tag} onClick={() => filter(tag)}>#{tag}</button>)}</div>}
     <div className="ly-actions">
@@ -549,12 +628,15 @@ function Empty({ children }: { children: ReactNode }) {
   return <div className="glass ly-empty"><AudioLines /><p>{children}</p></div>
 }
 
-function Feed({ tab, q, tag, filter }: Filters & { tab: Tab }) {
+function Feed({ tab, sort, q, tag, filter }: Filters & { tab: Tab; sort: 'latest' | 'hot' }) {
   const { refresh } = usePlaza()
-  const query = new URLSearchParams({ tab, q, tag })
+  const discussion = tab === 'discussion'
+  const Card = discussion ? DiscussionCard : SongCard
+  const query = new URLSearchParams({ tab: discussion ? sort : tab, q, tag })
+  if (discussion) query.set('post_type', 'discussion')
   const { items, setItems, loading, error, pager, reload } = usePages<Post>('/posts?' + query, 'posts')
   return <div className="ly-stack">
-    {items.map(post => <SongCard key={post.id} post={post} filter={filter}
+    {items.map(post => <Card key={post.id} post={post} filter={filter}
       remove={() => {
         setItems(old => old.filter(p => p.id !== post.id))
         refresh()
@@ -562,7 +644,7 @@ function Feed({ tab, q, tag, filter }: Filters & { tab: Tab }) {
       }}
       onLike={({ liked, like_count }) => setItems(old => old.map(p => p.id === post.id ? { ...p, liked, like_count } : p))}
     />)}
-    {!loading && !items.length && !error && <Empty>{q || tag ? '暂时没有匹配的推歌，换个关键词或标签试试。' : '广场还在等第一首歌。分享一首最近循环的好歌吧。'}</Empty>}
+    {!loading && !items.length && !error && <Empty>{q || tag ? '暂无匹配结果，换个关键词或标签试试。' : discussion ? '还没有帖子，来发起第一个话题吧。' : '广场还在等第一首歌。分享一首最近循环的好歌吧。'}</Empty>}
     {pager}
   </div>
 }
@@ -577,7 +659,14 @@ function Honors({ board, week }: { board: Board; week: boolean }) {
         <li key={entry.author.id}>
           <b className="ly-place" data-rank={entry.rank}>{entry.rank}</b>
           <div><Identity author={entry.author} compact />
-            <small>代表作 · {entry.best_post.song_title}{entry.best_post.artist && ' / ' + entry.best_post.artist}</small>
+            <div className="ly-best-song">
+              <SongCover post={entry.best_post} />
+              <small>{entry.best_post.song_title}{entry.best_post.artist && ' / ' + entry.best_post.artist}</small>
+            </div>
+            <div className="ly-best-links">
+              {board.playlist && <PlaySong song={entry.best_post} playlist={board.playlist} />}
+              <ListenLink post={entry.best_post} compact />
+            </div>
           </div>
           <span>{entry.like_count} 赞</span>
         </li>)}</ol>
@@ -604,7 +693,7 @@ function ProfileCard() {
     if (saving || !me) return
     setSaving(true)
     try {
-      const options: Options = file ? { body: { image_b64: (await squareImage(file, 128)).split(',')[1] } } : { method: 'DELETE' }
+      const options: Options = file ? { body: { image_b64: (await prepareImage(file, 128)).split(',')[1] } } : { method: 'DELETE' }
       updateProfile(await api<Profile>('/me/avatar', options))
       notify(file ? '头像已更新' : '已恢复默认头像')
     } catch (error) { notify(message(error)) }
@@ -647,6 +736,301 @@ function ProfileCard() {
   </section>
 }
 
+const modes = ['顺序连播', '列表循环', '随机播放'] as const
+const modeIcons = [ListMusic, Repeat, Shuffle]
+type Playback = { list: Playlist; index: number; playing: boolean }
+
+function usePlayer(notify: (message: string) => void) {
+  const audio = useRef<HTMLAudioElement>(null)
+  const [current, setCurrent] = useState<Playback | null>(null)
+  // Native events can arrive before React has committed the next render.
+  const live = useRef<Playback | null>(null)
+  const ticket = useRef(0)
+  const failed = useRef(new Set<number>())
+  const [mode, setMode] = useState(0)
+  const modeRef = useRef(0)
+  const track = current?.list.tracks[current.index]
+
+  function update(next: Playback | null) {
+    live.current = next
+    setCurrent(next)
+  }
+  function changeMode() {
+    modeRef.current = (modeRef.current + 1) % modes.length
+    setMode(modeRef.current)
+    notify('播放模式已切换为' + modes[modeRef.current])
+  }
+  function pause() {
+    const state = live.current
+    if (!state?.playing) return
+    ticket.current++
+    update({ ...state, playing: false })
+    audio.current?.pause()
+  }
+  function close() {
+    ticket.current++
+    failed.current.clear()
+    update(null)
+    const el = audio.current!
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+  }
+  function advance(direction: number, reason: 'manual' | 'ended' | 'error') {
+    const state = live.current
+    if (!state) return
+    const { list, index } = state
+    const count = list.tracks.length
+    const bad = failed.current
+    if (reason === 'error') {
+      if (!state.playing || bad.has(index)) return
+      bad.add(index)
+      if (bad.size >= count) {
+        pause()
+        notify('整张歌单暂时没有可用音源，可在队列中前往原平台收听。')
+        return
+      }
+      notify('已跳过暂无在线音源的《' + list.tracks[index].song_title + '》（可点原平台收听）')
+    } else {
+      bad.clear()
+    }
+    let next = index + direction
+    if (modeRef.current === 2) {
+      const choices = list.tracks.map((_, i) => i).filter(i => i !== index && !bad.has(i))
+      next = choices.length ? choices[Math.floor(Math.random() * choices.length)] : index
+    } else {
+      for (let i = 0; i < count; i++, next += direction) {
+        if (next >= count && modeRef.current === 0 && reason !== 'manual') {
+          pause()
+          return
+        }
+        next = (next + count) % count
+        if (!bad.has(next)) break
+      }
+    }
+    play(list, next, reason === 'error')
+  }
+  function attempt(el: HTMLAudioElement) {
+    const id = ++ticket.current
+    void el.play().catch(error => {
+      if (id !== ticket.current || !live.current?.playing) return
+      if (error.name === 'NotAllowedError') {
+        pause()
+        notify('浏览器已暂停自动播放，请点击底部播放键继续。')
+      } else if (error.name !== 'AbortError') {
+        advance(1, 'error')
+      }
+    })
+  }
+  function play(list: Playlist, index = 0, skipping = false) {
+    const item = list.tracks[index]
+    const el = audio.current
+    if (!item || !el) return
+    if (!skipping) failed.current.clear()
+    update({ list, index, playing: true })
+    const id = ++ticket.current
+    el.pause()
+    if (!Number.isSafeInteger(item.post_id) || item.post_id < 1 ||
+        item.audio_url !== base + '/posts/' + item.post_id + '?audio=1') {
+      el.removeAttribute('src')
+      el.load()
+      queueMicrotask(() => { if (id === ticket.current) advance(1, 'error') })
+      return
+    }
+    el.src = item.audio_url
+    attempt(el)
+  }
+  function resume() {
+    const state = live.current
+    const el = audio.current
+    if (!state || state.playing || !el) return
+    if (el.ended) return play(state.list, state.index === state.list.tracks.length - 1 ? 0 : state.index)
+    if (el.error || !el.hasAttribute('src') || failed.current.has(state.index)) return play(state.list, state.index)
+    update({ ...state, playing: true })
+    attempt(el)
+  }
+  function toggle() { if (live.current?.playing) pause(); else resume() }
+  function onError() {
+    if (audio.current?.error) advance(1, 'error')
+  }
+  function onEnded() {
+    if (audio.current?.ended && live.current?.playing) advance(1, 'ended')
+  }
+  function onPause() {
+    const el = audio.current
+    if (el?.paused && !el.error && !el.ended && el.readyState >= 2) pause()
+  }
+
+  useEffect(() => {
+    const el = audio.current!
+    return () => {
+      ticket.current++
+      el.pause()
+      el.removeAttribute('src')
+      el.load()
+    }
+  }, [])
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !track) return
+    const session = navigator.mediaSession
+    const cover = validCover(track.cover_url)
+    if (typeof MediaMetadata !== 'undefined') {
+      session.metadata = new MediaMetadata({
+        title: track.song_title, artist: track.artist, album: track.album || current?.list.title,
+        artwork: cover ? [{ src: new URL(cover, location.origin).href }] : [],
+      })
+    }
+    const handlers: [MediaSessionAction, () => void][] = [
+      ['play', resume], ['pause', pause], ['previoustrack', () => advance(-1, 'manual')],
+      ['nexttrack', () => advance(1, 'manual')],
+    ]
+    for (const [name, handler] of handlers) {
+      try { session.setActionHandler(name, handler) } catch { /* optional hardware key */ }
+    }
+    return () => {
+      for (const [name] of handlers) {
+        try { session.setActionHandler(name, null) } catch { /* unsupported key */ }
+      }
+      session.metadata = null
+      session.playbackState = 'none'
+    }
+  }, [track])
+  useEffect(() => {
+    if ('mediaSession' in navigator && current) navigator.mediaSession.playbackState = current.playing ? 'playing' : 'paused'
+  }, [current])
+  return { current, track, audio, play, close, advance, toggle, mode, changeMode, onEnded, onError, onPause }
+}
+
+function clockText(time: number) {
+  const value = Math.floor(Number.isFinite(time) ? time : 0)
+  return String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0')
+}
+
+// Keep timeupdate renders local to the slider, away from the feed and comments.
+function Timeline({ audio }: { audio: HTMLAudioElement }) {
+  const [time, setTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  useEffect(() => {
+    const sync = () => {
+      setTime(audio.currentTime)
+      setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
+    }
+    sync()
+    const events = ['timeupdate', 'durationchange', 'loadedmetadata', 'emptied']
+    for (const event of events) audio.addEventListener(event, sync)
+    return () => { for (const event of events) audio.removeEventListener(event, sync) }
+  }, [audio])
+  return <div className="ly-timeline">
+    <span>{clockText(time)}</span>
+    <input type="range" min={0} max={duration || 1} step={0.1} value={Math.min(time, duration)}
+      disabled={!duration} aria-label="播放进度" aria-valuetext={clockText(time) + ' / ' + clockText(duration)}
+      onChange={event => { audio.currentTime = event.currentTarget.valueAsNumber; setTime(audio.currentTime) }} />
+    <span>{clockText(duration)}</span>
+  </div>
+}
+
+function PlayerDock() {
+  const { player } = usePlaza()
+  const { audio, track, current, play, close, advance, toggle, mode, changeMode, onError, onPause, onEnded } = player
+  const [expanded, setExpanded] = useState(false)
+  const queueButton = useRef<HTMLButtonElement>(null)
+  const ModeIcon = modeIcons[mode]
+  return <>
+    <audio ref={audio} preload="none" onEnded={onEnded} onError={onError} onPause={onPause} />
+    {current && track && <section className="ly-dock" aria-label="歌单播放器" onKeyDown={e => {
+      if (e.key === 'Escape' && expanded) { setExpanded(false); queueButton.current?.focus() }
+    }}>
+      <div className="ly-now">
+        <SongCover post={{ ...track, id: track.post_id }} />
+        <div aria-live="polite">
+          <strong title={track.song_title}>{track.song_title}</strong>
+          <small><span>在线试听</span>{track.artist || track.platform}</small>
+        </div>
+      </div>
+      <div className="ly-transport">
+        <button aria-label="上一首" onClick={() => advance(-1, 'manual')}><SkipBack /></button>
+        <button className="ly-play" aria-label={current.playing ? '暂停' : '播放'} onClick={toggle}>
+          {current.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+        </button>
+        <button aria-label="下一首" onClick={() => advance(1, 'manual')}><SkipForward /></button>
+      </div>
+      {audio.current && <Timeline audio={audio.current} />}
+      <div className="ly-options">
+        <button title={modes[mode]} aria-label={'切换播放模式，当前' + modes[mode]} onClick={changeMode}>
+          <ModeIcon /><span>{modes[mode]}</span>
+        </button>
+        <button ref={queueButton} aria-label="播放队列" title="播放队列" aria-expanded={expanded}
+          aria-controls={expanded ? 'ly-queue' : undefined} onClick={() => setExpanded(v => !v)}>
+          <ListMusic />{current.index + 1}/{current.list.tracks.length}
+        </button>
+        <button aria-label="关闭播放器" onClick={() => { setExpanded(false); close() }}><X /></button>
+      </div>
+      {expanded && <section id="ly-queue" className="ly-queue" aria-label="播放队列">
+        <div><strong>{current.list.title}</strong>
+          <button aria-label="收起队列" onClick={() => { setExpanded(false); queueButton.current?.focus() }}><ChevronDown /></button>
+        </div>
+        <ol>{current.list.tracks.map((item, i) => <li key={item.post_id}>
+          <button aria-current={i === current.index ? 'true' : undefined} onClick={() => play(current.list, i)}>
+            {i === current.index ? <AudioLines /> : <b>{i + 1}</b>}
+            <span>{item.song_title}<small>{item.artist}</small></span>
+          </button>
+          <ListenLink post={item} compact />
+        </li>)}</ol>
+      </section>}
+    </section>}
+  </>
+}
+
+function PlaySong({ song, playlist }: { song: Song; playlist: Playlist }) {
+  const { player } = usePlaza()
+  const active = player.current?.list.id === playlist.id && player.track?.post_id === song.id
+  function select() {
+    if (active) return player.toggle()
+    const index = playlist.tracks.findIndex(t => t.post_id === song.id)
+    if (index >= 0) return player.play(playlist, index)
+    // A representative post can fall outside the top 20 or be a duplicate.
+    const extra = { ...song, post_id: song.id, album: '', author_name: '', audio_url: base + '/posts/' + song.id + '?audio=1' }
+    const tracks = [extra, ...playlist.tracks.filter(t => t.song_title !== song.song_title || t.artist !== song.artist)]
+    player.play({ ...playlist, track_count: tracks.length, tracks })
+  }
+  const playing = active && player.current?.playing
+  return <button className="ly-track-play" onClick={select} aria-label={(playing ? '暂停' : '播放') + song.song_title}>
+    {playing ? <Pause /> : <Play />}{playing ? '暂停' : '播放'}
+  </button>
+}
+
+function PlaylistCard({ list }: { list: Playlist }) {
+  const { player, notify } = usePlaza()
+  const active = player.current?.list.id === list.id
+  const playing = active && player.current?.playing
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(list.tracks.map(t => (t.song_title + ' - ' + t.artist).replace(/[\r\n]+/g, ' ')).join('\n'))
+      notify('歌单已复制，可在网易云或 QQ 音乐中用文字导入。')
+    } catch { notify('无法访问剪贴板，请允许浏览器复制后重试。') }
+  }
+  return <section className="glass ly-playlist" aria-label={list.title}>
+    <div className="ly-mosaic" aria-hidden="true">
+      {[0, 1, 2, 3].map(i => {
+        const src = validCover(list.covers[i])
+        return <SongCover key={i} post={{ id: Number(src.split('/').pop()?.split('?')[0]) || i, cover_url: src, song_title: '' }} />
+      })}
+    </div>
+    <div className="ly-list-info">
+      <small><Headphones />一键顺序连播 · 自动切歌</small>
+      <h2>{list.title}</h2>
+      <p>{list.track_count} 首曲目　·　累计 {list.total_likes} 赞</p>
+    </div>
+    <div className="ly-list-actions">
+      <button className="btn solid" disabled={!list.tracks.length} onClick={() => active ? player.toggle() : player.play(list)}>
+        {playing ? <Pause /> : <Play />}{playing ? '暂停' : active ? '继续播放' : '一键连播歌单'}
+      </button>
+      <button disabled={!list.tracks.length} onClick={copy}><Copy />复制歌单</button>
+      <a href={base + '/leaderboard?period=' + list.period + '&format=m3u'} download={list.title + '.m3u'}><Download />导出 .m3u</a>
+    </div>
+  </section>
+}
+
 function useBoard(period: 'week' | 'month' | null, api: Api, refresh: () => void) {
   const [board, setBoard] = useState<Board | null>(null)
   const [error, setError] = useState('')
@@ -675,15 +1059,48 @@ function useBoard(period: 'week' | 'month' | null, api: Api, refresh: () => void
   return { board, setBoard, error, load }
 }
 
-function Square({ published }: { published: number }) {
-  const { api, open, refresh } = usePlaza()
-  const [tab, setTab] = useState<Tab>('latest')
+function playlistLink() {
+  const params = new URLSearchParams(location.hash.split('?')[1] || '')
+  const target = params.get('playlist')
+  const period: Playlist['period'] | null = target === 'week' || target === 'month' ? target : null
+  return { period, autoplay: params.get('autoplay') === '1' } as const
+}
+
+function Square({ published }: { published: Tab | null }) {
+  const { api, open, refresh, player } = usePlaza()
+  const [link] = useState(playlistLink)
+  const [tab, setTab] = useState<Tab>(published || link.period || 'latest')
+  const [autoplay, setAutoplay] = useState(!published && link.autoplay ? link.period : null)
+  const discussion = tab === 'discussion'
+  const presets = discussion ? discussionTags : tags
+  const [sort, setSort] = useState<'latest' | 'hot'>('latest')
   const [draft, setDraft] = useState('')
   const [q, setQuery] = useState('')
   const [tag, setTag] = useState('')
   const [revision, setRevision] = useState(0)
   const period = tab === 'week' || tab === 'month' ? tab : null
-  const { board, setBoard, error, load } = useBoard(period, api, refresh)
+  const { board: loaded, setBoard, error, load } = useBoard(period, api, refresh)
+  const board = loaded?.period === period ? loaded : null
+  useEffect(() => {
+    function followLink() {
+      const target = playlistLink()
+      if (!target.period) return
+      setTab(target.period)
+      setAutoplay(target.autoplay ? target.period : null)
+      setTag(''); setQuery(''); setDraft('')
+    }
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [])
+  const pending = useRef(false)
+  useEffect(() => {
+    if (!autoplay) { pending.current = false; return }
+    if (!pending.current && autoplay === period && board?.playlist) {
+      pending.current = true
+      setAutoplay(null)
+      player.play(board.playlist)
+    }
+  }, [autoplay, period, board, player])
   const controls = useRef<HTMLDivElement>(null)
   const filter = (item: string) => {
     setTag(previous => previous === item ? '' : item)
@@ -694,8 +1111,8 @@ function Square({ published }: { published: number }) {
       [post.song_title, post.artist, post.album, post.comment, post.lyric_quote, ...post.tags]
         .join(' ').normalize('NFKC').toLowerCase().includes(q.normalize('NFKC').toLowerCase()))
   useEffect(() => {
-    if (published) controls.current?.scrollIntoView({ block: 'start' })
-  }, [published])
+    if (published || link.period) controls.current?.scrollIntoView({ block: 'start' })
+  }, [published, link])
 
   return <>
     <section className="ly-hero">
@@ -705,7 +1122,10 @@ function Square({ published }: { published: number }) {
         <p>今天循环的那首歌，也许正是别人想听的。</p>
       </div>
       <div className="ly-art" aria-hidden="true"><i /><i /><i /><div className="ly-vinyl"><Music2 /></div></div>
-      <button className="btn solid" onClick={() => open('publish')}><PenLine />发布推歌</button>
+      <div className="ly-publish">
+        <button className={'btn ' + (discussion ? 'secondary' : 'solid')} onClick={() => open('publish')}><PenLine />发布推歌</button>
+        <button className={'btn ' + (discussion ? 'solid' : 'secondary')} onClick={() => open('discussion')}><MessageCircle />发布帖子</button>
+      </div>
     </section>
     <div className="ly-layout">
       <aside className="ly-account-box"><ProfileCard /></aside>
@@ -716,17 +1136,25 @@ function Square({ published }: { published: number }) {
               if (tab === value) {
                 if (period) void load()
                 else setRevision(i => i + 1)
-              } else setTab(value)
+              } else {
+                setAutoplay(null)
+                if (discussion || value === 'discussion') { setTag(''); setQuery(''); setDraft('') }
+                setTab(value)
+              }
             }}><Icon />{label}</button>)}</div>
+          {discussion && <div className="ly-switch" role="group" aria-label="帖子排序">
+            <button aria-pressed={sort === 'latest'} onClick={() => setSort('latest')}>最新</button>
+            <button aria-pressed={sort === 'hot'} onClick={() => setSort('hot')}>热门</button>
+          </div>}
           <form className="ly-search" role="search" onSubmit={e => { e.preventDefault(); setQuery(draft.trim()) }}>
-            <Search /><input type="search" placeholder={period ? '在本期 Top 20 内搜索' : '搜歌名、歌手、专辑或推荐理由'}
+            <Search /><input type="search" placeholder={discussion ? '搜帖子标题、正文或标签' : period ? '在本期 Top 20 内搜索' : '搜歌名、歌手、专辑或推荐理由'}
               value={draft} onChange={e => { setDraft(e.target.value); if (!e.target.value) setQuery('') }}
-              aria-label="搜索推歌" maxLength={100} />
+              aria-label={discussion ? '搜索帖子' : '搜索推歌'} maxLength={100} />
             <button>搜索</button>
           </form>
           <div className="ly-tags" role="group" aria-label="按标签筛选">
             <button aria-pressed={!tag} onClick={() => setTag('')}>全部</button>
-            {Array.from(new Set(tag ? [...tags, tag] : tags)).map(item =>
+            {Array.from(new Set(tag ? [...presets, tag] : presets)).map(item =>
               <button aria-pressed={item === tag} key={item} onClick={() => setTag(tag === item ? '' : item)}>#{item}</button>)}
           </div>
           {(q || tag) && <button className="ly-clear" onClick={() => { setTag(''); setQuery(''); setDraft('') }}>
@@ -734,6 +1162,7 @@ function Square({ published }: { published: number }) {
           </button>}
         </div>
         {period ? <>
+          {board?.playlist && <PlaylistCard list={board.playlist} />}
           <div className="ly-board-head"><Trophy /><h2>本{tab === 'week' ? '周' : '月'}最受欢迎推歌</h2><span>Top 20</span>
             {board && <button className="ly-jump" onClick={() => document.getElementById('ly-honors')?.focus()}>
               荣耀榜<ChevronDown />
@@ -742,7 +1171,7 @@ function Square({ published }: { published: number }) {
           {error && <button className="ly-more" onClick={load}><RefreshCw />{error} 点击重试</button>}
           {!board && !error && <Empty>正在读取榜单…</Empty>}
           {board && !matches.length && <Empty>{q || tag ? '本期 Top 20 中没有符合筛选的歌曲。' : '还没有上榜歌曲，来推荐第一首吧。'}</Empty>}
-          {matches.map(({ post, rank }) => <SongCard key={post.id} post={post} rank={rank} filter={filter}
+          {matches.map(({ post, rank }) => <SongCard key={post.id} post={post} rank={rank} playlist={board?.playlist} filter={filter}
             remove={() => {
               setBoard(b => b && { ...b, top_posts: b.top_posts.filter(p => p.id !== post.id) })
               void load()
@@ -751,7 +1180,7 @@ function Square({ published }: { published: number }) {
               setBoard(b => b && { ...b, top_posts: b.top_posts.map(p => p.id === post.id ? { ...p, liked, like_count } : p) })
               void load()
             }} />)}
-        </> : <Feed key={JSON.stringify([tab, q, tag, revision])} tab={tab} q={q} tag={tag} filter={filter} />}
+        </> : <Feed key={JSON.stringify([tab, sort, q, tag, revision])} tab={tab} sort={sort} q={q} tag={tag} filter={filter} />}
       </div>
       <aside className="ly-aside ly-stack" id="ly-honors" tabIndex={-1}>
         {period && board && <Honors board={board} week={period === 'week'} />}
@@ -773,7 +1202,7 @@ export default function Community() {
   const [me, setMe] = useState<Profile | null>(null)
   const [ready, setReady] = useState(!token)
   const [panel, setPanel] = useState<Panel | null>(null)
-  const [published, setPublished] = useState(0)
+  const [published, setPublished] = useState<{ count: number; tab: Tab | null }>({ count: 0, tab: null })
   const [toast, setToast] = useState('')
   const intent = useRef<Panel | null>(null)
   const requests = useRef(new Set<AbortController>())
@@ -784,6 +1213,7 @@ export default function Community() {
     setToast(text)
     toastTimer.current = window.setTimeout(() => setToast(''), 3800)
   }, [])
+  const player = usePlayer(notify)
   const session = useCallback((value: string, profile: Profile | null = null, sync = true) => {
     profileRequest.current?.abort()
     activeToken.current = value
@@ -885,16 +1315,22 @@ export default function Community() {
     profileRequest.current?.abort()
     setMe(data)
   }
-  return <Plaza.Provider value={{ api, me, open, ready, refresh, notify, logout, updateProfile }}>
-    <div className="plaza">
-      <Square key={published} published={published} />
+  return <Plaza.Provider value={{ api, me, open, ready, refresh, notify, logout, updateProfile, player }}>
+    <div className="plaza" data-playing={!!player.current}>
+      <Square key={published.count} published={published.tab} />
+      <PlayerDock />
       {panel && <CommunityDialog key={typeof panel === 'string' ? panel : 'report'} panel={panel} close={close}
         signedIn={data => {
           session(data.token, data)
           setPanel(intent.current)
           intent.current = null
         }}
-        published={() => { close(); setPublished(n => n + 1); refresh(); notify('推歌已发布，快来看看吧。') }}
+        published={discussion => {
+          close()
+          setPublished(prev => ({ count: prev.count + 1, tab: discussion ? 'discussion' : 'latest' }))
+          refresh()
+          notify(discussion ? '帖子已发布，快来看看吧。' : '推歌已发布，快来看看吧。')
+        }}
         equipped={updateProfile}
       />}
       <div className="ly-toast" role="status">{toast}</div>

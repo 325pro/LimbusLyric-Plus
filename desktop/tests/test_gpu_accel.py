@@ -478,6 +478,33 @@ def test_retro_static_overlays_and_quality_restore(qapp, isolated_env, monkeypat
         manager.shutdown()
 
 
+def test_gpu_banner_stays_hidden_after_tab_switch_and_filter(qapp, isolated_env):
+    mw = MainWindow(ConfigManager())
+    try:
+        mw._tabs.setCurrentIndex(0)
+        mw.update_gpu_status(dict(
+            mode="auto", enabled=True, bench_ms_per_frame=0.21,
+            renderer="NVIDIA GeForce RTX 5060 Laptop GPU/PCIe/SSE2",
+        ))
+        assert not mw._gpu_banner_text.text()
+        for optimized in (False, True):
+            if optimized:
+                mw.update_gpu_status(dict(mode="auto", auto_optimized=True, bench_ms_per_frame=33.0))
+                assert not mw._gpu_banner.isHidden()
+                mw._gpu_banner_close.click()
+            assert mw._gpu_banner.isHidden()
+            for index in (1, 0):
+                mw._tabs.setCurrentIndex(index)
+                assert mw._gpu_banner.isHidden()
+            for query in ("显卡", "复古", ""):
+                mw._settings_filter.setText(query)
+                assert mw._gpu_banner.isHidden()
+    finally:
+        mw.prepare_for_exit()
+        mw.close()
+        mw.deleteLater()
+
+
 def test_retro_controls_and_linux_help(qapp, isolated_env, monkeypatch):
     config = ConfigManager()
     env = DesktopEnvironmentInfo(os_name="linux", session_type="x11", desktop_env="i3wm")

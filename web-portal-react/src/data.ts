@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.7'
-export const linuxVersion = '3.0.7'
+export const pcBetaVersion = '3.0.8'
+export const linuxVersion = '3.0.8'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,28 +45,39 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.7_amd64.deb', size: '38.9 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.7-1.x86_64.rpm', size: '153.5 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.7.tar.gz', size: '329.6 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.7-x86_64.AppImage', size: '46.6 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.7-wayland-x86_64.AppImage', size: '179.8 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.8_amd64.deb', size: '39.0 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.8-1.x86_64.rpm', size: '155.7 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.8.tar.gz', size: '331.9 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.8-x86_64.AppImage', size: '46.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.8-wayland-x86_64.AppImage', size: '182.0 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
   date: '2026-12-29',
-  title: '后台真显卡性能实测自优化 + 灵动岛高分屏扫光修复 + 32 位强兼版新增艺术提词模式（不覆盖 v2.1.1 正式通道）',
+  title: 'AI 乐评桌面入口与工作台回归 + Windows 游戏严格置顶 + 艺术提词最长显示 + 社区 v1.4.0 帖子频道与全端热榜连播',
   notes: [
-    '新增「🧠 后台真显卡性能实测 + 智能自优化」：启动时在独立子进程中异步实测离屏 FBO 绘制帧耗时（不阻塞开屏、零闪退）；检测到老显卡/低速驱动时自动切换脏矩形 CPU、30 FPS 节流与 1× 精灵缓存并通过托盘和首页横幅通知，同时保留「⚡ 仍强行启用 GPU」与「🕹️ 开启复古极速模式」一键开关。',
-    '彻底修复高分屏（125%/150%+ DPI）开启 OpenGL2 硬件加速时灵动岛逐字扫光提前在约 66% 处截断跳句的问题：改用局部逻辑坐标多遍裁剪绘制，2.25× 缩放实机实测逐字扫光精准到达句末；3D 艺术提词阴影/厚边缓存显存直降 75%。',
-    '32 位纯 C99「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB / 实测私有内存仅 3.31 MiB）重磅新增全屏斜排「🎨 艺术提词模式」（`--art` / 配置文件 `art=1` / 托盘一键切换）：纯 Win32 GDI 零浮点库、3 层景深堆叠 + 免 Aero 色键全屏点击穿透，老家 32 位 Win7 / XP SP3 / 480×320 工控屏也能看艺术字！',
-    '与 Windows v2.1.1 稳定正式版并行发布、互不覆盖；完整保留家电级复古极速模式（`--retro`）、经典巴士 3D 纵深环绕与 16 层精细景深。',
+    '完整回归 **AI 音乐助手桌面悬浮入口（`✦ AI 乐评` 可拖拽置顶胶囊）** 与 PySide6 原生双页签 **「AI 乐评与双语工作台」**（顶栏 / 超级模式页 / 托盘全入口直达），并补全 `14568` 桥接端口全部 8 个 AI 协议接口（CORS 中继、一键触发生成/翻译、逐字 TTML 自动回传与 v2.1.1 历史记录无缝兼容）。',
+    '新增 Windows 严格置顶 Z 序守卫（600ms 遮挡检测 + `HWND_TOPMOST` 保底）：游玩《明日方舟》等无边框游戏或模拟器时自动检测外部窗口压盖并无焦点拉回顶层，智能避让任务栏、开始菜单与截图工具，暂停隐藏零唤醒。',
+    '艺术提词新增「⏳ 最长显示」（可调 `0–120` 秒，默认 `15` 秒，设 `0` 为不限制）：按实际播放时长计时（暂停自动冻结），超时柔缓退场并锁定当前句防重绘，彻底解决长间奏或纯音乐段落一直挂着旧歌词的问题。',
+    '通用修复正常显卡（NVIDIA / AMD / Intel）在切换标签页或使用 `Ctrl+F` 筛选后误翻出隐藏显卡警告横幅的问题；同步升级 **巴士乐友广场 v1.4.0**（全新「💬 帖子频道」、周/月热榜自动歌单全端一键连播，并修复手机周/月荣耀榜封面缺失）！',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-29',
+    title: 'AI 乐评桌面入口与工作台回归 + 艺术提词「最长显示」+ 显卡横幅修复 + 巴士乐友广场 v1.4.0',
+    notes: [
+      '完整回归 **AI 音乐助手桌面悬浮入口（`✦ AI 乐评` 悬浮胶囊）** 与跨平台 PySide6 原生双页签 **「AI 乐评与双语工作台」**（顶栏 / 超级模式页 / 托盘直达），同步补全 `14568` 桥接端口全部 8 个 AI 协议接口（中继、指令队列、乐评库与逐字 TTML 双语回传），与 SPlayer-Next `limbus-ai-assistant.js v1.5.1` 完整互通。',
+      '艺术提词新增「⏳ 最长显示」（可调 `0–120` 秒，默认 `15` 秒，`0` = 不限制）：按实际播放时长计时（暂停自动冻结），超时按当前退场动效柔缓淡出并锁定当前句，彻底消除长间奏或纯音乐段落屏幕上一直挂着旧词的问题，兼容复古与省电模式。',
+      '通用修复所有正常独显/核显在切换标签页或使用 `Ctrl+F` 筛选时误翻出隐藏显卡警告横幅与误提示「显卡加速不可用」的缺陷；同步引入 Windows 严格置顶 Z 序守卫。',
+      '巴士乐友广场同步升级至 **v1.4.0**（官网 + PC / Android 插件免重装软件一键更新）：新增「💬 帖子频道」（支持标题、正文、标签与可选配图）、周/月热榜自动打包歌单与全端一键连播（PC 端优先 SPlayer-Next 整单入队连播，并内置 Linux `ffplay`/`mpv`/`gst-play-1.0` 与 Windows MCI 零依赖连播底栏），同时修复周/月荣耀榜封面缺失；全部 5 种 Linux 安装包与一键脚本同步升级至 v3.0.8。',
+    ],
+  },
+  {
+    version: '3.0.7',
     date: '2026-12-29',
     title: '后台真显卡测速自优化（可强行开 GPU）+ 修复 X11 灵动岛展开瞬缩 & 高分屏扫光截断 + 32 位强兼艺术提词',
     notes: [
@@ -393,8 +404,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.7.zip', size: '196.8 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.7_Setup.exe', size: '32.7 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.8.zip', size: '196.9 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.8_Setup.exe', size: '32.8 MB' },
   legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 

@@ -915,6 +915,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         self._exit_flavor: float = 0.5
         self._stagger_ms: int = 48
         self._min_stay_ms: int = 1400
+        self._max_stay_sec: int = 15
         self._min_stay_max_extra_hold: int = 3
         self._fade_ms: int = 520
         self._karaoke_sweep: bool = True
@@ -976,6 +977,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         self._track_key: str = ""
         self._lyric_revision: int = -1
         self._rendered_line_sig: tuple[str, int, str, str] | None = None
+        self._max_stay_retired_sig: tuple[str, int, str, str] | None = None
         self._rendered_is_last_line: bool = False
         self._faded_end_line_sig: tuple[str, int, str, str] | None = None
         self._faded_end_finished: bool = False
@@ -1015,6 +1017,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         # Single-shot wake timer for future transitions (min-stay expiration, guide fade start)
         self._wake_timer = QTimer(self)
         self._wake_timer.setSingleShot(True)
+        self._wake_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._wake_timer.timeout.connect(self._on_wake_tick)
 
         self.refresh_screen_geometry()
@@ -1255,6 +1258,10 @@ class TeleprompterWindow(GpuOverlayWindow):
         self._exit_flavor = _clamp(self._float_cfg(cfg, "exit_flavor", self._exit_flavor), 0.0, 1.0)
         self._stagger_ms = max(0, min(120, int(self._float_cfg(cfg, "stagger_ms", float(self._stagger_ms)))))
         self._min_stay_ms = max(0, min(10000, int(self._float_cfg(cfg, "min_stay_ms", float(self._min_stay_ms)))))
+        max_stay = max(0, min(120, int(self._float_cfg(cfg, "max_stay_sec", float(self._max_stay_sec)))))
+        if not max_stay or max_stay > self._max_stay_sec:
+            self._max_stay_retired_sig = None
+        self._max_stay_sec = max_stay
         self._min_stay_max_extra_hold = max(
             0, min(6, int(self._float_cfg(cfg, "min_stay_max_extra_hold", float(self._min_stay_max_extra_hold))))
         )
@@ -1600,6 +1607,7 @@ class TeleprompterWindow(GpuOverlayWindow):
 
     def _reset_rendered_line_tracking(self) -> None:
         self._rendered_line_sig = None
+        self._max_stay_retired_sig = None
         self._rendered_is_last_line = False
         self._faded_end_line_sig = None
         self._faded_end_finished = False
@@ -1861,12 +1869,24 @@ class TeleprompterWindow(GpuOverlayWindow):
             return
 
         cur_sig = (track_key, line_idx, primary_text, secondary_text)
+        if cur_sig != self._max_stay_retired_sig:
+            self._max_stay_retired_sig = None
         text_changed = (
             active is None
             or active.line_index != line_idx
             or active.block.primary_text != primary_text
             or active.block.secondary_text != secondary_text
         )
+
+        if text_changed and active is None and not seek_like and cur_sig == self._max_stay_retired_sig:
+            # Repeated playback frames during an interlude must not restart the line.
+            pending = len(self._entries)
+            self._prune_expired(now_ms)
+            if self.isVisible():
+                self._sync_timers(now_ms)
+                if pending != len(self._entries) or was_animating and not self._anim_timer.isActive():
+                    self._request_dirty_update(full=False)
+            return
 
         if text_changed and active is None and not seek_like and self._is_suppressed_end_line_replay(
             frame, cur_sig, self._position_ms
@@ -2084,6 +2104,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         if frame.next_line is not None and self._entries:
             self._enqueue_prewarm_for_next_line(frame, frame_bmode)
 
+        discrete_change |= self._check_max_stay(now_ms)
         before_prune = len(self._entries)
         self._prune_expired(now_ms)
         if self.isVisible():
@@ -2180,7 +2201,8 @@ class TeleprompterWindow(GpuOverlayWindow):
                 lf_prim, lf_sec = self._resolve_single_pass_texts(self._last_frame, self._bilingual_mode)
                 lf_sig = (lf_track, int(self._last_frame.line_index), lf_prim, lf_sec)
                 lf_pos = float(_resolve_lyric_position_ms(self._last_frame))
-                if not self._is_suppressed_end_line_replay(self._last_frame, lf_sig, lf_pos):
+                if (lf_sig != self._max_stay_retired_sig
+                        and not self._is_suppressed_end_line_replay(self._last_frame, lf_sig, lf_pos)):
                     self._rebuild_active_from_frame(self._last_frame, preserve_born_ms=None)
             self._request_dirty_update(full=True)
             self._sync_timers()
@@ -2531,6 +2553,8 @@ class TeleprompterWindow(GpuOverlayWindow):
         if self._should_finish_temp_preview(now):
             self._finish_temp_preview()
             return
+        if self._check_max_stay(now):
+            self._sync_timers(now)
         if self._hide_after_fade_out:
             self._prune_expired(now)
             if not self._entries:
@@ -2548,6 +2572,8 @@ class TeleprompterWindow(GpuOverlayWindow):
         if self._should_finish_temp_preview(now):
             self._finish_temp_preview()
             return
+        if self._check_max_stay(now):
+            self._sync_timers(now)
         if self._hide_after_fade_out:
             self._prune_expired(now)
             if not self._entries:
@@ -2881,6 +2907,13 @@ class TeleprompterWindow(GpuOverlayWindow):
             else:
                 fade_start = self._guide_until_ms - _GUIDE_FADE_WINDOW_MS
                 next_wake_ms = fade_start if next_wake_ms is None else min(next_wake_ms, fade_start)
+
+        # Static and retro lines need a single wake-up even with all animations stopped.
+        if not needs_anim and not guide_only and self._is_playing and self._max_stay_sec:
+            for entry in self._entries:
+                if entry.fade_at_ms is None:
+                    deadline_ms = now + max(1.0, self._remaining_stay_ms(entry, now))
+                    next_wake_ms = deadline_ms if next_wake_ms is None else min(next_wake_ms, deadline_ms)
 
         if needs_anim:
             if self._wake_timer.isActive():
@@ -5572,6 +5605,24 @@ class TeleprompterWindow(GpuOverlayWindow):
             if entry.fade_at_ms is None:
                 return entry
         return None
+
+    def _remaining_stay_ms(self, entry: _LineEntry, now_ms: float) -> float:
+        play_ms = self._entry_playing_age_ms(entry, now_ms, now_ms - entry.born_ms)
+        return max(float(self._min_stay_ms), self._max_stay_sec * 1000.0) - play_ms
+
+    def _check_max_stay(self, now_ms: float) -> bool:
+        if not self._max_stay_sec or not self._is_playing:
+            return False
+        active = self._active_entry()
+        retired = False
+        for entry in self._entries:
+            if entry.fade_at_ms is not None or self._remaining_stay_ms(entry, now_ms) > 0.0:
+                continue
+            if entry is active:
+                self._max_stay_retired_sig = self._rendered_line_sig
+            self._retire_entry(entry, now_ms, immediate=True, complete_reveal=True)
+            retired = True
+        return retired
 
     def _retire_entry(
         self,

@@ -76,9 +76,9 @@
 .ly-tools,.ly-aside { scroll-margin-top:136px }
 .plaza .glass { border-radius:21px }
 .ly-tools { padding:16px; display:grid; gap:16px }
-.ly-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:4px; border-radius:15px; background:#0c09145e }
+.ly-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:4px; border-radius:15px; background:#0c09145e }
 .ly-tabs button { min-height:43px; color:var(--muted); justify-content:center; font-weight:600; font-size:15px; border-radius:12px }
-.ly-tabs button:nth-child(n+3) svg { color:var(--amber) }
+.ly-tabs button:nth-child(n+4) svg { color:var(--amber) }
 .ly-tabs button[aria-pressed=true] { color:#ffe5ed; background:linear-gradient(125deg,#653a51,#412d4a); box-shadow:inset 0 0 0 1px #e3a7b342,0 3px 10px #0002 }
 .ly-search { position:relative }
 .ly-search > svg { position:absolute;left:14px;color:var(--quiet);pointer-events:none }
@@ -337,3 +337,151 @@
   .ly-disc { width:42px; height:42px }
   .ly-aside .ly-side { padding:14px }
 }
+
+/* Channel controls, artwork and chart playlists */
+.ly-publish,.ly-song-actions { display:grid; gap:8px; flex:none }
+.ly-hero .ly-publish .secondary { color:#ffe0ec; background:#1c132bad; border:1px solid #ffcee44a }
+.ly-switch,.ly-switch button,.ly-track-play,.ly-external,.ly-best-links,.ly-best-song,
+.ly-list-info small,.ly-list-actions,.ly-list-actions :is(button,a) {
+  display:flex; align-items:center; gap:7px;
+}
+.ly-switch { padding:4px; gap:3px; background:#110d1b99; border-radius:13px; justify-self:start }
+.ly-switch button { min-height:34px; border-radius:10px; padding:6px 17px; color:var(--muted); font-size:14px }
+.ly-switch button[aria-pressed=true] { background:#e3a7b322; color:#ffccdc; box-shadow:inset 0 0 0 1px #e3a7b333 }
+.ly-dialog fieldset.ly-draft { padding:0 }
+.ly-draft[hidden] { display:none }
+.ly-draft .ly-cover-square[aria-label="选择帖子配图"] img { object-fit:contain }
+.ly-topic-title { margin:19px 0 10px }
+.ly-topic-title h3 { font-size:clamp(19px,2.2vw,24px) }
+.ly-photo { display:block; margin-top:16px; width:fit-content; max-width:100%; cursor:zoom-in }
+.ly-photo img { display:block; max-width:100%; max-height:min(56vh,420px); border:1px solid var(--line); border-radius:16px }
+.ly-playlist {
+  display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr); gap:16px 20px;
+  padding:var(--panel); background:radial-gradient(ellipse at top left,#84465c59,transparent 66%),
+    linear-gradient(123deg,#332039e6,#21192fdf); border:1px solid #f1c2e93d;
+}
+.ly-mosaic {
+  width:clamp(94px,10vw,128px); aspect-ratio:1; display:grid; gap:3px; padding:5px;
+  grid-template:repeat(2,minmax(0,1fr))/repeat(2,minmax(0,1fr)); border-radius:18px;
+  background:#181122; border:1px solid #ffdaed38; box-shadow:0 9px 25px #10081670;
+}
+.ly-mosaic :is(.ly-disc,.ly-cover) { width:100%; height:100%; min-width:0; min-height:0; box-shadow:none }
+.ly-mosaic .ly-cover { border-radius:4px }
+.ly-mosaic .ly-cover:first-child { border-top-left-radius:12px }
+.ly-mosaic .ly-cover:nth-child(2) { border-top-right-radius:12px }
+.ly-mosaic .ly-cover:nth-child(3) { border-bottom-left-radius:12px }
+.ly-mosaic .ly-cover:last-child { border-bottom-right-radius:12px }
+.ly-list-info h2 { font-size:clamp(18px,2vw,24px); margin:5px 0; text-wrap:balance }
+.ly-list-info p { font-size:14px; color:#d6cada }
+.ly-list-info small { color:var(--amber) }
+.ly-list-actions { grid-column:1/-1; flex-wrap:wrap; gap:8px 17px }
+.ly-list-actions :is(button,a) { justify-content:center; min-height:38px; font-size:14px }
+.ly-list-actions :is(button:not(.btn),a) { color:#f4c5db; text-decoration:none }
+.ly-list-actions .btn { margin-right:auto; padding:10px 17px }
+.ly-track-play { justify-content:center; color:#ffcbda; border:1px solid #ffb4cc4d; background:#f999c514; border-radius:40px; padding:6px 14px; font-weight:650; font-size:14px; min-height:36px }
+.ly-song-actions { gap:3px }
+.plaza .ly-external { justify-content:center; gap:3px; color:#cfc2e0; font-size:12px; min-height:31px; text-decoration:none }
+.ly-external svg.lucide,.ly-track-play svg.lucide { width:14px; height:14px }
+.ly-best-song { margin:9px 0 3px }
+.ly-best-song :is(.ly-cover,.ly-disc) { width:34px; height:34px }
+.ly-best-song .ly-cover { border-radius:8px }
+.ly-side li .ly-best-song small { margin:0 }
+.ly-best-links { flex-wrap:wrap; margin-right:-36px; gap:3px 8px }
+.ly-best-links .ly-track-play { min-height:31px; font-size:12px; padding:4px 10px; gap:4px }
+
+/* The queue is anchored to the persistent player, outside the scrolling feed. */
+.plaza[data-playing=true] { --dock-space:116px; padding-bottom:calc(var(--dock-space) + env(safe-area-inset-bottom)) }
+.plaza[data-playing=true] .ly-toast:not(:empty) { bottom:calc(var(--dock-space) + env(safe-area-inset-bottom)) }
+.plaza[data-playing=true] :is(button,input,textarea,a) { scroll-margin-bottom:var(--dock-space) }
+.ly-dock,.ly-queue {
+  background:linear-gradient(121deg,#342337f7,#211b30f5 53%,#191624f7); color:var(--ink);
+  box-shadow:inset 0 1px #fff1,0 16px 58px #06040ed9; border:1px solid #f5cde545;
+  backdrop-filter:blur(24px) saturate(1.3); border-radius:22px;
+}
+.ly-dock {
+  position:fixed; left:0; right:0; bottom:calc(14px + env(safe-area-inset-bottom)); z-index:14;
+  margin:auto; width:min(1060px,calc(100% - 28px)); padding:13px 18px;
+  display:grid; grid-template-columns:minmax(140px,1.1fr) auto minmax(175px,1.5fr) auto;
+  grid-template-areas:"now transport time options"; align-items:center; gap:16px;
+}
+.ly-now,.ly-transport,.ly-dock button,.ly-options,.ly-timeline,.ly-queue li,.ly-queue > div {
+  display:flex; align-items:center; gap:6px; min-width:0;
+}
+.ly-now { grid-area:now; gap:12px }
+.ly-now > div:last-child { min-width:0 }
+.ly-now :is(strong,small),.ly-queue li button span,.ly-queue li small {
+  display:block; min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;
+}
+.ly-now strong { font-size:15px; color:#fff1f7 }
+.ly-now small { margin-top:4px }
+.ly-now small span { color:var(--mint); background:#8de6d113; padding:2px 6px; font-size:11px; border-radius:6px; margin-right:6px }
+.ly-now :is(.ly-disc,.ly-cover) { width:52px; height:52px }
+.ly-transport { grid-area:transport; justify-content:center }
+.ly-options { grid-area:options; justify-content:flex-end }
+.ly-dock button { justify-content:center; min-height:38px; min-width:36px; border-radius:13px; color:#edddee; font-size:13px }
+.ly-dock .ly-play { width:44px; height:44px; border-radius:50%; color:#361128; background:linear-gradient(135deg,#ffdac0,#ffaaca 54%,#cdb8ff); box-shadow:0 4px 19px #f09ab73b }
+.ly-options button { padding-inline:6px }
+.ly-options button[aria-expanded=true],.ly-queue li:has([aria-current=true]) { background:#f7b3dd15 }
+.ly-timeline { grid-area:time; gap:10px; font:12px/1.4 system-ui; font-variant-numeric:tabular-nums; color:#dfd5ea }
+.plaza .ly-timeline input[type=range] { height:32px; padding:0; margin:0; background:transparent; border:0; cursor:pointer; accent-color:#f4aec8 }
+.ly-queue {
+  position:absolute; bottom:calc(100% + 10px); right:0; width:min(100%,410px); overflow:auto;
+  max-height:min(56vh,500px); max-height:min(56dvh,500px); overscroll-behavior:contain;
+}
+.ly-queue > div { position:sticky; top:0; padding:9px 14px; justify-content:space-between; font-size:15px; background:#302338; border-bottom:1px solid var(--line) }
+.ly-queue ol { list-style:none; padding:5px }
+.ly-queue li { padding:4px 10px; border-radius:12px; gap:10px }
+.ly-queue li button { justify-content:flex-start; flex:1; min-width:0; gap:12px; text-align:left; min-height:46px; font-size:14px }
+.ly-queue li button:is([aria-current=true],:hover) { color:var(--rose) }
+.ly-queue li button :is(b,svg) { width:21px; flex:none; text-align:center }
+.ly-queue li .ly-external { flex:none }
+.plaza :is(.ly-dock,.ly-playlist,.ly-switch,.ly-post,.ly-best-links) :is(a,button):focus-visible {
+  outline:2px solid #ffbdcf; outline-offset:2px;
+}
+@media (hover:hover) {
+  .ly-dock button:not(.ly-play):hover,.ly-track-play:hover,.ly-switch button:hover { background-color:#ffe2f21a }
+  .plaza .ly-external:hover,.ly-list-actions :is(button:not(.btn),a):hover { color:white }
+}
+@media (max-width:960px) {
+  .ly-options button span { display:none }
+  .ly-dock { gap:10px; padding:10px 12px }
+  .ly-options,.ly-transport { gap:2px }
+}
+@media (min-width:821px) and (max-width:940px) {
+  .ly-tabs button { gap:3px; font-size:13px }
+  .ly-tabs button svg.lucide { width:15px }
+}
+@media (max-width:740px) {
+  .plaza[data-playing=true] { --dock-space:146px }
+  .ly-dock { grid-template-columns:minmax(0,1fr) auto auto; grid-template-areas:"now transport options" "time time time"; gap:4px 10px }
+}
+@media (max-width:560px) {
+  .ly-publish { display:flex; flex-wrap:wrap; gap:8px; width:100% }
+  .ly-hero .ly-publish .btn { flex:1; min-width:105px; padding-inline:6px }
+  .ly-playlist { gap:12px }
+  .ly-mosaic { width:86px; border-radius:14px }
+  .ly-list-info small,.ly-list-info p { font-size:12px }
+  .ly-list-actions { justify-content:space-between }
+  .ly-list-actions .btn { width:100%; margin:0 }
+  .ly-song-actions .ly-external { font-size:11px }
+  .plaza[data-playing=true] { --dock-space:182px }
+  .ly-dock { width:calc(100% - 16px); bottom:calc(7px + env(safe-area-inset-bottom)); border-radius:17px;
+    grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"now options" "time time" "transport transport"; gap:0 8px }
+  .ly-now { gap:7px }
+  .ly-now :is(.ly-disc,.ly-cover) { width:40px; height:40px }
+  .ly-transport { gap:24px }
+  .ly-queue { max-height:min(52dvh,calc(100dvh - 180px)) }
+}
+@media (max-width:430px) {
+  .ly-tabs { grid-template-columns:repeat(6,minmax(0,1fr)); row-gap:3px }
+  .ly-tabs button { grid-column:span 2; flex-direction:row; min-height:38px }
+  .ly-tabs button:nth-child(n+4) { grid-column:span 3 }
+}
+@media (max-width:380px) {
+  .ly-tabs button { flex-direction:column }
+  .ly-options button { padding:3px }
+  .ly-mosaic { width:70px }
+  .ly-song:has(.ly-track-play) { flex-wrap:wrap }
+  .ly-song-actions:has(.ly-track-play) { width:100%; display:flex; align-items:center; gap:14px }
+}
+

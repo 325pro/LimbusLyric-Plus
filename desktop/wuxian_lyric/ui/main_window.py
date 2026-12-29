@@ -818,6 +818,10 @@ class MainWindow(QMainWindow):
     community_check_update_requested = Signal()
     community_uninstall_requested = Signal()
 
+    # AI review & bilingual lyric workbench signals
+    ai_workbench_requested = Signal()
+    ai_badge_toggled = Signal(bool)
+
     # SPlayer actions
     splayer_reconnect_requested = Signal()
     splayer_export_plugins_requested = Signal()
@@ -886,6 +890,11 @@ class MainWindow(QMainWindow):
         self._update_busy: bool = False
         self._latest_track: TrackInfo = TrackInfo()
         self._current_lyric_lines: list[tuple[int, str]] = []
+        self._ai_badge_checked: bool = bool(
+            self._config.get("ai_workbench", "desktop_badge", default=True)
+        )
+        self._ai_review_count: int = 0
+        self._top_ai_context_menu: QMenu | None = None
 
         self.setWindowTitle(f"{APP_NAME} · v{APP_VERSION}")
         self.resize(1060, 760)
@@ -1014,7 +1023,7 @@ class MainWindow(QMainWindow):
             for i in range(lay.count()):
                 w = lay.itemAt(i).widget()
                 if w is not None:
-                    w.setVisible(True)
+                    w.setVisible(w is not self._gpu_banner or self._gpu_banner_visible)
 
     def _on_filter_text_changed(self, raw_query: str) -> None:
         query = raw_query.strip().lower()
@@ -1028,6 +1037,9 @@ class MainWindow(QMainWindow):
         for i in range(lay.count()):
             w = lay.itemAt(i).widget()
             if w is None:
+                continue
+            if w is self._gpu_banner and not self._gpu_banner_visible:
+                w.hide()
                 continue
             if not query:
                 w.setVisible(True)
@@ -1088,7 +1100,19 @@ class MainWindow(QMainWindow):
 
         lay.addStretch(1)
 
-        # Right CTAs: Community + Warm Feedback + Beginner Tutorial
+        # Right CTAs: AI Workbench + Community + Warm Feedback + Beginner Tutorial
+        self._top_ai_btn = QPushButton("✦ AI 乐评", bar)
+        self._top_ai_btn.setProperty("tonal", True)
+        self._top_ai_btn.setFixedHeight(34)
+        self._top_ai_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._top_ai_btn.setToolTip(
+            "阅读 AI 乐评历史（0 条），右键可显示或隐藏桌面悬浮入口。"
+        )
+        self._top_ai_btn.clicked.connect(lambda _checked=False: self.ai_workbench_requested.emit())
+        self._top_ai_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._top_ai_btn.customContextMenuRequested.connect(self._on_top_ai_context_menu)
+        lay.addWidget(self._top_ai_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self._top_community_btn = QPushButton("✦ 下载社区插件", bar)
         self._top_community_btn.setProperty("primary", True)
         self._top_community_btn.setFixedHeight(34)
@@ -1110,6 +1134,31 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._top_tutorial_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         return bar
+
+    def _build_top_ai_menu(self) -> QMenu:
+        menu = QMenu(self._top_ai_btn if hasattr(self, "_top_ai_btn") else self)
+        open_action = menu.addAction("打开 AI 乐评工作台")
+        open_action.triggered.connect(lambda _checked=False: self.ai_workbench_requested.emit())
+        toggle_action = menu.addAction("显示或隐藏桌面悬浮入口")
+        toggle_action.triggered.connect(
+            lambda _checked=False: self._apply_ai_badge_toggle(not self._ai_badge_checked)
+        )
+        return menu
+
+    def _build_top_ai_context_menu(self) -> QMenu:
+        return self._build_top_ai_menu()
+
+    def _on_top_ai_context_menu(self, point) -> None:
+        menu = self._build_top_ai_menu()
+        self._top_ai_context_menu = menu
+        try:
+            pos = self._top_ai_btn.mapToGlobal(point)
+        except Exception:
+            pos = point
+        menu.popup(pos)
+
+    def _on_top_ai_clicked(self) -> None:
+        self.ai_workbench_requested.emit()
 
     def _format_env_pill_text(self) -> str:
         env = self._env_info
@@ -1133,6 +1182,8 @@ class MainWindow(QMainWindow):
         lay.setSpacing(10)
 
         self._gpu_banner_dismissed = False
+        self._gpu_banner_recommended = False
+        self._gpu_banner_visible = False
         self._gpu_banner = _make_card(highlight=True, parent=page)
         gpu_lay = QVBoxLayout(self._gpu_banner)
         gpu_lay.setContentsMargins(12, 8, 12, 8)
@@ -2572,7 +2623,11 @@ class MainWindow(QMainWindow):
         )
         rhythm_row.addWidget(self._stagger_spin)
 
-        rhythm_row.addWidget(QLabel("最短停留："))
+        rhythm_row.addStretch(1)
+        m_lay.addLayout(rhythm_row)
+
+        stay_row = QHBoxLayout()
+        stay_row.addWidget(QLabel("最短停留："))
         self._min_stay_spin = QSpinBox()
         self._min_stay_spin.setRange(0, 5000)
         self._min_stay_spin.setSingleStep(100)
@@ -2580,9 +2635,20 @@ class MainWindow(QMainWindow):
         self._min_stay_spin.valueChanged.connect(
             lambda v: self._set_cfg_and_emit("overlays", "teleprompter", "min_stay_ms", int(v))
         )
-        rhythm_row.addWidget(self._min_stay_spin)
-        rhythm_row.addStretch(1)
-        m_lay.addLayout(rhythm_row)
+        stay_row.addWidget(self._min_stay_spin)
+        stay_row.addWidget(QLabel("最长显示："))
+        self._max_stay_spin = QSpinBox()
+        self._max_stay_spin.setRange(0, 120)
+        self._max_stay_spin.setSingleStep(1)
+        self._max_stay_spin.setSuffix(" 秒")
+        self._max_stay_spin.setSpecialValueText("不限制")
+        self._max_stay_spin.setToolTip("同一句播放满设定时间后退场，暂停时间不计入。若短于最短停留，则以最短停留为准。")
+        self._max_stay_spin.valueChanged.connect(
+            lambda v: self._set_cfg_and_emit("overlays", "teleprompter", "max_stay_sec", int(v))
+        )
+        stay_row.addWidget(self._max_stay_spin)
+        stay_row.addStretch(1)
+        m_lay.addLayout(stay_row)
 
         # Row 5: Audio Emphasis / Climax Boost
         audio_row = QHBoxLayout()
@@ -2948,6 +3014,22 @@ class MainWindow(QMainWindow):
             lambda v: self._set_cfg_and_emit("splayer", "auto_writeback_lyrics", bool(v))
         )
         pl_lay.addWidget(self._splayer_writeback_cb)
+
+        ai_row = QHBoxLayout()
+        ai_row.setSpacing(10)
+        self._super_ai_open_btn = QPushButton("✦ 打开 AI 乐评与双语工作台")
+        self._super_ai_open_btn.setProperty("tonal", True)
+        self._super_ai_open_btn.setMinimumHeight(38)
+        self._super_ai_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._super_ai_open_btn.clicked.connect(
+            lambda _checked=False: self.ai_workbench_requested.emit()
+        )
+        ai_row.addWidget(self._super_ai_open_btn, 1)
+
+        self._super_ai_badge_cb = QCheckBox("显示桌面悬浮入口（AI 乐评胶囊）")
+        self._super_ai_badge_cb.toggled.connect(self._on_super_ai_badge_toggled)
+        ai_row.addWidget(self._super_ai_badge_cb)
+        pl_lay.addLayout(ai_row)
 
         lay.addWidget(plug_card)
         lay.addStretch(1)
@@ -3403,6 +3485,17 @@ class MainWindow(QMainWindow):
         self._tray_community_action.triggered.connect(self.community_open_requested.emit)
         self._tray_menu.addAction(self._tray_community_action)
 
+        self._tray_ai_open_action = QAction("✦ 打开 AI 乐评工作台", self._tray_menu)
+        self._tray_ai_open_action.triggered.connect(
+            lambda _checked=False: self.ai_workbench_requested.emit()
+        )
+        self._tray_menu.addAction(self._tray_ai_open_action)
+
+        self._tray_ai_badge_action = QAction("显示 AI 桌面悬浮入口", self._tray_menu)
+        self._tray_ai_badge_action.setCheckable(True)
+        self._tray_ai_badge_action.triggered.connect(self._on_tray_ai_badge_toggled)
+        self._tray_menu.addAction(self._tray_ai_badge_action)
+
         tray_fb_action = QAction("💬 提交反馈", self._tray_menu)
         tray_fb_action.triggered.connect(self.feedback_requested.emit)
         self._tray_menu.addAction(tray_fb_action)
@@ -3424,6 +3517,62 @@ class MainWindow(QMainWindow):
                 tray.show()
         except Exception:
             self._tray = None
+
+    def _refresh_ai_tooltip(self) -> None:
+        btn = getattr(self, "_top_ai_btn", None)
+        if btn is None:
+            return
+        state = "桌面悬浮入口已显示" if self._ai_badge_checked else "桌面悬浮入口已隐藏"
+        btn.setToolTip(
+            f"阅读 AI 乐评历史（{self._ai_review_count} 条），"
+            f"右键可显示或隐藏桌面悬浮入口（{state}）。"
+        )
+
+    def set_ai_badge_checked(self, checked: bool) -> None:
+        """Update super-mode checkbox and tray toggle without emitting feedback loops."""
+        value = bool(checked)
+        self._ai_badge_checked = value
+        for widget in (
+            getattr(self, "_super_ai_badge_cb", None),
+            getattr(self, "_tray_ai_badge_action", None),
+        ):
+            if widget is None:
+                continue
+            try:
+                blocked = widget.blockSignals(True)
+                widget.setChecked(value)
+                widget.blockSignals(blocked)
+            except Exception:
+                pass
+        self._refresh_ai_tooltip()
+
+    def set_ai_review_count(self, count: int) -> None:
+        try:
+            value = max(0, int(count))
+        except (TypeError, ValueError):
+            value = 0
+        self._ai_review_count = value
+        self._refresh_ai_tooltip()
+
+    def _apply_ai_badge_toggle(self, checked: bool) -> None:
+        value = bool(checked)
+        self._ai_badge_checked = value
+        try:
+            self._config.set("ai_workbench", "desktop_badge", value, save=True)
+        except Exception:
+            pass
+        self.set_ai_badge_checked(value)
+        self.ai_badge_toggled.emit(value)
+
+    def _on_super_ai_badge_toggled(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self._apply_ai_badge_toggle(checked)
+
+    def _on_tray_ai_badge_toggled(self, checked: bool = False) -> None:
+        if self._syncing:
+            return
+        self._apply_ai_badge_toggle(checked)
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (
@@ -3827,6 +3976,7 @@ QPushButton#WarmFeedbackButton:pressed {
             self._tp_shake_speed_spin.setValue(int(tp.get("shake_speed", 125)))
             self._stagger_spin.setValue(int(tp.get("stagger_ms", 48)))
             self._min_stay_spin.setValue(int(tp.get("min_stay_ms", 1400)))
+            self._max_stay_spin.setValue(int(tp.get("max_stay_sec", 15)))
 
             audio_en = bool(tp.get("audio_emphasis_enabled", False) or tp.get("climax_boost_enabled", False))
             self._tp_climax_cb.setChecked(audio_en)
@@ -3884,6 +4034,9 @@ QPushButton#WarmFeedbackButton:pressed {
             self._splayer_api_port_spin.setValue(int(splayer.get("api_port", 14558)))
             self._splayer_bridge_port_spin.setValue(int(splayer.get("bridge_port", 14568)))
             self._splayer_writeback_cb.setChecked(bool(splayer.get("auto_writeback_lyrics", False)))
+
+            ai_cfg = snap.get("ai_workbench", {}) or {}
+            self.set_ai_badge_checked(bool(ai_cfg.get("desktop_badge", True)))
 
             # Tab 5: Theme, Wallpaper, Blur & Announcement
             _set_combo_by_data(self._theme_preset_combo, str(theme.get("preset_id", "octagram_plum")))
@@ -4177,16 +4330,23 @@ QPushButton#WarmFeedbackButton:pressed {
         now_txt = f"正在播放：{title} - {artist}" if title else "SPlayer 已在线（待机）"
         self._splayer_detail_lbl.setText(f"{now_txt} · 状态：{state} · 词轴：{wbw} · Revision #{rev}")
 
+    def _sync_gpu_banner(self, *, retro: bool) -> None:
+        # Search can narrow the eligible cards, but must never reveal a suppressed warning.
+        self._gpu_banner_visible = self._gpu_banner_recommended and not (retro or self._gpu_banner_dismissed)
+        if self._gpu_banner_visible and self._tabs.currentIndex() == 0 and self._settings_filter.text():
+            self._on_filter_text_changed(self._settings_filter.text())
+        else:
+            self._gpu_banner.setVisible(self._gpu_banner_visible)
+
     def _dismiss_gpu_banner(self) -> None:
         self._gpu_banner_dismissed = True
-        self._gpu_banner.hide()
+        self._sync_gpu_banner(retro=self._retro_mode_cb.isChecked())
 
     def _force_gpu(self) -> None:
         _set_combo_by_data(self._gpu_mode_combo, "gpu")
 
     def _on_retro_toggled(self, enabled: bool) -> None:
-        if enabled:
-            self._gpu_banner.hide()
+        self._sync_gpu_banner(retro=enabled)
         self._gpu_mode_combo.setEnabled(not enabled)
         self._max_render_fps_combo.setEnabled(not enabled)
         self._retro_banner.setVisible(self._retro_recommended and not enabled)
@@ -4210,12 +4370,13 @@ QPushButton#WarmFeedbackButton:pressed {
                 hint += "自动帧率已调至 30 FPS。"
         elif vintage:
             hint = "检测到老款显卡或软件渲染器。若播放卡顿，可开启复古极速模式。"
-        else:
+        elif fallback:
             hint = "显卡加速不可用。开启复古极速模式可减轻 CPU 负担。"
-        self._gpu_banner_text.setText(f"{renderer or '显卡'} · {measured}　{hint}")
-        self._gpu_banner.setVisible(
-            (optimized or vintage) and not (retro or probing or self._gpu_banner_dismissed)
-        )
+        else:
+            hint = ""
+        self._gpu_banner_text.setText(f"{renderer or '显卡'} · {measured}　{hint}" if hint else "")
+        self._gpu_banner_recommended = (optimized or vintage) and not probing
+        self._sync_gpu_banner(retro=retro)
         self._retro_hint.setText(hint)
         self._retro_banner.setVisible(self._retro_recommended and not retro and not probing)
         for button in (self._home_force_gpu_btn, self._retro_force_gpu_btn):
