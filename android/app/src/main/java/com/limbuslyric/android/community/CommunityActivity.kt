@@ -36,23 +36,31 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.limbuslyric.android.LimbusApp
 import com.limbuslyric.android.ui.resolveTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 private const val MOUNT = "/app/community-plugin/"
 private const val API = "/app/api/community/"
@@ -66,6 +74,26 @@ private const val COVER_PIXELS = 240
 private const val COVER_MAX_DATA_URL_BYTES = 140 * 1024
 private const val COVER_MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
 private const val COVER_MAX_DECODE_DIM = 8192
+
+private val neteaseIdPattern = Regex("[0-9]{1,20}")
+private val qqMidPattern = Regex("[A-Za-z0-9]{1,64}")
+
+private data class RecommendedTrack(
+    val title: String,
+    val artist: String,
+    val platform: String,
+    val neteaseId: String?,
+    val qqMid: String?
+) {
+    val query get() = "$title $artist".trim()
+}
+
+private fun recommendedTrack(
+    title: String, artist: String, platform: String, neteaseId: String, qqMid: String
+) = RecommendedTrack(
+    title.trim().take(80), artist.trim().take(80), platform.trim().take(32),
+    neteaseId.takeIf(neteaseIdPattern::matches), qqMid.takeIf(qqMidPattern::matches)
+)
 
 private sealed class PlayOption {
     abstract val playerLabel: String?
@@ -216,30 +244,42 @@ class CommunityActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun playRecommendedSong(title: String, artist: String, platform: String) {
-            try {
-                val safeTitle = title.trim().take(80)
-                val safeArtist = artist.trim().take(80)
-                val safePlatform = platform.trim()
-                val query = "$safeTitle $safeArtist".trim()
-                if (query.isEmpty()) return
-                runOnUiThread {
-                    runCatching {
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            runCatching {
-                                val options = withTimeoutOrNull(3500L) {
-                                    resolvePlayOptions(safeTitle, safeArtist, safePlatform, query)
-                                } ?: resolveLocalPlayOptions(safeTitle, safeArtist, safePlatform, query)
-                                if (options.isNotEmpty()) {
-                                    withContext(Dispatchers.Main.immediate) {
-                                        openPlayOptions(options, safeTitle.ifEmpty { query })
-                                    }
-                                }
-                            }
-                        }
-                    }
+            playRecommendedSongWithIds(title, artist, platform, "", "")
+        }
+
+        @JavascriptInterface
+        fun playRecommendedSongWithIds(
+            title: String, artist: String, platform: String, neteaseSongId: String, qqSongMid: String
+        ) {
+            val track = recommendedTrack(title, artist, platform, neteaseSongId, qqSongMid)
+            if (track.query.isEmpty()) return
+            launchPlayback {
+                val options = songOptions(track, buildPrioritizedPackages(track.platform))
+                withContext(Dispatchers.Main.immediate) { openPlayOptions(options, track.title.ifEmpty { track.query }) }
+            }
+        }
+
+        @JavascriptInterface
+        fun playPlaylist(payloadJson: String) {
+            if (payloadJson.length !in 1..32768) return
+            launchPlayback {
+                val payload = JSONObject(payloadJson)
+                val array = payload.optJSONArray("tracks") ?: return@launchPlayback
+                val tracks = (0 until minOf(array.length(), 20)).mapNotNull { index ->
+                    val song = array.optJSONObject(index) ?: return@mapNotNull null
+                    recommendedTrack(
+                        song.opt("song_title") as? String ?: "", song.opt("artist") as? String ?: "",
+                        song.opt("platform") as? String ?: "", song.optString("netease_song_id"),
+                        song.opt("qq_songmid") as? String ?: ""
+                    ).takeIf { it.title.isNotBlank() }
                 }
-            } catch (_: Throwable) {
-                // Bridge calls must never crash the WebView host.
+                if (tracks.isEmpty()) return@launchPlayback
+                val start = payload.optInt("start_index", 0).takeIf { it in tracks.indices } ?: 0
+                val ordered = tracks.drop(start) + tracks.take(start)
+                val pid = payload.optString("netease_playlist_id").takeIf(neteaseIdPattern::matches)
+                val period = if (payload.optString("period") == "month") "月榜" else "周榜"
+                val title = payload.optString("title").trim().take(100).ifEmpty { period + "热榜歌单" }
+                launchPlaylist(title, pid, ordered)
             }
         }
 
@@ -734,83 +774,127 @@ class CommunityActivity : ComponentActivity() {
         return PlayOption.ViewUri(url)
     }
 
-    private fun resolveLocalPlayOptions(
-        title: String, artist: String, platform: String, query: String
-    ): List<PlayOption> {
-        val targets = buildPrioritizedPackages(platform)
-        val options = ArrayList<PlayOption>()
-        for ((pkg, label) in targets) {
-            options.addAll(nativeOptionsForPackage(pkg, label, title, artist, query, allowNetwork = false).first)
-        }
-        options.add(webFallbackOption(targets.firstOrNull()?.first, platform, query))
-        return options
-    }
+    private var playbackJob: Job? = null
 
-    private fun resolvePlayOptions(
-        title: String, artist: String, platform: String, query: String
-    ): List<PlayOption> {
-        val targets = buildPrioritizedPackages(platform)
-        val options = ArrayList<PlayOption>()
-        var neteaseId: String? = null
-        var qqMid: String? = null
-        targets.forEachIndexed { index, (pkg, label) ->
-            // Only perform song ID network lookup for the primary native target to stay fast.
-            val (pkgOptions, resolvedId) = nativeOptionsForPackage(
-                pkg, label, title, artist, query, allowNetwork = index == 0
-            )
-            options.addAll(pkgOptions)
-            if (index == 0) {
-                if (pkg == "com.netease.cloudmusic") neteaseId = resolvedId
-                else if (pkg == "com.tencent.qqmusic") qqMid = resolvedId
-            }
-        }
-        // Priority 4: Web fallback if all native launches fail
-        options.add(webFallbackOption(targets.firstOrNull()?.first, platform, query, neteaseId, qqMid))
-        return options
-    }
-
-    private fun nativeOptionsForPackage(
-        pkg: String, label: String, title: String, artist: String, query: String, allowNetwork: Boolean
-    ): Pair<List<PlayOption>, String?> {
-        return when (pkg) {
-            "com.netease.cloudmusic" -> {
-                val songId = if (allowNetwork) {
-                    runCatching { searchNeteaseSongId(title, artist, query) }.getOrNull()
-                } else null
-                val list = ArrayList<PlayOption>()
-                if (songId != null) {
-                    list.add(PlayOption.ViewUri("orpheus://song/$songId", pkg, label))
+    private fun launchPlayback(block: suspend () -> Unit) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            playbackJob?.cancel()
+            playbackJob = lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(this@CommunityActivity, "暂时无法打开歌曲，请稍后重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
-                list.add(PlayOption.PlayFromSearch(pkg, query, title, artist, label))
-                list to songId
             }
+        }
+    }
+
+    private fun qqPlayUri(mids: List<String>): String {
+        val songs = JSONArray()
+        mids.forEach { mid -> songs.put(JSONObject().put("type", "0").put("songmid", mid)) }
+        val payload = JSONObject().put("song", songs).put("action", "play").toString()
+        return "qqmusic://qq.com/media/playSonglist?p=${Uri.encode(payload)}"
+    }
+
+    private suspend fun qqPlaylistMids(tracks: List<RecommendedTrack>): List<String> {
+        val mids = tracks.map { it.qqMid }.toTypedArray()
+        // Each child owns one slot. On timeout keep completed matches in playback order.
+        withTimeoutOrNull(4000L) {
+            mids.indices.filter { mids[it] == null }.take(6).forEach { index ->
+                launch {
+                    val song = tracks[index]
+                    mids[index] = searchQqSongMid(song.title, song.artist, song.query)
+                }
+            }
+        }
+        return mids.filterNotNull()
+    }
+
+    private suspend fun launchPlaylist(title: String, pid: String?, tracks: List<RecommendedTrack>) {
+        val first = tracks.first()
+        val targets = buildPrioritizedPackages(first.platform)
+        val primary = targets.firstOrNull() ?: ("" to "")
+        val web = pid?.let { PlayOption.ViewUri("https://music.163.com/#/playlist?id=$it") }
+        val options = mutableListOf<PlayOption>()
+        var notice: String? = null
+        when (primary.first) {
             "com.tencent.qqmusic" -> {
-                val mid = if (allowNetwork) {
-                    runCatching { searchQqSongMid(title, artist, query) }.getOrNull()
-                } else null
-                val list = ArrayList<PlayOption>()
-                if (mid != null) {
-                    val payload = JSONObject()
-                        .put("song", JSONArray().put(JSONObject().put("type", "0").put("songmid", mid)))
-                        .put("action", "play")
-                        .toString()
-                    list.add(PlayOption.ViewUri("qqmusic://qq.com/media/playSonglist?p=${Uri.encode(payload)}", pkg, label))
+                val mids = qqPlaylistMids(tracks)
+                if (mids.isNotEmpty()) {
+                    options.add(PlayOption.ViewUri(qqPlayUri(mids), primary.first, primary.second))
                 }
-                list.add(PlayOption.PlayFromSearch(pkg, query, title, artist, label))
-                list to mid
+                if (web != null) options.add(web)
+                // Never repeat the QQ search after the shared four-second deadline.
+                options.addAll(resolvePlayOptions(first, targets, allowNetwork = false))
             }
-            "com.spotify.music" -> {
-                val encoded = Uri.encode(query)
-                listOf(
-                    PlayOption.PlayFromSearch(pkg, query, title, artist, label),
-                    PlayOption.ViewUri("spotify:search:$encoded", pkg, label),
-                    PlayOption.ViewUri("spotify:search:$encoded", null, label)
-                ) to null
+            "com.netease.cloudmusic" -> {
+                if (pid != null && web != null) {
+                    options.add(PlayOption.ViewUri("orpheus://playlist/$pid/?autoplay=1", primary.first, primary.second))
+                    options.add(PlayOption.ViewUri("orpheus://playlist/$pid", primary.first, primary.second))
+                    options.add(web)
+                } else {
+                    options.addAll(songOptions(first, targets))
+                    notice = "该期网易云歌单暂未同步，已打开首曲，可点复制歌单文字导入"
+                }
             }
             else -> {
-                listOf(PlayOption.PlayFromSearch(pkg, query, title, artist, label)) to null
+                if (web != null) options.add(web) else options.addAll(songOptions(first, targets))
             }
         }
+        withContext(Dispatchers.Main.immediate) {
+            openPlayOptions(options, if (pid == null) first.title else title, notice)
+        }
+    }
+
+    private suspend fun songOptions(track: RecommendedTrack, targets: List<Pair<String, String>>): List<PlayOption> =
+        withTimeoutOrNull(3500L) { resolvePlayOptions(track, targets, allowNetwork = true) }
+            ?: resolvePlayOptions(track, targets, allowNetwork = false)
+
+    private suspend fun resolvePlayOptions(
+        track: RecommendedTrack, targets: List<Pair<String, String>>, allowNetwork: Boolean
+    ): List<PlayOption> {
+        val options = ArrayList<PlayOption>()
+        var neteaseId = track.neteaseId
+        var qqMid = track.qqMid
+        val primary = targets.firstOrNull()?.first
+        if (allowNetwork) {
+            when (primary) {
+                "com.netease.cloudmusic" -> if (neteaseId == null) {
+                    neteaseId = searchNeteaseSongId(track.title, track.artist, track.query)
+                }
+                "com.tencent.qqmusic" -> if (qqMid == null) {
+                    qqMid = searchQqSongMid(track.title, track.artist, track.query)
+                }
+            }
+        }
+        for ((pkg, label) in targets) {
+            val search = PlayOption.PlayFromSearch(pkg, track.query, track.title, track.artist, label)
+            when (pkg) {
+                "com.netease.cloudmusic" -> if (neteaseId != null) {
+                    options.add(PlayOption.ViewUri("orpheus://song/$neteaseId/?autoplay=1", pkg, label))
+                    options.add(PlayOption.ViewUri("orpheus://song/$neteaseId", pkg, label))
+                }
+                "com.tencent.qqmusic" -> if (qqMid != null) {
+                    options.add(PlayOption.ViewUri(qqPlayUri(listOf(qqMid)), pkg, label))
+                }
+            }
+            options.add(search)
+            if (pkg == "com.spotify.music") {
+                val uri = "spotify:search:${Uri.encode(track.query)}"
+                options.add(PlayOption.ViewUri(uri, pkg, label))
+                options.add(PlayOption.ViewUri(uri, null, label))
+            }
+        }
+        options.add(webFallbackOption(primary ?: packageForPlatform(track.platform), track.platform,
+            track.query, neteaseId, qqMid))
+        return options
     }
 
     private fun isPackageInstalled(pkg: String): Boolean = runCatching {
@@ -850,18 +934,28 @@ class CommunityActivity : ComponentActivity() {
         return bestId.takeIf { bestScore >= 5 }
     }
 
-    private fun searchQqSongMid(title: String, artist: String, query: String): String? {
+    private suspend fun searchQqSongMid(title: String, artist: String, query: String): String? {
         val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${Uri.encode(query)}&format=json&n=6&p=1"
         val request = Request.Builder().url(url)
             .header("Referer", "https://y.qq.com/")
             .header("User-Agent", MUSIC_USER_AGENT)
             .build()
-        val body = runCatching {
-            musicClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                response.body?.string()
-            }
-        }.getOrNull() ?: return null
+        val body = suspendCancellableCoroutine<String?> { pending ->
+            val call = musicClient.newCall(request)
+            pending.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    pending.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val text = runCatching {
+                        response.use { if (it.isSuccessful) it.body?.string() else null }
+                    }.getOrNull()
+                    pending.resume(text)
+                }
+            })
+        } ?: return null
         val list = runCatching {
             JSONObject(body).optJSONObject("data")
                 ?.optJSONObject("song")?.optJSONArray("list")
@@ -919,7 +1013,7 @@ class CommunityActivity : ComponentActivity() {
         return titleScore + artistScore
     }
 
-    private fun openPlayOptions(options: List<PlayOption>, title: String) {
+    private fun openPlayOptions(options: List<PlayOption>, title: String, notice: String? = null) {
         if (isFinishing || isDestroyed) return
         var launchedOption: PlayOption? = null
         for (option in options) {
@@ -960,7 +1054,7 @@ class CommunityActivity : ComponentActivity() {
         }
         if (launchedOption != null) {
             val player = launchedOption.playerLabel?.trim().orEmpty()
-            val toastText = if (player.isNotEmpty()) {
+            val toastText = notice ?: if (player.isNotEmpty()) {
                 "已在${player}打开播放"
             } else {
                 val label = title.trim().let { if (it.length > 24) it.take(24) + "…" else it }

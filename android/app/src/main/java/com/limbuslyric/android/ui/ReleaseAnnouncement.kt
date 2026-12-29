@@ -37,10 +37,22 @@ internal data class VersionAnnouncement(
     val badge: String,
     val title: String,
     val subtitle: String,
-    val highlights: List<AnnouncementHighlight>
+    val highlights: List<AnnouncementHighlight>,
+    val popupEnabled: Boolean = false
 )
 
 private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapOf(
+    "1.7.2" to VersionAnnouncement(
+        version = "1.7.2",
+        badge = "v1.7.2 更新公告",
+        title = "无限歌词 v1.7.2 · 热榜歌单与插件更新",
+        subtitle = "乐友广场支持回看往期周榜和月榜，也可以在手机播放器里收听整张歌单。",
+        highlights = listOf(
+            AnnouncementHighlight("热榜归档", "回看往期歌单", "在周榜和月榜顶部选择期次，可查看当期歌曲与推荐者荣耀榜。"),
+            AnnouncementHighlight("原生播放", "在音乐 App 中连播", "可向 QQ 音乐发送歌曲队列，或在网易云音乐中打开已同步的歌单。"),
+            AnnouncementHighlight("静默更新", "已安装插件自动更新", "启动时检查已安装的乐友广场插件，浏览广场期间不会替换文件。")
+        )
+    ),
     "1.7.1" to VersionAnnouncement(
         version = "1.7.1",
         badge = "v1.7.1 稳定性修复公告",
@@ -172,6 +184,11 @@ private val releaseAnnouncementRegistry: Map<String, VersionAnnouncement> = mapO
         )
     )
 )
+
+internal fun shouldAutoShowReleaseAnnouncement(version: String): Boolean {
+    val cleanVersion = version.trim().removePrefix("v")
+    return releaseAnnouncementRegistry[cleanVersion]?.popupEnabled == true
+}
 
 internal fun resolveReleaseAnnouncement(
     version: String,

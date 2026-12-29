@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app.updater.checkOnce()
+        app.communityPlugin.checkAndAutoUpdateIfInstalled()
         setContent {
             LimbusPanel(app, access, ::grant, ::toggleOverlay) {
                 runCatching { backgroundPicker.launch(arrayOf("image/*")) }

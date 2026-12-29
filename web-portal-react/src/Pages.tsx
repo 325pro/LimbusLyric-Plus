@@ -194,17 +194,17 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} &amp; 乐友广场 v1.4.0 上线 · 游戏严格置顶 + 间奏自动退场 + 帖子频道与全端热榜连播</h2>
-        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与巴士乐友广场 v1.4.0 全端同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} &amp; 乐友广场 v1.5.0 上线 · 无感静默自动更新 + 原生整单连播 + AI 胶囊精修</h2>
+        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版、Android v{androidFallback.version} 正式版与巴士乐友广场 v1.5.0 全端同步上线（Windows v{pcVersion} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；社区插件 v1.4.0 支持 PC 与 Android 软件内一键热更新，无需重装主程序。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；已安装社区插件的 PC 与 Android 用户现已支持启动静默热更，未安装继续保持 100% 零后台社区联网。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>🎮 Windows 严格置顶守卫 + 显卡横幅通用修复：游玩无边框游戏/模拟器时 600ms 轻量 Z 序守卫自动无焦点拉回顶层（避让任务栏与截图工具）；全面修复正常显卡切页/搜索时误翻出隐藏性能告警横幅的问题。</span></li>
-          <li><Sparkles /><span>⏳ 艺术提词新增「最长显示」（0–120 秒，默认 15 秒）：按实际播放时长计时（暂停自动冻结），超时柔缓退场并锁定当前句，彻底告别长间奏或纯音乐段落屏幕一直挂字。</span></li>
-          <li><MessageSquare /><span>✦ 巴士乐友广场 v1.4.0 大升级（官网 + PC/Android 插件）：全新「💬 帖子频道」（支持标题、正文、标签与可选配图，点赞不计入推歌荣耀榜）、自动打包周/月热榜歌单与全端一键连播（PC 接 SPlayer-Next 整单入队连播 + 内置连播底栏；网页与手机跨 Tab 常驻连播），同步修复荣耀榜封面缺失！</span></li>
-          <li><Sparkles /><span>完整保留 v3.0.7 后台真显卡测速自优化、灵动岛 X11/高分屏双修、家电级复古极速模式与 209 KB 纯 C 32 位艺术提词强兼版。</span></li>
+          <li><Terminal /><span>⚡ Windows v3.x 更新修复 + 无感静默自动升级：双通道自动检测最新 v3.x，主页新增非阻塞更新横幅，默认支持后台下载、双重 SHA-256 校验与退出时静默原位升级（同步静默热更已安装的乐友广场插件）；常规修 Bug 与小更新不再弹出更新公告打扰。</span></li>
+          <li><Sparkles /><span>✦ AI 乐评悬浮胶囊圆润重绘 + Win11 右键纯黑菜单修复：全圆角抗锯齿玻璃胶囊与柔和双层阴影，彻底修复 Windows 11 右键弹出纯黑色块的问题。</span></li>
+          <li><MessageSquare /><span>🎵 巴士乐友广场 v1.5.0 重做 + Android v{androidFallback.version} 同步发布：彻底移除 30 秒试听条，上线周/月热榜自动归档与历史期次切换；PC 端修复 SPlayer-Next 双鉴权后台整单入队，QQ 音乐双端多首协议一步开播，网易云双端直达服务端自动归档云歌单！</span></li>
+          <li><ShieldCheck /><span>🔐 完整保留 v3.0.8 游戏严格置顶守卫、艺术提词最长显示、AI 乐评与双语工作台、后台真显卡测速自优化与 209 KB 纯 C 32 位强兼艺术提词版。</span></li>
         </ul>
         <div className="actions">
           <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>

@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.8'
-export const linuxVersion = '3.0.8'
+export const pcBetaVersion = '3.0.9'
+export const linuxVersion = '3.0.9'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,28 +45,39 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.8_amd64.deb', size: '39.0 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.8-1.x86_64.rpm', size: '155.7 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.8.tar.gz', size: '331.9 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.8-x86_64.AppImage', size: '46.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.8-wayland-x86_64.AppImage', size: '182.0 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.9_amd64.deb', size: '38.9 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.9-1.x86_64.rpm', size: '153.7 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.9.tar.gz', size: '329.8 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.9-x86_64.AppImage', size: '46.6 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.9-wayland-x86_64.AppImage', size: '180.0 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
   date: '2026-12-29',
-  title: 'AI 乐评桌面入口与工作台回归 + Windows 游戏严格置顶 + 艺术提词最长显示 + 社区 v1.4.0 帖子频道与全端热榜连播',
+  title: '双通道无感静默更新 + AI 胶囊全圆角与右键修复 + 巴士乐友广场 v1.5.0 原生整单连播',
   notes: [
-    '完整回归 **AI 音乐助手桌面悬浮入口（`✦ AI 乐评` 可拖拽置顶胶囊）** 与 PySide6 原生双页签 **「AI 乐评与双语工作台」**（顶栏 / 超级模式页 / 托盘全入口直达），并补全 `14568` 桥接端口全部 8 个 AI 协议接口（CORS 中继、一键触发生成/翻译、逐字 TTML 自动回传与 v2.1.1 历史记录无缝兼容）。',
-    '新增 Windows 严格置顶 Z 序守卫（600ms 遮挡检测 + `HWND_TOPMOST` 保底）：游玩《明日方舟》等无边框游戏或模拟器时自动检测外部窗口压盖并无焦点拉回顶层，智能避让任务栏、开始菜单与截图工具，暂停隐藏零唤醒。',
-    '艺术提词新增「⏳ 最长显示」（可调 `0–120` 秒，默认 `15` 秒，设 `0` 为不限制）：按实际播放时长计时（暂停自动冻结），超时柔缓退场并锁定当前句防重绘，彻底解决长间奏或纯音乐段落一直挂着旧歌词的问题。',
-    '通用修复正常显卡（NVIDIA / AMD / Intel）在切换标签页或使用 `Ctrl+F` 筛选后误翻出隐藏显卡警告横幅的问题；同步升级 **巴士乐友广场 v1.4.0**（全新「💬 帖子频道」、周/月热榜自动歌单全端一键连播，并修复手机周/月荣耀榜封面缺失）！',
+    '修复 Windows v3.x 检查更新通道并实现双轨无感升级：自动比对 `beta/pc_beta_version.json` 与 `pc_version.json` 取最高版本；主页新增非阻塞更新横幅，默认开启「后台自动下载并在退出时静默原位升级」（同步静默热更已安装的社区插件，未安装用户继续 100% 零后台社区联网）；常规修 Bug 与小更新不再弹窗打扰。',
+    'AI 乐评桌面悬浮胶囊（`✦ AI 乐评`）重构为抗锯齿全圆角玻璃胶囊与柔和双层阴影，彻底修复 Windows 11 下右键菜单弹出纯黑色块的缺陷。',
+    '巴士乐友广场重做升级至 **v1.5.0**：彻底移除 30 秒试听条，新增周/月热榜全自动归档与历史期次切换；修复 SPlayer-Next MCP 双鉴权实现后台整单入队连播，QQ 音乐支持多首协议一步自动开播，网易云支持直达服务端自动归档云歌单。',
+    '完整保留 v3.0.8 游戏严格置顶守卫、艺术提词「最长显示」、AI 乐评与双语工作台、后台真显卡测速自优化与 209 KB 纯 C 32 位强兼复古版。',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-29',
+    title: '无感静默更新与插件热更 + AI 胶囊全圆角重绘 + 巴士乐友广场 v1.5.0 原生整单连播',
+    notes: [
+      '新增主页非阻塞更新横幅与「后台自动下载并在退出时静默更新（含已安装社区插件）」策略（未安装社区插件继续保持 100% 零后台社区联网）；常规修 Bug 与小更新默认不再弹出更新公告，随时可在设置页手动回看。',
+      'AI 乐评桌面悬浮胶囊（`✦ AI 乐评`）重绘为抗锯齿全圆角玻璃胶囊与柔和双层阴影，并为右键菜单配置独立不透明深色主题样式，跨桌面与 Windows 11 均告别方角与黑色块。',
+      '巴士乐友广场重做升级至 **v1.5.0**（已装用户支持自动静默热更）：彻底移除 30 秒试听条，上线周/月热榜自动归档与往期切换；修复 SPlayer-Next MCP 双鉴权整单入队，新增 QQ 音乐多首协议一步开播与网易云自动归档云歌单直达。',
+      '同步修复 Windows v3.x 检查更新通道并保留稳定版 v2.1.1 独立通道；全部 5 种 Linux 安装包（通用 AppImage / Fedora 41 原生 Wayland AppImage / `.deb` / `.rpm` / SPlayer AI `.tar.gz` 整合包）与一行懒人脚本同步升级至 v3.0.9。',
+    ],
+  },
+  {
+    version: '3.0.8',
     date: '2026-12-29',
     title: 'AI 乐评桌面入口与工作台回归 + 艺术提词「最长显示」+ 显卡横幅修复 + 巴士乐友广场 v1.4.0',
     notes: [
@@ -311,6 +322,14 @@ export const pcLog: Release[] = [
 
 const androidLog: Release[] = [
   {
+    version: '1.7.2', date: '2026-12-29', title: '乐友广场 v1.5.0 原生整单连播桥接、已装插件自动热更与静默小更新',
+    notes: [
+      '新增原生整单连播桥接（playPlaylist / playRecommendedSongWithIds）：配合乐友广场插件 v1.5.0，QQ 音乐支持多首协议一步到位自动开播整张归档歌单，网易云支持直达服务端自动归档云歌单，单曲收听复用服务端预解析 ID 秒开。',
+      '已安装乐友广场插件的用户启动时支持后台静默校验热更至最新版（绝不打断正在浏览的广场页面，未安装用户继续保持 100% 零后台社区联网）。',
+      '优化版本更新公告策略：常规修 Bug 与小更新不再自动弹出更新公告打扰使用，随时可在「支持」页手动回看。',
+    ],
+  },
+  {
     version: '1.7.1', date: '2026-12-25', title: '桌面歌词贴底零抖动、双击解锁手势隔离与切屏宽度重置',
     notes: [
       '温馨提示：近期集中推进了品牌焕新、新形态上线与实机反馈修复，版本更新比较频繁，给大家带来较多的更新提示敬请谅解！',
@@ -397,15 +416,15 @@ const androidLog: Release[] = [
 ]
 
 export const androidFallback: AndroidInfo = {
-  version: '1.7.1',
-  release: { url: '/app/WuxianLyric_v1.7.1_install.apk', size: '11.6 MB' },
-  legacy: { url: '/app/WuxianLyric_v1.7.1_update.apk', size: '11.6 MB' },
+  version: '1.7.2',
+  release: { url: '/app/WuxianLyric_v1.7.2_install.apk', size: '11.6 MB' },
+  legacy: { url: '/app/WuxianLyric_v1.7.2_update.apk', size: '11.6 MB' },
   changelog: androidLog,
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.8.zip', size: '196.9 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.8_Setup.exe', size: '32.8 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.9.zip', size: '196.9 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.9_Setup.exe', size: '32.8 MB' },
   legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 

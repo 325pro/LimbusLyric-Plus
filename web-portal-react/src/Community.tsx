@@ -27,11 +27,15 @@ type Profile = {
   user: Author & { muted_until: number }; current_title: Title | null; titles: Title[]
   unread: number; stats: { posts: number; likes: number; comments: number }
 }
-type Song = { id: number; song_title: string; artist: string; like_count: number; platform?: string; cover_url?: string }
+type Song = {
+  id: number; song_title: string; artist: string; like_count: number; platform?: string; cover_url?: string
+  netease_song_id?: string; qq_songmid?: string
+}
 type Track = Omit<Song, 'id'> & { post_id: number; album: string; audio_url: string; author_name: string }
 type Playlist = {
   id: string; title: string; period: 'week' | 'month'; covers: string[]
   track_count: number; total_likes: number; tracks: Track[]
+  archive_id?: string; frozen?: boolean; netease_playlist_id?: string
 }
 type Post = Song & {
   post_type?: 'song' | 'discussion'; title?: string; content?: string; image_url?: string
@@ -40,8 +44,13 @@ type Post = Song & {
 }
 type Reply = { id: number; author: Author; content: string; created_at: number }
 type Ranking = { rank: number; author: Author; like_count: number }
+type BoardArchive = {
+  id: string; label: string; start_at: number; end_at: number; frozen: boolean; is_current: boolean
+  track_count: number; total_likes: number; netease_playlist_id?: string
+}
 type Board = {
   period: 'week' | 'month'; playlist?: Playlist
+  archives?: BoardArchive[]; selected_archive?: string
   top_posts: Post[]; top_recommenders: (Ranking & { best_post: Song })[]
   last_winners: (Ranking & { post_id: number; title: Title })[]
 }
@@ -653,7 +662,7 @@ function Honors({ board, week }: { board: Board; week: boolean }) {
   return <>
     <section className="glass ly-side">
       <h3><Trophy />推荐者荣耀榜 <small>Top 10</small></h3>
-      <p>按本{week ? '周' : '月'}发布的推歌累计获赞排序</p>
+      <p>按{board.playlist?.frozen ? '该期' : week ? '本周' : '本月'}发布的推歌累计获赞排序</p>
       {!board.top_recommenders.length && <p>第一份赞还在路上。</p>}
       <ol>{board.top_recommenders.map(entry =>
         <li key={entry.author.id}>
@@ -999,7 +1008,28 @@ function PlaySong({ song, playlist }: { song: Song; playlist: Playlist }) {
   </button>
 }
 
-function PlaylistCard({ list }: { list: Playlist }) {
+function boardPath(period: Playlist['period'], archive?: string, format?: 'm3u') {
+  const params = new URLSearchParams({ period })
+  if (archive) params.set('archive', archive)
+  if (format) params.set('format', format)
+  return '/leaderboard?' + params.toString()
+}
+
+function ArchivePicker({ board, select }: { board: Board; select: (archive: string) => void }) {
+  if (!board.archives?.length) return null
+  const selected = board.selected_archive || board.playlist?.archive_id || board.playlist?.id
+  const active = board.archives.find(entry => entry.id === selected)
+  return <label className="glass ly-archive-picker">
+    <span><ListMusic />{board.period === 'week' ? '周榜' : '月榜'}期次</span>
+    <select value={active?.is_current ? '' : active?.id || ''} onChange={event => select(event.target.value)}>
+      {board.archives.map(entry => <option key={entry.id} value={entry.is_current ? '' : entry.id}>
+        {entry.label} · {entry.is_current ? '本期' : '已归档'} · {entry.track_count} 首{entry.netease_playlist_id ? ' · 网易云已同步' : ''}
+      </option>)}
+    </select>
+  </label>
+}
+
+function PlaylistCard({ list, archive }: { list: Playlist; archive?: string }) {
   const { player, notify } = usePlaza()
   const active = player.current?.list.id === list.id
   const playing = active && player.current?.playing
@@ -1017,7 +1047,10 @@ function PlaylistCard({ list }: { list: Playlist }) {
       })}
     </div>
     <div className="ly-list-info">
-      <small><Headphones />一键顺序连播 · 自动切歌</small>
+      <div className="ly-list-state">
+        <small><Headphones />在线连播试听</small>
+        <span>{list.frozen ? '已归档' : '本期进行中'}</span>
+      </div>
       <h2>{list.title}</h2>
       <p>{list.track_count} 首曲目　·　累计 {list.total_likes} 赞</p>
     </div>
@@ -1026,12 +1059,16 @@ function PlaylistCard({ list }: { list: Playlist }) {
         {playing ? <Pause /> : <Play />}{playing ? '暂停' : active ? '继续播放' : '一键连播歌单'}
       </button>
       <button disabled={!list.tracks.length} onClick={copy}><Copy />复制歌单</button>
-      <a href={base + '/leaderboard?period=' + list.period + '&format=m3u'} download={list.title + '.m3u'}><Download />导出 .m3u</a>
+      {list.netease_playlist_id && /^[0-9]{1,20}$/.test(list.netease_playlist_id) &&
+        <a className="ly-netease" href={'https://music.163.com/#/playlist?id=' + list.netease_playlist_id}
+          target="_blank" rel="noopener noreferrer"><Music2 />网易云打开歌单</a>}
+      <a href={base + boardPath(list.period, archive || list.archive_id, 'm3u')}
+        download={list.title + '.m3u'}><Download />导出 .m3u</a>
     </div>
   </section>
 }
 
-function useBoard(period: 'week' | 'month' | null, api: Api, refresh: () => void) {
+function useBoard(period: 'week' | 'month' | null, archive: string, api: Api, refresh: () => void) {
   const [board, setBoard] = useState<Board | null>(null)
   const [error, setError] = useState('')
   const current = useRef<AbortController | null>(null)
@@ -1042,14 +1079,14 @@ function useBoard(period: 'week' | 'month' | null, api: Api, refresh: () => void
     current.current = ctrl
     setError('')
     try {
-      const data = await api<Board>('/leaderboard?period=' + period, { signal: ctrl.signal })
+      const data = await api<Board>(boardPath(period, archive), { signal: ctrl.signal })
       if (!ctrl.signal.aborted) {
         setBoard(data)
         // Reading a leaderboard may have just awarded a new title.
         refresh()
       }
     } catch (e) { if (!ctrl.signal.aborted) setError(message(e)) }
-  }, [period, api, refresh])
+  }, [period, archive, api, refresh])
   useEffect(() => {
     setBoard(null)
     setError('')
@@ -1079,7 +1116,9 @@ function Square({ published }: { published: Tab | null }) {
   const [tag, setTag] = useState('')
   const [revision, setRevision] = useState(0)
   const period = tab === 'week' || tab === 'month' ? tab : null
-  const { board: loaded, setBoard, error, load } = useBoard(period, api, refresh)
+  const [archives, setArchives] = useState({ week: '', month: '' })
+  const archive = period ? archives[period] : ''
+  const { board: loaded, setBoard, error, load } = useBoard(period, archive, api, refresh)
   const board = loaded?.period === period ? loaded : null
   useEffect(() => {
     function followLink() {
@@ -1162,13 +1201,18 @@ function Square({ published }: { published: Tab | null }) {
           </button>}
         </div>
         {period ? <>
-          {board?.playlist && <PlaylistCard list={board.playlist} />}
-          <div className="ly-board-head"><Trophy /><h2>本{tab === 'week' ? '周' : '月'}最受欢迎推歌</h2><span>Top 20</span>
+          {board && <ArchivePicker board={board} select={id => {
+            setAutoplay(null)
+            setArchives(previous => ({ ...previous, [period]: id }))
+          }} />}
+          {board?.playlist && <PlaylistCard list={board.playlist} archive={board.selected_archive || board.playlist.archive_id || archive} />}
+          <div className="ly-board-head"><Trophy /><h2>{board?.playlist?.frozen ? '该期' : period === 'week' ? '本周' : '本月'}最受欢迎推歌</h2><span>Top 20</span>
             {board && <button className="ly-jump" onClick={() => document.getElementById('ly-honors')?.focus()}>
               荣耀榜<ChevronDown />
             </button>}
           </div>
           {error && <button className="ly-more" onClick={load}><RefreshCw />{error} 点击重试</button>}
+          {error && archive && <button className="ly-more" onClick={() => setArchives(previous => ({ ...previous, [period]: '' }))}>返回本期</button>}
           {!board && !error && <Empty>正在读取榜单…</Empty>}
           {board && !matches.length && <Empty>{q || tag ? '本期 Top 20 中没有符合筛选的歌曲。' : '还没有上榜歌曲，来推荐第一首吧。'}</Empty>}
           {matches.map(({ post, rank }) => <SongCard key={post.id} post={post} rank={rank} playlist={board?.playlist} filter={filter}

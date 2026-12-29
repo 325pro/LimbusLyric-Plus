@@ -13,7 +13,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from unittest.mock import Mock, patch
 
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
 import limbus_community_server as api
+from community_netease_sync import NeteasePlaylistSyncer, render_qr_svg, resolve_track_platform_ids
 
 
 def timestamp(day):
@@ -24,14 +30,15 @@ class CommunityTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = patch.dict(os.environ, {"COMMUNITY_DATA_DIR": self.tmp.name})
+        env = patch.dict(os.environ, {"COMMUNITY_DATA_DIR": self.tmp.name,
+                                     "ADMIN_AUTHORIZED_KEYS": str(Path(self.tmp.name) / "authorized_keys")})
         env.start()
         self.addCleanup(env.stop)
         code = patch.object(api, "make_code", return_value="A7K3")
         code.start()
         self.addCleanup(code.stop)
         self.now = timestamp("2026-11-30T23:50:00")
-        self.app = api.Community(clock=lambda: self.now)
+        self.app = api.Community(track_resolver=None, clock=lambda: self.now)
         self.server = api.CommunityServer(self.app, port=0)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
@@ -53,7 +60,7 @@ class CommunityTests(unittest.TestCase):
             headers.update(extra)
         payload = json.dumps(data, ensure_ascii=False).encode() if data is not None else None
         try:
-            conn.request(method, api.PREFIX + path, payload, headers)
+            conn.request(method, path if path.startswith("/app/") else api.PREFIX + path, payload, headers)
             res = conn.getresponse()
             body = res.read().decode()
             self.assertEqual(expected, res.status, body[:300])
@@ -219,7 +226,7 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual("mythic", me["current_title"]["style"])
         self.assertEqual(2, len(me["titles"]))
         self.assertEqual(0, self.action("settle")["awarded"])
-        api.Community(self.tmp.name, clock=lambda: self.now)
+        api.Community(self.tmp.name, track_resolver=None, clock=lambda: self.now)
         with self.app.transaction() as db:
             self.assertEqual(6, db.execute("SELECT count(*) FROM leaderboard_awards").fetchone()[0])
 
@@ -230,7 +237,7 @@ class CommunityTests(unittest.TestCase):
         tid = self.action("create_title", name="特邀听众", style="mint")["title_id"]
         self.action("grant_title", user_id=owner["user"]["id"], title_id=tid)
         self.now = timestamp("2026-12-01T00:00:00")
-        api.Community(self.tmp.name, clock=lambda: self.now)
+        api.Community(self.tmp.name, track_resolver=None, clock=lambda: self.now)
         me = self.request("GET", "/me", token=owner["token"])
         self.assertEqual(tid, me["current_title"]["id"])
         self.assertEqual(2, len(me["titles"]))
@@ -245,8 +252,9 @@ class CommunityTests(unittest.TestCase):
         self.assertNotIn(self.app.admin_token, login)
         self.request("GET", "/admin/data", expected=403)
         self.request("GET", "/admin" + self.admin, page=True)
-        cookie = "limbus_admin=" + self.app.admin_cookie_value
-        self.assertEqual(self.set_cookie, cookie + "; Path=/app/api/community/admin; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict")
+        cookie = self.set_cookie.split(";", 1)[0]
+        self.assertRegex(cookie, r"^limbus_admin=[A-Za-z0-9_-]{43}$")
+        self.assertEqual(self.set_cookie, cookie + "; Path=/app/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict")
         self.assertNotIn(self.app.admin_token, self.set_cookie)
         headers = {"Cookie": cookie}
         page, _ = self.request("GET", "/admin", page=True, extra=headers)
@@ -256,10 +264,217 @@ class CommunityTests(unittest.TestCase):
         self.request("POST", "/admin/logout", {}, extra=headers)
         self.assertIn("Max-Age=0", self.set_cookie)
         self.request("POST", "/admin/login", {"token": self.app.admin_token})
-        self.assertTrue(self.set_cookie.startswith(cookie + ";"))
+        self.assertFalse(self.set_cookie.startswith(cookie + ";"))
+        self.request("GET", "/admin/data", extra=headers, expected=403)
         for _ in range(9):
             self.request("POST", "/admin/login", {"token": "wrong"}, expected=403)
         self.request("POST", "/admin/login", {"token": "wrong"}, expected=429)
+
+    def test_ed25519_login_and_revocation(self):
+        key = Ed25519PrivateKey.generate()
+        other = Ed25519PrivateKey.generate()
+        public = key.public_key().public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH).decode()
+        path = Path(self.tmp.name) / "authorized_keys"
+        path.write_text('# ignored\ncommand="echo test",restrict ' + public + ' phone\nssh-ed25519 bad\n',
+                        encoding="utf-8")
+        self.app = self.server.community = api.Community(self.tmp.name, clock=lambda: self.now,
+                                                        track_resolver=None, authorized_keys_path=path)
+        self.request("POST", "/admin/login", {"token": self.app.admin_token}, expected=403)
+        self.request("GET", "/admin/data" + self.admin, expected=403)
+
+        def challenge():
+            return self.request("POST", "/app/admin/auth/challenge", {})
+
+        def signed(c, signer):
+            sig = signer.sign(c["challenge"].encode())
+            return dict(challenge_id=c["challenge_id"], signature_b64=base64.urlsafe_b64encode(sig).decode().rstrip("="))
+
+        verify = "/admin/auth/verify"
+        first = challenge()
+        self.assertEqual(first["key_count"], 1)
+        self.assertEqual(first["expires_in"], 120)
+        proof = signed(first, key)
+        result = self.request("POST", verify, proof)
+        cookie = {"Cookie": self.set_cookie.split(";", 1)[0]}
+        self.assertEqual(result["key_label"], "phone")
+        self.assertNotIn("_session", result)
+        self.request("GET", "/app/admin/data", extra=cookie)
+        self.request("POST", verify, proof, expected=403)
+        self.request("POST", "/app/admin/logout", {}, extra=cookie)
+        self.request("GET", "/admin/data", extra=cookie, expected=403)
+        with self.app.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM admin_sessions").fetchone()[0], 0)
+        bad = challenge()
+        self.request("POST", verify, signed(bad, other), expected=403)
+        self.request("POST", verify, signed(bad, key), expected=403)
+        old = challenge()
+        self.now += 120
+        self.request("POST", verify, signed(old, key), expected=403)
+
+        def string(buf):
+            return len(buf).to_bytes(4, "big") + buf
+
+        for algorithm in (b"sha256", b"sha512"):
+            c = challenge()
+            fields = string(b"wuxian-admin") + string(b"") + string(algorithm)
+            hashed = hashlib.new(algorithm.decode(), c["challenge"].encode()).digest()
+            signature = key.sign(b"SSHSIG" + fields + string(hashed))
+            public_blob = base64.b64decode(public.split()[1])
+            blob = (b"SSHSIG\x00\x00\x00\x01" + string(public_blob) + fields
+                    + string(string(b"ssh-ed25519") + string(signature)))
+            armor = ("-----BEGIN SSH SIGNATURE-----\n" + base64.encodebytes(blob).decode()
+                     + "-----END SSH SIGNATURE-----")
+            result = self.request("POST", verify, dict(challenge_id=c["challenge_id"], sshsig_armor=armor))
+            self.assertEqual(result["key_fp"], first["fingerprints"][0])
+
+    def test_archives_backfill_freeze_and_binding(self):
+        author, voter = self.register("归档作者"), self.register("归档听众")
+        pid = self.post(author)["id"]
+        self.like(voter, pid)
+        old = self.now
+        self.now = timestamp("2026-12-08T00:05:00")
+        self.like(voter, pid)  # A later withdrawal cannot invalidate the settled week/month vote.
+        self.now = timestamp("2027-02-01T00:00:00")
+        with self.app.transaction(True) as db:
+            db.execute("DELETE FROM playlist_archives")
+        resolver = Mock(return_value={"netease_song_id": "12345", "qq_songmid": "Qsample"})
+        self.app = self.server.community = api.Community(self.tmp.name, clock=lambda: self.now,
+                                                        track_resolver=resolver)
+        worker = self.app._worker
+        if worker:
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+        resolver.assert_called_once_with("星光", "小星")
+        for period in ("week", "month"):
+            aid = f"{period}-{api.period_bounds(period, old)[0]}"
+            route = f"/leaderboard?period={period}&archive={aid}"
+            board = self.request("GET", route)
+            self.assertEqual(board["selected_archive"], aid)
+            self.assertIn(aid, [a["id"] for a in board["archives"] if a["frozen"]])
+            self.assertTrue(board["archives"][0]["is_current"])
+            self.assertEqual(board["top_posts"][0]["like_count"], 1)
+            self.assertEqual(board["top_recommenders"][0]["like_count"], 1)
+            playlist = board["playlist"]
+            self.assertTrue(playlist["frozen"])
+            track = playlist["tracks"][0]
+            self.assertEqual((track["netease_song_id"], track["qq_songmid"]), ("12345", "Qsample"))
+            self.assertIn("星光", self.get_media(route + "&format=txt")[1].decode())
+            self.action("archive_set_netease_id", archive_id=aid, netease_playlist_id="91" if period == "week" else "92")
+            self.action("archive_rebuild", archive_id=aid)
+            self.assertTrue(self.request("GET", route)["playlist"]["netease_playlist_id"])
+        self.action("hide", post_id=pid, enabled=True)
+        self.assertEqual(self.request("GET", route)["playlist"]["tracks"], [track])
+
+    def test_netease_incremental_sync_and_circuit(self):
+        client = NeteasePlaylistSyncer(self.tmp.name)
+        with patch.object(client, "_weapi") as call:
+            client.sync_archive_playlist("本周", ["123"])
+            call.assert_not_called()
+            call.return_value = {"code": 200, "profile": {"nickname": "bot", "userId": 11}}
+            state = client.save_manual_cookie("private-test-cookie")
+            self.assertNotIn("private-test-cookie", str(state))
+            if os.name != "nt":
+                self.assertEqual(client.path.stat().st_mode & 0o777, 0o600)
+            call.reset_mock()
+            call.side_effect = [{"code": 200, "id": 77}, {"code": 200}]
+            result = client.sync_archive_playlist("本周", ["123", "456"])
+            self.assertEqual((result["playlist_id"], result["synced_count"]), ("77", 2))
+            self.assertEqual(call.call_args_list[0].args[0], "playlist/create")
+            self.assertEqual(call.call_args_list[0].args[1]["privacy"], 0)
+            call.reset_mock()
+            detail = {"code": 200, "playlist": {"id": 77, "trackIds": [{"id": 123}, {"id": 456}]}}
+            call.side_effect = [detail, {"code": 200}, {"code": 200}]
+            client.sync_archive_playlist("本周", ["456", "789"], "77")
+            self.assertEqual(call.call_args_list[0].args[0], "v6/playlist/detail")
+            changes = [c.args[1] for c in call.call_args_list[1:]]
+            self.assertEqual({c["op"]: json.loads(c["trackIds"]) for c in changes}, {"add": [789], "del": [123]})
+            call.reset_mock()
+            call.side_effect = [detail, {"code": -460}]
+            client.sync_archive_playlist("本周", ["456", "123"], "77")
+            self.assertEqual(call.call_count, 1)
+            client.sync_archive_playlist("本周", ["123"], "77")
+            self.assertTrue(client.status()["circuit_open"])
+            client.sync_archive_playlist("本周", ["123"], "77")
+            self.assertEqual(call.call_count, 2)
+            self.assertTrue(NeteasePlaylistSyncer(self.tmp.name).status()["circuit_open"])
+
+    def test_qr_and_resolver(self):
+        for size, width in ((45, 37), (70, 41), (80, 45)):
+            svg = ET.fromstring(render_qr_svg("x" * size))
+            self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
+            self.assertEqual(svg.attrib["viewBox"], f"0 0 {width} {width}")
+        bot = NeteasePlaylistSyncer(self.tmp.name)
+        with patch.object(bot, "_weapi", side_effect=[
+                {"code": 200, "unikey": "abc123"}, {"code": 801}, {"code": 802},
+                {"code": 803, "_cookies": {"MUSIC_U": "secret-data", "__csrf": "test"}},
+                {"code": 200, "profile": {"nickname": "bot", "userId": 1}}]):
+            qr = bot.qr_start()
+            ET.fromstring(qr["qr_svg"])
+            for expected in (801, 802, 803):
+                res = bot.qr_poll(qr["unikey"])
+                self.assertEqual(res["code"], expected)
+                self.assertNotIn("secret-data", str(res))
+        with patch("community_netease_sync.requests.post") as post, patch("community_netease_sync.requests.get") as get:
+            post.return_value.json.return_value = {"req": {"data": {"body": {"song": {"list": [
+                {"name": "星光", "singer": [{"name": "小星"}], "mid": "Qsample"}]}}}}}
+            get.return_value.json.return_value = {"result": {"songs": [
+                {"name": "星光", "artists": [{"name": "错误"}], "id": 11},
+                {"name": "星光", "artists": [{"name": "小星"}], "id": 12}]}}
+            self.assertEqual(resolve_track_platform_ids("星光", "小星"),
+                             dict(netease_song_id="12", qq_songmid="Qsample"))
+
+    def test_feedback_bridge(self):
+        root = Path(self.tmp.name) / "feedback"
+        root.mkdir()
+        (root / "admin_token.txt").write_text("bridge-secret", encoding="utf-8")
+        calls = []
+
+        class Feedback(api.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                url = urlsplit(self.path)
+                params = parse_qs(url.query)
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                calls.append((url.path, body))
+                if url.path == "/app/api/stats":
+                    data = {"total": 6, "android": 1, "pc": 2, "linux": 3}
+                elif params.get("token") != ["bridge-secret"]:
+                    return self.send_error(403)
+                elif url.path.endswith("/export"):
+                    data = [{"id": 9, "content": "示例反馈", "status": "open", "log_file": "9.log"}]
+                elif url.path.endswith("/log"):
+                    data = b"log sample"
+                else:
+                    data = {"ok": True}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+            do_POST = do_GET
+
+        with api.ThreadingHTTPServer(("127.0.0.1", 0), Feedback) as service, patch.dict(os.environ, {
+                "FEEDBACK_INTERNAL_URL": f"http://127.0.0.1:{service.server_port}", "FEEDBACK_DATA_DIR": str(root)}):
+            thread = threading.Thread(target=service.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                self.get_media("/admin/feedback/log?id=9", status=403)
+                self.assertFalse(calls)
+                self.request("POST", "/admin/login", {"token": self.app.admin_token})
+                headers = {"Cookie": self.set_cookie.split(";", 1)[0]}
+                result = self.request("GET", "/admin/data?section=feedback&status=open&q=9", extra=headers)
+                self.assertEqual(result["download_stats"]["linux"], 3)
+                self.assertEqual(result["items"][0]["id"], 9)
+                self.assertNotIn("bridge-secret", str(result))
+                meta, raw = self.get_media("/admin/feedback/log?id=9&download=1", **headers)
+                self.assertIn(".log", meta["Content-Disposition"])
+                self.assertEqual(raw, b"log sample")
+                self.request("POST", "/admin/action", dict(action="feedback_done", id=9), extra=headers)
+                self.assertEqual(calls[-1], ("/app/api/feedback/action", {"action": "done", "id": 9}))
+            finally:
+                service.shutdown()
+                thread.join()
 
     def test_admin_dashboard_workshop_and_ban(self):
         self.request("GET", "/admin?token=no", expected=403)
@@ -327,7 +542,7 @@ class CommunityTests(unittest.TestCase):
             db.execute("ALTER TABLE posts DROP COLUMN cover_ext")
             db.execute("ALTER TABLE posts DROP COLUMN cover_ver")
             db.execute("CREATE VIEW post_cards AS SELECT id FROM posts")
-        api.Community(clock=lambda: self.now)
+        api.Community(track_resolver=None, clock=lambda: self.now)
         legacy = self.request("GET", "/posts")["posts"][0]
         self.assertEqual(legacy["cover_url"], "")
         self.assertEqual(legacy["post_type"], "song")
@@ -472,7 +687,7 @@ class CommunityTests(unittest.TestCase):
             return None
 
         resolver = Mock(side_effect=resolve)
-        self.app = api.Community(clock=lambda: self.now, audio_resolver=resolver)
+        self.app = api.Community(track_resolver=None, clock=lambda: self.now, audio_resolver=resolver)
         self.server.community = self.app
         owner = self.register("音源作者")
         pid = self.post(owner, "清晨")["id"]
@@ -575,7 +790,7 @@ class CommunityTests(unittest.TestCase):
             db.execute("ALTER TABLE users DROP COLUMN avatar_ver")
             db.execute("CREATE VIEW authors AS SELECT id AS author_id FROM users")
             db.execute("CREATE VIEW post_cards AS SELECT author_id FROM authors")
-        api.Community(clock=lambda: self.now)
+        api.Community(track_resolver=None, clock=lambda: self.now)
         self.assertEqual(self.request("GET", "/me", token=token)["user"]["avatar_url"], "")
         png = b"\x89PNG\r\n\x1a\n" + bytes(40000)
         data = self.request("POST", "/me/avatar", {"image_b64": base64.b64encode(png).decode()}, token)

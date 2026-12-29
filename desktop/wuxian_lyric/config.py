@@ -112,6 +112,7 @@ def default_settings() -> dict[str, Any]:
             "panel_topmost": False,
             "linux_first_run_done": False,
             "check_update_on_startup": True,
+            "auto_silent_update": True,
             "legacy_v2_migrated": False,
             "legacy_v2_extended_migrated": False,
             "legacy_v2_player_migrated": False,

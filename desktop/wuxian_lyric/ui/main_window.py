@@ -1023,7 +1023,14 @@ class MainWindow(QMainWindow):
             for i in range(lay.count()):
                 w = lay.itemAt(i).widget()
                 if w is not None:
-                    w.setVisible(w is not self._gpu_banner or self._gpu_banner_visible)
+                    w.setVisible(self._card_allowed(w))
+
+    def _card_allowed(self, widget: QWidget) -> bool:
+        if widget is self._gpu_banner:
+            return self._gpu_banner_visible
+        if widget is self._update_banner:
+            return self._update_banner_visible and not self._update_banner_dismissed
+        return True
 
     def _on_filter_text_changed(self, raw_query: str) -> None:
         query = raw_query.strip().lower()
@@ -1038,7 +1045,7 @@ class MainWindow(QMainWindow):
             w = lay.itemAt(i).widget()
             if w is None:
                 continue
-            if w is self._gpu_banner and not self._gpu_banner_visible:
+            if not self._card_allowed(w):
                 w.hide()
                 continue
             if not query:
@@ -1208,6 +1215,29 @@ class MainWindow(QMainWindow):
         gpu_lay.addLayout(actions)
         self._gpu_banner.hide()
         lay.addWidget(self._gpu_banner)
+
+        self._update_banner_visible = False
+        self._update_banner_dismissed = False
+        self._update_banner = _make_card(highlight=True, parent=page)
+        update_row = QHBoxLayout(self._update_banner)
+        update_row.setContentsMargins(16, 10, 12, 10)
+        self._update_banner_text = QLabel()
+        self._update_banner_text.setTextFormat(Qt.TextFormat.PlainText)
+        self._update_banner_text.setWordWrap(True)
+        update_row.addWidget(self._update_banner_text, 1)
+        self._update_banner_btn = QPushButton("立即静默升级")
+        self._update_banner_btn.setProperty("primary", True)
+        self._update_banner_btn.setMinimumHeight(34)
+        self._update_banner_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._update_banner_btn.clicked.connect(self.app_update_download_install_requested.emit)
+        update_row.addWidget(self._update_banner_btn)
+        self._update_banner_close = QPushButton("✕")
+        self._update_banner_close.setToolTip("本次运行不再显示更新横幅")
+        self._update_banner_close.setAccessibleName("关闭更新提示")
+        self._update_banner_close.clicked.connect(self._dismiss_update_banner)
+        update_row.addWidget(self._update_banner_close)
+        self._update_banner.hide()
+        lay.addWidget(self._update_banner)
 
         # 1. Prominent slim top Community Plugin quick card
         self._home_comm_card = _make_card(highlight=True, parent=page)
@@ -3394,6 +3424,7 @@ class MainWindow(QMainWindow):
         u_lay.addLayout(u_head)
 
         self._update_status_lbl = QLabel("支持官方安全通道检查更新，并在安装前强制进行 SHA-256 完整性校验。")
+        self._update_status_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self._update_status_lbl.setProperty("muted", True)
         self._update_status_lbl.setWordWrap(True)
         u_lay.addWidget(self._update_status_lbl)
@@ -3424,19 +3455,25 @@ class MainWindow(QMainWindow):
         u_btns.addStretch(1)
         u_lay.addLayout(u_btns)
 
-        u_checks = QHBoxLayout()
-        u_checks.setSpacing(18)
+        u_checks = QGridLayout()
+        u_checks.setHorizontalSpacing(18)
+        u_checks.setVerticalSpacing(8)
         self._auto_check_upd_cb = QCheckBox("启动时自动检查软件更新")
         self._auto_check_upd_cb.toggled.connect(
             lambda v: self._set_cfg_and_emit("general", "check_update_on_startup", bool(v))
+        )
+        self._auto_silent_upd_cb = QCheckBox("后台自动下载并在退出时静默更新（含已安装插件）")
+        self._auto_silent_upd_cb.toggled.connect(
+            lambda v: self._set_cfg_and_emit("general", "auto_silent_update", bool(v))
         )
         self._suppress_ann_cb = QCheckBox("不再自动弹出版本更新公告")
         self._suppress_ann_cb.toggled.connect(
             lambda v: self._set_cfg_and_emit("release_announcement", "suppress", bool(v))
         )
-        u_checks.addWidget(self._auto_check_upd_cb)
-        u_checks.addWidget(self._suppress_ann_cb)
-        u_checks.addStretch(1)
+        u_checks.addWidget(self._auto_check_upd_cb, 0, 0)
+        u_checks.addWidget(self._suppress_ann_cb, 0, 1)
+        u_checks.addWidget(self._auto_silent_upd_cb, 1, 0, 1, 2)
+        u_checks.setColumnStretch(2, 1)
         u_lay.addLayout(u_checks)
 
         lay.addWidget(upd_card)
@@ -3928,6 +3965,7 @@ QPushButton#WarmFeedbackButton:pressed {
             self._start_min_cb.setChecked(bool(general.get("start_minimized", False)))
             self._panel_topmost_cb.setChecked(bool(general.get("panel_topmost", False)))
             self._auto_check_upd_cb.setChecked(bool(general.get("check_update_on_startup", True)))
+            self._auto_silent_upd_cb.setChecked(bool(general.get("auto_silent_update", True)))
 
             # Tab 2: Typography & Motion Workbench
             self._reload_quick_font_combo(str(tp.get("font_family", "") or ""))
@@ -4397,7 +4435,12 @@ QPushButton#WarmFeedbackButton:pressed {
         self._gpu_status_detail.setText(" · ".join(filter(None, (renderer, note if note not in message else "", message))))
 
 
+    def set_community_update_available(self, version: str = "") -> None:
+        self._home_comm_update_btn.setText(f"更新至 v{version}" if version else "检查更新")
+
     def update_community_status(self, status: CommunityPluginStatus) -> None:
+        if not status.installed or self._community_version != status.version:
+            self.set_community_update_available()
         self._community_installed = bool(status.installed)
         self._community_version = status.version
         self._community_busy = False
@@ -4472,7 +4515,34 @@ QPushButton#WarmFeedbackButton:pressed {
         if is_error:
             _set_status_badge(self._settings_comm_badge, "操作提示", "err")
 
+    def _dismiss_update_banner(self) -> None:
+        self._update_banner_dismissed = True
+        self._update_banner_visible = False
+        self._update_banner.hide()
+
+    def set_app_update_banner_state(
+        self, candidate: UpdateCandidate | None, *, staged: bool = False, progress_text: str = ""
+    ) -> None:
+        self._update_banner_visible = candidate is not None and not self._update_banner_dismissed
+        if candidate is not None:
+            text = f"✨ 发现新版本 v{candidate.version}"
+            if staged:
+                text = f"✓ v{candidate.version} 已就绪，退出软件时将自动静默升级，或点击立即升级"
+            elif progress_text:
+                text += f" · {progress_text}"
+            self._update_banner_text.setText(text)
+            self._update_banner_btn.setEnabled(candidate.has_verified_download and not self._update_busy)
+            if not self._update_busy and (staged or progress_text):
+                self._update_status_lbl.setText(text)
+                if staged:
+                    self._install_update_btn.setText(f"立即升级至 v{candidate.version}")
+        if self._update_banner_visible and self._tabs.currentIndex() == 0 and self._settings_filter.text():
+            self._on_filter_text_changed(self._settings_filter.text())
+        else:
+            self._update_banner.setVisible(self._update_banner_visible)
+
     def set_app_update_checking(self) -> None:
+        self._update_banner_btn.setEnabled(False)
         self._update_busy = True
         self._check_update_btn.setEnabled(False)
         self._install_update_btn.setEnabled(False)
@@ -4481,6 +4551,7 @@ QPushButton#WarmFeedbackButton:pressed {
         self._update_status_lbl.setText("正在连接官方更新通道检查新版本…")
 
     def set_app_update_progress(self, received: int, total: int) -> None:
+        self._update_banner_btn.setEnabled(False)
         self._update_busy = True
         self._check_update_btn.setEnabled(False)
         self._install_update_btn.setEnabled(False)
@@ -4505,6 +4576,7 @@ QPushButton#WarmFeedbackButton:pressed {
     ) -> None:
         self._update_busy = False
         self._update_candidate = candidate
+        self._update_banner_btn.setEnabled(candidate is not None and candidate.has_verified_download)
         self._check_update_btn.setEnabled(True)
         self._update_progress.setVisible(False)
 

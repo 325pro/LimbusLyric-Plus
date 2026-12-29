@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# WuxianLyric (无限歌词) v3.0.8 — Zero-Friction 1-Command Linux Installer
+# WuxianLyric (无限歌词) v3.0.9 — Zero-Friction 1-Command Linux Installer
 # Usage (downloads full script over HTTPS without redirects & verifies HTTP 200 before executing):
 #   Single AppImage (auto-selects Wayland/Universal + FUSE2 fallback):
 #     f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"

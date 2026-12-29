@@ -1263,8 +1263,13 @@ class FeedbackDialog(QDialog):
 # ---------------------------------------------------------------------------
 
 
-def should_show_announcement(config: ConfigManager, version: str = APP_VERSION) -> bool:
-    """Return True if this version's release announcement should pop up once."""
+def should_show_announcement(
+    config: ConfigManager, version: str = APP_VERSION, *, announcement: dict[str, Any] | None = None
+) -> bool:
+    """Only explicitly enabled, unread announcements may open automatically."""
+    ann = announcement if announcement is not None else RELEASE_ANNOUNCEMENT
+    if not bool(ann.get("popup_enabled", False)):
+        return False
     if config.get("release_announcement", "suppress", default=False):
         return False
     seen = str(config.get("release_announcement", "last_seen_version", default="") or "").strip()

@@ -16,16 +16,22 @@ import time
 import types
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
+    QBrush,
     QColor,
     QCloseEvent,
     QContextMenuEvent,
     QDesktopServices,
+    QEnterEvent,
     QGuiApplication,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPen,
     QTextBlockFormat,
     QTextCursor,
 )
@@ -208,16 +214,19 @@ class AiDesktopBadge(QWidget):
         self.drag_origin: QPoint | None = None
         self.dragging: bool = False
         self.count: int = 0
+        self._hovered = False
         self._palette: ThemePalette = controller.palette
         self._context_menu: QMenu | None = None
 
+        self.setObjectName("AiDesktopBadge")
         self.setWindowTitle("AI 乐评桌面入口")
+        self.setAutoFillBackground(False)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(6, 4, 6, 6)
         layout.setSpacing(0)
 
         self.label = QLabel(self)
@@ -238,26 +247,79 @@ class AiDesktopBadge(QWidget):
         if palette is None:
             palette = resolve_palette(self.controller.config)
         self._palette = palette
-        bg = _blend_hex(palette.bg_surface, palette.bg_primary, 0.25)
-        fg = palette.text_primary
-        accent = palette.accent
-        self.setStyleSheet("QWidget { background: transparent; border: none; }")
+        self.setStyleSheet("")
+        if self._context_menu is not None and self._context_menu.isVisible():
+            self._context_menu.setStyleSheet(self._context_menu_stylesheet())
         self.label.setStyleSheet(
             "QLabel {"
-            f" color: {fg};"
-            f" background-color: {_rgba(bg, 0.93)};"
-            f" border: 1px solid {accent};"
-            " border-radius: 17px;"
-            " padding: 7px 14px;"
+            f" color: {palette.text_primary};"
+            " background: transparent; border: none; padding: 6px 14px;"
             " font-family: \"Microsoft YaHei UI\", \"PingFang SC\", \"Noto Sans CJK SC\", sans-serif;"
             " font-size: 13px;"
             " font-weight: 700;"
             " }"
         )
         self.adjustSize()
+        self.update()
         if self.isVisible() and not self.dragging:
             area = _screen_area(self.pos())
             self.move(_fit_point(self.x(), self.y(), self.width(), self.height(), area))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        pill_rect = QRectF(self.rect()).adjusted(5.0, 3.5, -5.0, -5.5)
+        if pill_rect.isEmpty():
+            return
+        radius = pill_rect.height() / 2.0
+        pill = QPainterPath()
+        pill.addRoundedRect(pill_rect, radius, radius)
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for spread, offset, alpha in ((2.5, 2.0, 18), (1.25, 1.0, 32)):
+                shadow = pill_rect.adjusted(-spread, -spread, spread, spread)
+                painter.setBrush(QColor(0, 0, 0, alpha))
+                shadow.translate(0.0, offset)
+                painter.drawRoundedRect(shadow, radius + spread, radius + spread)
+
+            palette = self._palette
+            top = QColor(palette.bg_surface)
+            bottom = QColor(palette.bg_primary)
+            border = QColor(palette.accent)
+            if self._hovered:
+                top = top.lighter(120)
+                bottom = bottom.lighter(120)
+                border = border.lighter(112)
+            top.setAlpha(228)
+            bottom.setAlpha(242)
+            border.setAlpha(245 if self._hovered else 205)
+
+            background = QLinearGradient(pill_rect.topLeft(), pill_rect.bottomLeft())
+            background.setColorAt(0.0, top)
+            background.setColorAt(1.0, bottom)
+            painter.fillPath(pill, QBrush(background))
+
+            highlight = QLinearGradient(pill_rect.topLeft(), pill_rect.bottomLeft())
+            highlight.setColorAt(0.0, QColor(255, 255, 255, 22))
+            highlight.setColorAt(0.48, QColor(255, 255, 255, 0))
+            painter.fillPath(pill, QBrush(highlight))
+
+            pen = QPen(border)
+            pen.setWidthF(1.25)
+            painter.strokePath(pill, pen)
+        finally:
+            painter.end()
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def set_count(self, count: int) -> None:
         try:
@@ -326,8 +388,37 @@ class AiDesktopBadge(QWidget):
         event.accept()
 
     # -- Context menu ---------------------------------------------------
+    def _context_menu_stylesheet(self) -> str:
+        palette = self._palette
+        return f"""
+QMenu {{
+    background-color: {palette.bg_surface};
+    color: {palette.text_primary};
+    border: 1px solid {palette.border};
+    border-radius: 0px;
+    padding: 4px;
+}}
+QMenu::item {{
+    background-color: {palette.bg_elevated};
+    color: {palette.text_primary};
+    border-radius: 6px;
+    padding: 7px 16px;
+    margin: 2px;
+}}
+QMenu::item:selected {{
+    background-color: {palette.accent};
+    color: {palette.bg_primary};
+}}
+QMenu::item:disabled {{
+    color: {palette.text_secondary};
+}}
+"""
+
     def _create_context_menu(self) -> QMenu:
         menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        menu.setStyleSheet(self._context_menu_stylesheet())
+        menu.setAutoFillBackground(True)
         open_action = menu.addAction("打开 AI 乐评工作台")
         open_action.triggered.connect(lambda _checked=False: self.controller.open_workbench())
         hide_action = menu.addAction("隐藏桌面悬浮入口")

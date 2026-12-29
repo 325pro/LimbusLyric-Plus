@@ -1,6 +1,9 @@
 package com.limbuslyric.android.community
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.webkit.WebStorage
 import com.limbuslyric.android.feedback.AppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +25,9 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 const val MANIFEST_URL = "https://aiwuxian.cc/app/plugins/community_manifest.json"
@@ -166,6 +171,30 @@ class CommunityPluginManager(private val app: Context) {
     }
     private val mutable = MutableStateFlow(local())
     val state = mutable.asStateFlow()
+    private val autoChecked = AtomicBoolean(false)
+    // Read and modified only on the main thread. Keep paused community windows
+    // protected too (for example while a native music player is in front).
+    private val communityWindows = mutableSetOf<Activity>()
+
+    init {
+        (app.applicationContext as? Application)?.registerActivityLifecycleCallbacks(
+            object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    if (activity is CommunityActivity) communityWindows.add(activity)
+                }
+                override fun onActivityStarted(activity: Activity) {
+                    if (activity is CommunityActivity) communityWindows.add(activity)
+                }
+                override fun onActivityDestroyed(activity: Activity) {
+                    communityWindows.remove(activity)
+                }
+                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) = Unit
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            }
+        )
+    }
 
     private fun local(): CommunityPluginState {
         if (!File(root, "plugin.json").isFile || !File(root, "index.html").isFile) return CommunityPluginState()
@@ -209,6 +238,56 @@ class CommunityPluginManager(private val app: Context) {
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
+    private fun commitStage(stage: File) {
+        if (root.exists()) move(root, backup)
+        try {
+            move(stage, root)
+        } catch (failure: Exception) {
+            if (backup.exists()) move(backup, root)
+            throw failure
+        }
+    }
+
+    fun checkAndAutoUpdateIfInstalled() {
+        val before = state.value
+        if (!before.installed || before.busy || !autoChecked.compareAndSet(false, true)) return
+        scope.launch {
+            // A private stage leaves manual operations and the WebView usable while downloading.
+            val stage = File(root.parentFile, ".community-auto-" + UUID.randomUUID())
+            try {
+                if (state.value != before || local().version != before.version) return@launch
+                if (withContext(Dispatchers.Main.immediate) { communityWindows.isNotEmpty() }) return@launch
+                if (state.value != before) return@launch
+                val release = CommunityPackage.manifest(fetch(MANIFEST_URL, MAX_METADATA).toString(Charsets.UTF_8))
+                if (!CommunityPackage.newer(release.version, before.version) || state.value != before) return@launch
+                CommunityPackage.unpack(fetch(release.url, MAX_PACKAGE), release, stage)
+                val installed = withContext(Dispatchers.Main.immediate) {
+                    // Serialize the final window check and the two directory renames with Activity creation.
+                    if (communityWindows.isNotEmpty() || backup.exists() || !root.isDirectory ||
+                        !mutable.compareAndSet(before, before.copy(busy = true))) return@withContext false
+                    try {
+                        commitStage(stage)
+                        true
+                    } catch (e: Exception) {
+                        mutable.value = before
+                        throw e
+                    }
+                }
+                if (installed) {
+                    try {
+                        backup.deleteRecursively()
+                    } finally {
+                        mutable.value = before.copy(version = release.version, message = "")
+                    }
+                }
+            } catch (_: Exception) {
+                // A failed automatic check must not disturb the installed version.
+            } finally {
+                stage.deleteRecursively()
+            }
+        }
+    }
+
     fun installOrUpdate() = operate("正在检查官网插件…") {
         if (backup.exists() && !root.exists()) move(backup, root)
         val release = CommunityPackage.manifest(fetch(MANIFEST_URL, MAX_METADATA).toString(Charsets.UTF_8))
@@ -219,13 +298,7 @@ class CommunityPluginManager(private val app: Context) {
         check(staging.deleteRecursively() && backup.deleteRecursively())
         try {
             CommunityPackage.unpack(bytes, release, staging)
-            if (root.exists()) move(root, backup)
-            try {
-                move(staging, root)
-            } catch (failure: Exception) {
-                if (backup.exists()) move(backup, root)
-                throw failure
-            }
+            commitStage(staging)
             backup.deleteRecursively()
         } finally {
             staging.deleteRecursively()

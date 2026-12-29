@@ -221,38 +221,15 @@ p,blockquote{white-space:pre-wrap}
 .copy-buffer{position:fixed;top:0;left:-200vw;opacity:0;width:1px;height:1px}
 .list-actions{margin-top:13px;flex-wrap:wrap}
 .list-actions button{padding:8px;flex:1 0 auto;font-size:13px}
-.chain{min-height:35px;border-radius:30px;padding:5px 11px;color:var(--accent);border:1px solid var(--outline);font-size:13px}
-.rank-links{flex-basis:100%;order:1;justify-content:flex-end}
-.track-foot:has(.chain) .track-meta{flex-basis:100%}
-.track-foot .chain{margin-left:auto}
-.track-foot .chain + .listen{margin-left:0}
+.rank-links{margin-left:auto}
+.archive-picker{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--edge);border-radius:15px;background:var(--surface)}
+.archive-picker span{flex:none;font-size:12px;color:var(--accent);font-weight:700}
+.archive-picker select{flex:1;width:0;min-height:42px;font-size:13px;padding:8px;background:var(--bg-base);text-overflow:ellipsis}
+.playlist-state{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:5px}
+.playlist-state span{font-size:11px;border-radius:20px;background:var(--surface-var);color:var(--ember);padding:2px 8px}
+.playlist-state .synced{color:var(--mint)}
 @media(max-width:340px){#tabs button{font-size:12px;letter-spacing:-.03em}.bar{padding-inline:6px}.list-actions button{padding-inline:5px}}
 
-/* The player stays outside #feed, including during pagination and refresh. */
-body.with-player{--dock:164px}
-.with-player main{padding-bottom:calc(110px + var(--dock) + env(safe-area-inset-bottom))}
-.with-player #compose{bottom:calc(var(--dock) + 10px + env(safe-area-inset-bottom))}
-.with-player #toast{bottom:calc(var(--dock) + 16px + env(safe-area-inset-bottom))}
-#player{position:fixed;left:0;right:0;bottom:0;z-index:4;margin:auto;width:min(100%,680px);
-  padding:11px 14px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(115deg,var(--surface-hi),var(--surface) 70%);
-  box-shadow:0 -9px 28px #08071052;border:1px solid var(--edge);border-radius:22px 22px 0 0}
-#player button{padding:3px 6px;min-height:40px;border-radius:999px;font-size:13px;white-space:nowrap}
-#player #playerClose{font-size:22px}
-#nowTitle,#nowDetail,.queue-title,.queue-title small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#nowTitle{font-size:15px}
-#nowDetail{font-size:12px}
-#sourceLabel{max-width:28%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.timeline{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-#seek{flex:1;height:32px;min-height:32px;padding:0;margin:0;accent-color:var(--accent);background:transparent;border:0;touch-action:pan-y}
-.transport{justify-content:space-between;gap:3px}
-#player .transport .skip{font-size:17px;border:0;min-width:36px;background:none}
-#player #playerToggle{width:46px;min-height:44px;font-size:17px}
-#playerMode,#playerQueue{width:clamp(72px,23vw,115px)}
-#playerQueue{overflow:hidden;text-overflow:ellipsis}
-.queue-item{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--edge);padding-bottom:7px}
-.queue-item .queue-title{flex:1;text-align:left;background:transparent;border:0;padding:6px 8px}
-.queue-item .queue-title[aria-current=true]{background:var(--surface-hi);color:var(--accent)}
-@media(max-width:360px){#player{padding-inline:8px}#player .transport button{font-size:12px;padding-inline:3px}#playerMode,#playerQueue{width:68px}}
 </style>
 </head>
 <body>
@@ -268,26 +245,6 @@ body.with-player{--dock:164px}
   <div id="feed" aria-live="polite"></div><div class="row" id="pager"></div>
 </main>
 <button id="compose" class="primary">＋ 发布推歌</button>
-<section id="player" hidden aria-label="热榜歌单播放器">
-  <div class="row">
-    <div id="nowCover"></div>
-    <div class="grow" aria-live="polite"><strong id="nowTitle"></strong><small id="nowDetail"></small></div>
-    <span id="sourceLabel" class="platform"></span>
-    <button class="icon" id="playerClose" aria-label="关闭播放器">×</button>
-  </div>
-  <div class="row timeline">
-    <span id="elapsed">00:00</span>
-    <input id="seek" type="range" aria-label="播放进度" min="0" max="1" step="0.1" value="0" disabled>
-    <span id="duration">00:00</span>
-  </div>
-  <div class="row transport">
-    <button id="playerMode" aria-label="切换播放模式">顺序连播</button>
-    <button id="playerPrev" class="skip" aria-label="上一首">⏮</button>
-    <button id="playerToggle" class="primary" aria-label="播放">▶</button>
-    <button id="playerNext" class="skip" aria-label="下一首">⏭</button>
-    <button id="playerQueue" aria-haspopup="dialog">队列</button>
-  </div>
-</section>
 <div id="overlay" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetName">
   <div class="handle"></div><div class="row sheetTitle"><h2 id="sheetName" class="grow"></h2>
     <button id="close" class="icon" aria-label="关闭">×</button></div>
@@ -329,6 +286,14 @@ const platforms = ['网易云音乐','QQ音乐','酷狗音乐'];
 const tagPresets = ['燃曲','治愈','日语','二次元','纯音乐','深夜','怀旧','欧美'];
 const styles = new Set(['prism','mythic','crimson','violet','mint','rose','gold']);
 const tabs = ['latest','hot','discussion','week','month'];
+const selectedArchive = {week:'',month:''};
+for (const period of Object.keys(selectedArchive)) {
+  try { selectedArchive[period] = sessionStorage.getItem('limbus.archive.' + period) || ''; } catch (_) {}
+}
+function chooseArchive(period,id) {
+  selectedArchive[period] = id;
+  try { sessionStorage.setItem('limbus.archive.' + period,id); } catch (_) {}
+}
 const discussionTags = ['日常聊天','歌单交流','提词器美化','老机点亮','求歌寻曲','功能建议'];
 let discussionSort = 'latest', discussionTag = '';
 const listenSites = new Map([
@@ -1364,7 +1329,6 @@ function listenButton(post, compact = false) {
   btn.type = 'button';
   const songTitle = String(post.song_title || '');
   const artist = String(post.artist || '');
-  const platform = String(post.platform || '');
   let activePlayer = '';
   try {
     if (window.LimbusNative && typeof window.LimbusNative.getActivePlayerName === 'function') {
@@ -1373,363 +1337,60 @@ function listenButton(post, compact = false) {
   } catch (_) {}
   btn.setAttribute('aria-label', (activePlayer ? '在' + activePlayer + '一键收听 ' : '一键收听 ') +
     songTitle + (artist ? ' - ' + artist : ''));
-  btn.onclick = () => {
-    player.pause();
-    try {
-      if (window.LimbusNative && typeof window.LimbusNative.playRecommendedSong === 'function') {
-        window.LimbusNative.playRecommendedSong(songTitle, artist, platform);
-        return;
-      }
-    } catch (_) {}
-    const text = [songTitle, artist].filter(Boolean).join(' ').trim();
-    if (!text) { flash('缺少歌曲信息，暂时无法收听。'); return; }
-    const name = listenSites.has(platform) ? platform : '网易云音乐';
-    openExternal(listenSites.get(name) + encodeURIComponent(text));
-  };
+  btn.addEventListener('click', () => playSong(post));
   return btn;
 }
-// The v1.7.1 WebView permits same-origin API fetches but has no media-src.
-const player = (() => {
-  const modes = ['顺序连播','列表循环','随机播放'];
-  let ctx = null, list = null, index = 0, mode = 0;
-  let source = null, buffer = null, started = 0, offset = 0, timer = 0;
-  let wanted = false, ended = false, dragging = false, generation = 0;
-  let request = null, preload = null, label = '';
-  const failed = new Set();
-  const seek = $('seek');
-  const current = () => list.tracks[index];
-
-  function clock(seconds) {
-    const n = Math.max(0,Math.floor(seconds));
-    return String(Math.floor(n/60)).padStart(2,'0') + ':' + String(n%60).padStart(2,'0');
-  }
-  function position() {
-    return source ? Math.min(buffer.duration,offset + Math.max(0,ctx.currentTime - started)) : offset;
-  }
-  function progress() {
-    const length = buffer ? buffer.duration : 0;
-    seek.disabled = !length;
-    seek.max = String(length || 1);
-    if (!dragging) seek.value = String(position());
-    const at = clock(Number(seek.value));
-    $('elapsed').textContent = at;
-    $('duration').textContent = clock(length);
-    seek.setAttribute('aria-valuetext',at + ' / ' + clock(length));
-  }
-  function updateButton(btn) {
-    const same = list && list.id === btn.dataset.list;
-    const song = btn.dataset.song;
-    const active = same && (!song || String(current().post_id) === song);
-    btn.textContent = active ? (wanted ? '⏸ 暂停' : ended ? '▶ 重播' : '▶ 继续') :
-      song ? '▶ 连播' : '▶ 一键连播歌单';
-  }
-  function render(changed = false) {
-    document.body.classList.toggle('with-player',!!list);
-    $('player').hidden = !list;
-    document.querySelectorAll('button[data-list]').forEach(updateButton);
-    if (!list) return;
-    const track = current();
-    if (changed) {
-      $('nowCover').replaceChildren(coverArt({...track,id:track.post_id},'mini'));
-      $('nowTitle').textContent = track.song_title;
-      $('nowDetail').textContent = [track.artist,track.album].filter(Boolean).join(' · ') || list.title;
-      if ($('playQueueSheet')) paintQueue();
-    }
-    $('sourceLabel').textContent = label || (wanted ? '正在载入' : '已暂停');
-    $('playerQueue').textContent = '队列 ' + (index + 1) + '/' + list.tracks.length;
-    $('playerToggle').textContent = wanted ? 'Ⅱ' : '▶';
-    $('playerToggle').setAttribute('aria-label',wanted ? '暂停' : ended ? '重新播放' : '继续播放');
-    $('playerMode').textContent = modes[mode];
-    $('playerMode').setAttribute('aria-label','切换播放模式，当前' + modes[mode]);
-    progress();
-    if (navigator.mediaSession) {
-      try {
-        navigator.mediaSession.playbackState = source ? 'playing' : 'paused';
-        if (changed && window.MediaMetadata) {
-          const src = coverSource({...track,id:track.post_id});
-          navigator.mediaSession.metadata = new MediaMetadata({
-            title:track.song_title,artist:track.artist || '',album:track.album || list.title,
-            artwork:src ? [{src:new URL(src,location.origin).href}] : []
-          });
-        }
-      } catch (_) {}
-    }
-  }
-  function mediaKeys(enable) {
-    if (!navigator.mediaSession) return;
-    const handlers = {play:resume,pause,previoustrack:previous,nexttrack:next};
-    for (const [key,handler] of Object.entries(handlers)) {
-      try { navigator.mediaSession.setActionHandler(key,enable ? handler : null); } catch (_) {}
-    }
-  }
-
-  // Only keep one decoded track. Prefetch a single compressed successor.
-  function fetchTrack(track) {
-    const control = new AbortController();
-    const timeout = setTimeout(() => control.abort(),25000);
-    const promise = (async () => {
-      const path = '/app/api/community/posts/' + track.post_id + '?audio=1';
-      if (!Number.isSafeInteger(track.post_id) || track.post_id < 1 || track.audio_url !== path) return null;
-      const res = await fetch(track.audio_url,{credentials:'omit',redirect:'error',signal:control.signal});
-      const limit = 12 * 1024 * 1024;
-      if (!res.ok || !/^audio\//i.test(res.headers.get('Content-Type') || '') ||
-          Number(res.headers.get('Content-Length')) > limit) {
-        control.abort();
-        return null;
-      }
-      const bytes = await res.arrayBuffer();
-      if (!bytes.byteLength || bytes.byteLength > limit) return null;
-      const origin = res.headers.get('X-Audio-Source') || '';
-      const sourceNames = new Map([['local','本地音源'],['netease-full','网易云 · 完整'],
-        ['itunes-preview','iTunes · 试听'],['deezer-preview','Deezer · 试听']]);
-      const name = sourceNames.get(origin) || '在线试听';
-      return {bytes,name};
-    })().catch(() => null).finally(() => clearTimeout(timeout));
-    return {track,control,promise};
-  }
-  function cancelPreload() {
-    if (preload) preload.control.abort();
-    preload = null;
-  }
-  function successor() {
-    const count = list.tracks.length;
-    if (mode === 2) {
-      const options = list.tracks.map((_,i) => i).filter(i => i !== index && !failed.has(i));
-      return options.length ? options[Math.floor(Math.random()*options.length)] : failed.has(index) ? -1 : index;
-    }
-    for (let n = 1; n <= count; n++) {
-      if (mode === 0 && index + n >= count) break;
-      const i = (index + n) % count;
-      if (!failed.has(i)) return i;
-    }
-    return -1;
-  }
-  function prepareNext() {
-    if (!source || preload || list.tracks.length < 2) return;
-    const i = successor();
-    if (i >= 0 && i !== index) preload = fetchTrack(list.tracks[i]);
-  }
-  function stopSource() {
-    clearInterval(timer);
-    timer = 0;
-    if (!source) return;
-    const old = source;
-    source = null;
-    old.onended = null;
-    try { old.stop(); } catch (_) {}
-    old.disconnect();
-  }
-  function playBuffer() {
-    stopSource();
-    const active = ctx.createBufferSource();
-    active.buffer = buffer;
-    active.connect(ctx.destination);
-    active.onended = () => {
-      if (source !== active || !wanted) return;
-      active.disconnect();
-      source = null;
-      clearInterval(timer);
-      offset = buffer.duration;
-      failed.clear();
-      const i = preload ? list.tracks.indexOf(preload.track) : successor();
-      if (i < 0) {
-        wanted = false;
-        ended = true;
-        render();
-      } else playAt(list,i);
-    };
-    started = ctx.currentTime;
-    source = active;
-    active.start(0,offset);
-    timer = setInterval(progress,250);
-    render();
-    prepareNext();
-  }
-
-  // Creating/resuming here, before the first await, preserves the click gesture.
-  function unlock() {
-    const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context) throw Error('当前系统 WebView 不支持连播，请使用一键收听。');
-    if (!ctx || ctx.state === 'closed') ctx = new Context();
-    return ctx.state === 'running' ? Promise.resolve() : ctx.resume();
-  }
-  async function playAt(playlist,i,skipping = false) {
-    if (!playlist?.tracks?.[i]) return;
-    const ticket = ++generation;
-    if (!skipping) failed.clear();
-    if (request) request.control.abort();
-    request = null;
-    stopSource();
-    if (!list) mediaKeys(true);
-    list = playlist;
-    index = i;
-    offset = 0;
-    buffer = null;
-    dragging = ended = false;
-    wanted = true;
-    label = '';
-    if (preload && preload.track !== current()) cancelPreload();
-    render(true);
-    try {
-      await unlock();
-    } catch (error) {
-      if (generation !== ticket) return;
-      wanted = false;
-      render();
-      flash(error.message || '请点击播放键启用声音。');
+function playSong(post) {
+  const native = window.LimbusNative;
+  const title = String(post.song_title || '');
+  const artist = String(post.artist || '');
+  const platform = String(post.platform || '');
+  try {
+    if (typeof native?.playRecommendedSongWithIds === 'function') {
+      native.playRecommendedSongWithIds(title, artist, platform,
+        String(post.netease_song_id || ''), String(post.qq_songmid || ''));
       return;
     }
-    if (generation !== ticket) return;
-    request = preload || fetchTrack(current());
-    preload = null;
-    try {
-      const data = await request.promise;
-      if (generation !== ticket) return;
-      request = null;
-      if (!data) throw Error();
-      const decoded = await ctx.decodeAudioData(data.bytes);
-      if (generation !== ticket) return;
-      if (!decoded || !decoded.duration) throw Error();
-      buffer = decoded;
-      label = data.name;
-      playBuffer();
-      failed.clear();
-    } catch (_) {
-      if (generation !== ticket) return;
-      stopSource();
-      buffer = null;
-      failed.add(index);
-      const nextIndex = successor();
-      if (nextIndex < 0) {
-        wanted = false;
-        label = '暂无音源';
-        render();
-        flash(failed.size === list.tracks.length ? '整张歌单暂无在线音源，可用一键收听打开本机播放器。' :
-          '《' + current().song_title + '》暂无音源，已到歌单末尾。');
-        return;
-      }
-      flash('已跳过暂无音源的《' + current().song_title + '》，可点一键收听。');
-      playAt(list,nextIndex,true);
+  } catch (_) {}
+  try {
+    if (typeof native?.playRecommendedSong === 'function') {
+      native.playRecommendedSong(title, artist, platform);
+      return;
     }
-  }
-  function pause() {
-    if (!list || !wanted) return;
-    generation++;
-    wanted = false;
-    offset = position();
-    stopSource();
-    if (request) request.control.abort();
-    request = null;
-    cancelPreload();
-    render();
-  }
-  async function resume() {
-    if (!list || wanted) return;
-    if (ended || !buffer) return playAt(list,ended ? 0 : index);
-    const ticket = ++generation;
-    wanted = true;
-    try {
-      await unlock();
-      if (generation === ticket) playBuffer();
-    } catch (_) {
-      if (generation !== ticket) return;
-      pause();
-      flash('暂时无法恢复声音，请重试。');
-    }
-  }
-  function toggle() { if (wanted) pause(); else resume(); }
-  function previous() {
-    if (list) playAt(list,(index + list.tracks.length - 1) % list.tracks.length);
-  }
-  function next() {
-    if (!list) return;
-    const i = preload ? list.tracks.indexOf(preload.track) : successor();
-    playAt(list,i < 0 ? 0 : i);
-  }
-  seek.oninput = () => { dragging = true; progress(); };
-  seek.onchange = () => {
-    dragging = false;
-    if (!buffer) return;
-    ended = false;
-    offset = Math.max(0,Math.min(buffer.duration - 0.001,Number(seek.value)));
-    if (source) playBuffer();
-    else render();
-  };
-  seek.onpointercancel = () => { dragging = false; progress(); };
-  $('playerToggle').onclick = toggle;
-  $('playerPrev').onclick = previous;
-  $('playerNext').onclick = next;
-  $('playerMode').onclick = () => {
-    mode = (mode + 1) % modes.length;
-    cancelPreload();
-    prepareNext();
-    render();
-  };
-  function paintQueue() {
-    const queue = $('playQueueSheet');
-    const rows = list.tracks.map((track,i) => {
-      const title = action((i === index ? '♫ ' : (i+1) + '. ') + track.song_title,
-        () => playAt(list,i),'queue-title');
-      title.append(node('small','',track.artist || track.platform));
-      if (i === index) title.setAttribute('aria-current','true');
-      return group('queue-item',title,listenButton(track,true));
-    });
-    queue.replaceChildren(node('small','',list.title),...rows);
-  }
-  $('playerQueue').onclick = () => {
-    const queue = showSheet('播放队列');
-    queue.id = 'playQueueSheet';
-    paintQueue();
-    queue.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
-  };
-  function close() {
-    generation++;
-    wanted = false;
-    stopSource();
-    if (request) request.control.abort();
-    cancelPreload();
-    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
-    ctx = list = buffer = request = null;
-    failed.clear();
-    mediaKeys(false);
-    if (navigator.mediaSession) {
-      try {
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = 'none';
-      } catch (_) {}
-    }
-    $('nowCover').replaceChildren();
-    render();
-  }
-  $('playerClose').onclick = close;
-  window.addEventListener('pagehide',close);
-  return {pause,updateButton,
-    activate(playlist,post) {
-      if (list && playlist.id === list.id && (!post || current().post_id === post.id)) return toggle();
-      if (!post) return playAt(playlist,0);
-      const match = playlist.tracks.findIndex(t => t.post_id === post.id);
-      if (match >= 0) return playAt(playlist,match);
-      // An honors representative can be outside the top 20 or deduplicated.
-      const extra = {...post,post_id:post.id,audio_url:'/app/api/community/posts/' + post.id + '?audio=1'};
-      const rest = playlist.tracks.filter(t => t.song_title !== post.song_title || t.artist !== post.artist);
-      return playAt({...playlist,tracks:[extra,...rest]},0);
-    }
-  };
-})();
-
-function chainButton(playlist,post) {
-  const button = node('button',post ? 'chain' : 'primary');
-  button.type = 'button';
-  button.dataset.list = playlist.id;
-  if (post) {
-    button.dataset.song = String(post.id);
-    button.title = '从《' + post.song_title + '》开始连播';
-  }
-  button.disabled = !post && !playlist.tracks.length;
-  button.onclick = () => player.activate(playlist,post);
-  player.updateButton(button);
-  return button;
+  } catch (_) {}
+  const text = [title, artist].filter(Boolean).join(' ').trim();
+  if (!text) return flash('缺少歌曲信息，暂时无法收听。');
+  const name = listenSites.has(platform) ? platform : '网易云音乐';
+  openExternal(listenSites.get(name) + encodeURIComponent(text));
 }
+function withTrackIds(post, playlist) {
+  const tracks = playlist?.tracks || [];
+  const track = tracks.find(t => t.post_id === post.id) ||
+    tracks.find(t => t.song_title === post.song_title && t.artist === post.artist);
+  return track ? {...post, netease_song_id:post.netease_song_id || track.netease_song_id,
+    qq_songmid:post.qq_songmid || track.qq_songmid} : post;
+}
+async function launchPlaylist(playlist) {
+  const tracks = playlist.tracks.slice(0,20).map(t => ({
+    song_title:String(t.song_title || ''), artist:String(t.artist || ''), platform:String(t.platform || ''),
+    netease_song_id:String(t.netease_song_id || ''), qq_songmid:String(t.qq_songmid || '')
+  }));
+  if (!tracks.length) return;
+  try {
+    if (typeof window.LimbusNative?.playPlaylist === 'function') {
+      window.LimbusNative.playPlaylist(JSON.stringify({
+        title:playlist.title, period:playlist.period, netease_playlist_id:String(playlist.netease_playlist_id || ''),
+        start_index:0, tracks
+      }));
+      return;
+    }
+  } catch (_) {}
+  const copied = await copyPlaylist(playlist);
+  playSong(tracks[0]);
+  flash((copied ? '已复制歌单并打开首曲。' : '已打开首曲，请长按复制歌单。') +
+    (playlist.netease_playlist_id ? '升级无限歌词 App 可直达网易云整单。' : '可在播放器中用文字导入。'));
+}
+
 async function copyPlaylist(playlist) {
   const text = playlist.tracks.map(t => (t.song_title + ' - ' + t.artist).replace(/[\r\n]+/g,' ')).join('\n');
   try {
@@ -1758,10 +1419,11 @@ async function copyPlaylist(playlist) {
       box.append(manual);
       manual.focus();
       manual.select();
-      return;
+      return false;
     }
   }
   flash('已复制歌单，可粘贴到网易云或 QQ 音乐的文字导入。');
+  return true;
 }
 function playlistCard(playlist) {
   const mosaic = group('mosaic');
@@ -1771,11 +1433,16 @@ function playlistCard(playlist) {
     const match = /\/cover\/([1-9]\d*)\?v=/.exec(src);
     mosaic.append(coverArt({id:match ? match[1] : 0,cover_url:src}));
   }
-  const info = group('grow',node('small','','🎧 顺序连播 · 自动切歌'),node('h2','',playlist.title),
+  const state = group('playlist-state',node('span','',playlist.frozen ? '已归档' : '本期进行中'));
+  if (/^[0-9]{1,20}$/.test(playlist.netease_playlist_id || '')) {
+    state.append(node('span','synced','已同步网易云歌单'));
+  }
+  const info = group('grow',state,node('h2','',playlist.title),
     node('div','muted',playlist.track_count + ' 首歌 · 累计 ' + playlist.total_likes + ' 赞'));
+  const play = action('▶ 一键连播歌单',() => launchPlaylist(playlist),'primary');
   const copy = action('📋 复制歌单',() => copyPlaylist(playlist));
-  copy.disabled = !playlist.tracks.length;
-  return group('card playlist',group('row',mosaic,info),group('row list-actions',chainButton(playlist),copy));
+  play.disabled = copy.disabled = !playlist.tracks.length;
+  return group('card playlist',group('row',mosaic,info),group('row list-actions',play,copy));
 }
 
 function discussionBody(card,post) {
@@ -1854,14 +1521,35 @@ function songBody(card,post,playlist) {
     meta.append(node('span','hashtag ' + tagTone(tag),'#' + tag));
   }
   const foot = group('track-foot',meta);
-  if (playlist) foot.append(chainButton(playlist,post));
-  foot.append(listenButton(post));
+  foot.append(listenButton(withTrackIds(post,playlist)));
   card.append(group('track',group('track-main',coverArt(post),body),foot));
   if (post.lyric_quote) card.append(node('blockquote','quote','“ ' + post.lyric_quote + ' ”'));
   card.append(node('p','reason',post.comment));
 }
+function archivePicker(data) {
+  const period = tabs[tab];
+  const label = node('label','archive-picker');
+  const select = node('select');
+  label.append(node('span','',period === 'week' ? '周榜期次' : '月榜期次'),select);
+  const selected = data.selected_archive || data.playlist?.archive_id || selectedArchive[period];
+  for (const entry of data.archives) {
+    const current = entry.is_current ?? !entry.frozen;
+    const option = node('option','',entry.label + (current ? ' · 本期进行中' : ' · 已归档') +
+      (entry.netease_playlist_id ? ' · 网易云已同步' : ''));
+    option.value = current ? '' : entry.id;
+    option.selected = selected ? entry.id === selected : current;
+    select.append(option);
+  }
+  chooseArchive(period,select.value);
+  select.addEventListener('change',() => {
+    chooseArchive(period,select.value);
+    page = 1;
+    load();
+  });
+  return label;
+}
 function rankings(data) {
-  const period = tabs[tab] === 'week' ? '本周' : '本月';
+  const period = data.playlist?.frozen ? '该期' : tabs[tab] === 'week' ? '本周' : '本月';
   const top = group('card',node('h2','',period + '推荐者荣耀榜 · Top 10'));
   const last = group('card',node('h3','','上期获奖头衔'));
   for (const item of data.top_recommenders) {
@@ -1873,8 +1561,7 @@ function rankings(data) {
     body.append(node('div','muted rank-song','最佳推荐 · ' + [song.song_title,song.artist].filter(Boolean).join(' / ')));
     row.append(body);
     const links = group('row rank-links');
-    if (data.playlist) links.append(chainButton(data.playlist,song));
-    links.append(listenButton(song,true));
+    links.append(listenButton(withTrackIds(song,data.playlist),true));
     row.append(links);
     row.append(node('strong','rank-likes','♥ ' + item.like_count));
     top.append(row);
@@ -1887,6 +1574,7 @@ function rankings(data) {
   last.append(node('small','','北京时间每周一、每月 1 日 00:00 结算，前三名获得专属头衔。'));
   const sections = [top,last,node('h3','',period + '最受欢迎推歌 · Top 20')];
   if (data.playlist) sections.unshift(playlistCard(data.playlist));
+  if (data.archives?.length) sections.unshift(archivePicker(data));
   return sections;
 }
 function chooseTopicTag(tag) {
@@ -1927,7 +1615,8 @@ async function load(scroll = true) {
   const ranked = tab >= 3;
   const discussion = tabs[tab] === 'discussion';
   const params = discussion ? {post_type:'discussion',tab:discussionSort,tag:discussionTag} : {tab:tabs[tab]};
-  const path = ranked ? '/leaderboard?period=' + tabs[tab] :
+  const archive = selectedArchive[tabs[tab]];
+  const path = ranked ? '/leaderboard?period=' + tabs[tab] + (archive ? '&archive=' + encodeURIComponent(archive) : '') :
     '/posts?' + new URLSearchParams({...params,page,limit:20,q:query});
   if (scroll) {
     window.scrollTo(0,0);
@@ -1952,7 +1641,9 @@ async function load(scroll = true) {
     $('pager').replaceChildren(pager(page,data.has_more,n => {page=n;load();}));
   } catch (error) {
     if (id !== revision) return;
-    feed.replaceChildren(group('card stack',node('p','',error.message),action('重新加载',() => load())));
+    const retry = group('card stack',node('p','',error.message),action('重新加载',() => load()));
+    if (ranked && archive) retry.append(action('返回本期',() => { chooseArchive(tabs[tab],''); load(); }));
+    feed.replaceChildren(retry);
   }
 }
 function selectTab(index) {

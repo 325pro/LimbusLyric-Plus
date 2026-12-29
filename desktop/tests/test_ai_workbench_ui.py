@@ -170,6 +170,12 @@ class TestAiDesktopBadge:
 
             # Right-click menu actions and hide toggle.
             menu = badge._create_context_menu()
+            menu_style = menu.styleSheet()
+            assert (
+                "QWidget" not in badge.styleSheet()
+                and controller.palette.bg_surface in menu_style
+                and controller.palette.text_primary in menu_style
+            )
             assert [a.text() for a in menu.actions()] == [
                 "打开 AI 乐评工作台",
                 "隐藏桌面悬浮入口",

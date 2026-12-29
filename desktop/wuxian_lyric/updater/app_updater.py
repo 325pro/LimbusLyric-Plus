@@ -29,7 +29,8 @@ from ..version import (
     APP_VERSION,
     OFFICIAL_SITE_URL,
     is_newer_version,
-    update_manifest_url,
+    parse_version_key,
+    update_manifest_urls,
 )
 
 MAX_MANIFEST_BYTES = 256 * 1024  # 256 KiB
@@ -421,11 +422,17 @@ class AppUpdater:
         self,
         *,
         manifest_url: str | None = None,
+        manifest_urls: tuple[str, ...] | None = None,
         updates_dir: Path | None = None,
         current_version: str = APP_VERSION,
         allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_UPDATE_HOSTS,
     ) -> None:
-        self.manifest_url: str = manifest_url or update_manifest_url()
+        self.manifest_urls = (manifest_url,) if manifest_url is not None else (
+            update_manifest_urls() if manifest_urls is None else tuple(manifest_urls)
+        )
+        if not self.manifest_urls:
+            raise UpdateError("未配置更新通道")
+        self.manifest_url = self.manifest_urls[0]
         self.updates_dir: Path = Path(updates_dir) if updates_dir is not None else (get_data_dir() / "updates")
         self.current_version: str = current_version
         self.allowed_hosts: frozenset[str] = allowed_hosts
@@ -476,10 +483,10 @@ class AppUpdater:
     # ------------------------------------------------------------------
     # Manifest check
     # ------------------------------------------------------------------
-    def fetch_manifest_json(self) -> dict[str, Any]:
-        """Fetch raw platform manifest (``linux_version.json`` or ``pc_version.json``)."""
+    def fetch_manifest_json(self, manifest_url: str | None = None) -> dict[str, Any]:
+        """Fetch one channel without changing the shared updater's default URL."""
         resp = self._request_verified_get(
-            self.manifest_url,
+            self.manifest_url if manifest_url is None else manifest_url,
             timeout=(5.0, 15.0),
             error_prefix="检查更新失败，无法连接服务器",
         )
@@ -571,9 +578,24 @@ class AppUpdater:
         )
 
     def check_for_updates(self) -> UpdateCandidate | None:
-        """Fetch platform update manifest and return an ``UpdateCandidate`` if newer."""
-        payload = self.fetch_manifest_json()
-        candidate = self.parse_candidate(payload)
+        """A reachable channel with no newer release still counts as a successful check."""
+        candidate = None
+        errors = []
+        for url in self.manifest_urls:
+            try:
+                payload = self.fetch_manifest_json(url) if len(self.manifest_urls) > 1 else self.fetch_manifest_json()
+                version = str(payload.get("version") or payload.get("tag_name") or "")
+                if parse_version_key(version)[:3] == (0, 0, 0):
+                    raise UpdateError("更新清单缺少有效版本号")
+                found = self.parse_candidate(payload)
+                if found is not None and (candidate is None or
+                                          parse_version_key(found.version) > parse_version_key(candidate.version)):
+                    candidate = found
+            except Exception as exc:
+                errors.append(str(exc))
+                self._log.warning("Update channel failed: %s (%s)", url, exc)
+        if len(errors) == len(self.manifest_urls):
+            raise UpdateError("；".join(errors) or "所有更新通道均不可用")
         if candidate is not None:
             self._log.info("Update available: v%s (current v%s)", candidate.version, self.current_version)
         return candidate
@@ -681,12 +703,20 @@ class AppUpdater:
     # ------------------------------------------------------------------
     # Platform-specific apply & relaunch
     # ------------------------------------------------------------------
+    def can_silent_install(self, install_dir: str | None = None) -> bool:
+        if sys.platform == "win32":
+            return bool(_detect_writable_windows_install_dir(install_dir))
+        if sys.platform.startswith("linux"):
+            return not _is_linux_system_package_install() and bool(os.environ.get("APPIMAGE", "").strip())
+        return False
+
     def apply_update(
         self,
         downloaded_path: Path,
         candidate: UpdateCandidate | None = None,
         *,
         install_dir: str | None = None,
+        launch_after: bool = True,
         open_url_cb: Callable[[str], bool] | None = None,
     ) -> tuple[bool, str]:
         """Apply a verified update artifact on Linux (AppImage atomic replace) or Windows."""
@@ -698,9 +728,12 @@ class AppUpdater:
                 raise UpdateError("安装前二次 SHA-256 校验失败，已终止更新")
 
         if sys.platform.startswith("linux"):
-            return self._apply_linux_update(artifact, candidate, open_url_cb=open_url_cb)
+            return self._apply_linux_update(artifact, candidate, open_url_cb=open_url_cb, launch_after=launch_after)
         if sys.platform == "win32":
-            return self._apply_windows_update(artifact, install_dir=install_dir)
+            return self._apply_windows_update(artifact, install_dir=install_dir, launch_after=launch_after)
+
+        if not launch_after:
+            return False, "当前平台不支持退出时静默升级"
 
         _open_containing_folder(artifact)
         return True, f"更新文件已保存至：{artifact}"
@@ -710,11 +743,14 @@ class AppUpdater:
         artifact: Path,
         candidate: UpdateCandidate | None,
         *,
+        launch_after: bool = True,
         open_url_cb: Callable[[str], bool] | None = None,
     ) -> tuple[bool, str]:
         # P0-01: Check system package install (/opt/wuxian-lyric) BEFORE reading APPIMAGE!
         # Never allow an inherited APPIMAGE env var to trigger in-place replacement of an unrelated binary.
         if _is_linux_system_package_install():
+            if not launch_after:
+                return False, "系统安装包需要手动升级"
             if artifact.suffix.lower() == ".appimage":
                 try:
                     os.chmod(artifact, 0o755)
@@ -737,7 +773,11 @@ class AppUpdater:
         if appimage_env:
             target = Path(appimage_env)
             if target.exists() and not target.is_dir():
-                return self._atomic_replace_appimage(artifact, target, expected_sha256=expected_sha)
+                return self._atomic_replace_appimage(
+                    artifact, target, expected_sha256=expected_sha, launch_after=launch_after
+                )
+        if not launch_after:
+            return False, "未找到可静默替换的 AppImage"
 
         # Not running inside an AppImage: mark executable if AppImage and reveal folder / release page.
         if artifact.suffix.lower() == ".appimage":
@@ -759,6 +799,7 @@ class AppUpdater:
         running_appimage: Path,
         *,
         expected_sha256: str = "",
+        launch_after: bool = True,
     ) -> tuple[bool, str]:
         """Stage via exclusive random temp file, re-verify SHA-256, backup to ``.prev.<ts>``,
         atomically swap, wait for old PID exit before launching new process, and rollback on failure.
@@ -817,6 +858,9 @@ class AppUpdater:
             if isinstance(exc, UpdateError):
                 raise
             raise UpdateError(f"原地替换 AppImage 失败（请检查写入权限）：{exc}") from exc
+
+        if not launch_after:
+            return True, "AppImage 已原位升级，下次启动时生效。"
 
         relaunch_env = _clean_appimage_relaunch_env()
         old_pid = os.getpid()
@@ -923,6 +967,7 @@ class AppUpdater:
         installer_path: Path,
         *,
         install_dir: str | None = None,
+        launch_after: bool = True,
     ) -> tuple[bool, str]:
         if installer_path.suffix.lower() != ".exe":
             raise UpdateError("Windows 自动更新仅支持 .exe 官方安装程序")
@@ -934,10 +979,14 @@ class AppUpdater:
                 "/SILENT",
                 "/SUPPRESSMSGBOXES",
                 "/NORESTART",
+                "/CLOSEAPPLICATIONS",
                 f"/DIR={target_dir}",
-                "/LIMBUSAUTOUPDATE=1",
+                f"/LIMBUSAUTOUPDATE={'1' if launch_after else '0'}",
             ]
-            msg = "已启动静默覆盖更新，将在当前目录完成安装并自动重启无限歌词…"
+            msg = "已启动静默覆盖更新，安装后将自动重启无限歌词…" if launch_after else "已启动退出时静默升级。"
+        elif not launch_after:
+            # Permissions may have changed since can_silent_install(). Never open a wizard on exit.
+            return False, "安装目录不可写，已跳过退出时升级。"
         else:
             cmd = [str(installer_path)]
             if install_dir:

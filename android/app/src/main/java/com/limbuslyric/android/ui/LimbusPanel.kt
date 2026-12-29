@@ -119,6 +119,7 @@ fun LimbusPanel(app: LimbusApp, access: Access, grant: (Grant) -> Unit, toggle: 
             )
         }
         val shouldShowAutoAnnouncement = update.currentVersion.isNotBlank() &&
+            shouldAutoShowReleaseAnnouncement(update.currentVersion) &&
             !announcementPrefs.suppressAnnouncements &&
             announcementPrefs.lastSeenVersion != update.currentVersion
         if (!update.needsInstallPermission && (manualAnnouncementOpen || shouldShowAutoAnnouncement)) {

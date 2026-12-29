@@ -75,7 +75,7 @@ from .ui import (
     should_show_linux_welcome,
 )
 from .updater import AppUpdater, UpdateCandidate, UpdateError
-from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION
+from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION, is_newer_version
 
 _COVER_CACHE_CAPACITY = 24
 _MAX_LOCAL_COVER_BYTES = 4 * 1024 * 1024
@@ -535,13 +535,22 @@ class WuxianApplication(QObject):
             parent=self,
         )
 
-        # Optional Community Plugin manager (ZERO network calls on startup!)
+        # Initialization is local. Only installed plugins get a delayed update check.
+        self._community_auto_checked = False
+        self._pending_plugin_stage: Any = None
         self.community_manager = CommunityPluginManager(host_version=APP_VERSION)
         self._wire_community_callbacks()
 
         # App updater
         self.app_updater = AppUpdater(current_version=APP_VERSION)
         self._latest_update_candidate: UpdateCandidate | None = None
+        self._staged_app_update: tuple[Path, UpdateCandidate] | None = None
+        self._auto_staging_version: str = ""
+        self._applied_update_on_exit: bool = False
+        self._update_check_busy = False
+        self._update_install_busy = False
+        self._install_after_staging = False
+        self._auto_silent_enabled = self._silent_updates_enabled()
 
         # Runtime playback/lyric/cover state
         self._current_snapshot: PlaybackSnapshot | None = None
@@ -698,11 +707,12 @@ class WuxianApplication(QObject):
         if self._show_startup_dialogs and not self._is_offscreen_platform():
             QTimer.singleShot(380, self._maybe_show_startup_dialogs)
 
-        # Optional startup app update check (strictly AppUpdater, NEVER community server!)
+        # Neither background check needs a visible main window or startup dialogs.
+        if not self.demo_mode and not self._is_offscreen_platform() and self.community_manager.is_installed():
+            QTimer.singleShot(5500, self._check_installed_community_update)
         if (
             not self.demo_mode
             and not self._is_offscreen_platform()
-            and self._show_startup_dialogs
             and bool(self.config.get("general", "check_update_on_startup", default=True))
         ):
             QTimer.singleShot(4200, lambda: self.check_app_updates(silent_if_latest=True))
@@ -733,6 +743,14 @@ class WuxianApplication(QObject):
             pass
 
         try:
+            with self._state_lock:
+                pending, self._pending_plugin_stage = self._pending_plugin_stage, None
+            if pending is not None:
+                pending.cleanup()
+        except Exception:
+            pass
+
+        try:
             self.community_manager.unload()
         except Exception:
             pass
@@ -757,6 +775,28 @@ class WuxianApplication(QObject):
             self.platform.close()
         except Exception:
             pass
+
+        self._apply_staged_on_exit()
+
+    def _apply_staged_on_exit(self) -> None:
+        if self._applied_update_on_exit or self._update_install_busy or self._staged_app_update is None:
+            return
+        try:
+            if not self._silent_updates_enabled() or not self.app_updater.can_silent_install():
+                return
+            artifact, candidate = self._staged_app_update
+            self._applied_update_on_exit = True
+
+            def _apply() -> None:
+                try:
+                    self.app_updater.apply_update(artifact, candidate, launch_after=False)
+                except Exception as exc:
+                    self.logger.warning("Skipped exit update: %s", exc)
+
+            # Do not block Qt teardown or let Python terminate mid-replacement.
+            threading.Thread(target=_apply, name="Wuxian-ExitUpdate", daemon=False).start()
+        except Exception as exc:
+            self.logger.warning("Could not schedule exit update: %s", exc)
 
     @property
     def updater(self) -> AppUpdater:
@@ -1969,10 +2009,13 @@ class WuxianApplication(QObject):
             self._community_install_busy = False
             self.main_window.update_community_status(self.community_manager.status())
             self.main_window.set_community_message(str(payload.get("error") or "操作失败"), is_error=True)
+        elif event_type == "community_auto_update":
+            self._finish_community_auto_update(payload["manifest"])
         elif event_type == "community_update_checked":
             self.main_window.update_community_status(self.community_manager.status())
             manifest = payload.get("manifest")
             if manifest is None:
+                self.main_window.set_community_update_available()
                 self.main_window.set_community_message("✓ 巴士乐友广场插件已是最新版本。")
             else:
                 ret = QMessageBox.question(
@@ -1990,18 +2033,48 @@ class WuxianApplication(QObject):
                 int(payload.get("total") or 0),
             )
         elif event_type == "app_update_checked":
+            self._update_check_busy = False
             candidate = payload.get("candidate")
             error = str(payload.get("error") or "")
-            silent = bool(payload.get("silent_if_latest", False))
-            self._latest_update_candidate = candidate
-            if silent and candidate is None and not error:
+            if error:
+                self.main_window.set_app_update_result(self._latest_update_candidate, error=error)
                 return
-            self.main_window.set_app_update_result(candidate, error=error)
+            if candidate != self._latest_update_candidate:
+                self._staged_app_update = None
+            self._latest_update_candidate = candidate
+            if candidate is not None or not payload.get("silent_if_latest"):
+                self.main_window.set_app_update_result(candidate)
+            self._refresh_update_banner()
+            self._stage_app_update_if_enabled()
+        elif event_type == "app_update_staged":
+            candidate = payload["candidate"]
+            if self._auto_staging_version != candidate.version:
+                return
+            self._auto_staging_version = ""
+            install_now, self._install_after_staging = self._install_after_staging, False
+            if self._closed or candidate != self._latest_update_candidate:
+                return
+            artifact = payload.get("artifact")
+            if artifact is not None:
+                self._staged_app_update = (Path(artifact), candidate)
+            if install_now and artifact is not None:
+                self.download_and_apply_app_update()
+            else:
+                self.main_window.set_app_update_result(candidate)
+                self._refresh_update_banner()
         elif event_type == "app_update_applied":
             ok = bool(payload.get("ok"))
             msg = str(payload.get("message") or "")
             should_exit = bool(payload.get("should_exit"))
-            self.main_window.set_app_update_result(None, info_message=msg if ok else "", error="" if ok else msg)
+            self._update_install_busy = False
+            self._staged_app_update = None
+            if ok:
+                self._latest_update_candidate = None
+                self._applied_update_on_exit = should_exit
+            self.main_window.set_app_update_result(
+                self._latest_update_candidate, info_message=msg if ok else "", error="" if ok else msg
+            )
+            self.main_window.set_app_update_banner_state(self._latest_update_candidate)
             if ok and should_exit:
                 # Never block relaunch shutdown with a modal QMessageBox (P1-R1):
                 # display a non-blocking status notification and exit promptly.
@@ -2020,7 +2093,7 @@ class WuxianApplication(QObject):
                     pass
                 QTimer.singleShot(120, self.quit)
             elif ok and msg:
-                QMessageBox.information(self.main_window, "版本更新", msg)
+                self.main_window.statusBar().showMessage(msg, 6000)
 
     @property
     def manual_output_paused(self) -> bool:
@@ -2450,6 +2523,12 @@ class WuxianApplication(QObject):
         self.on_settings_changed(changed_mode=mode)
 
     def _on_main_window_settings_changed(self) -> None:
+        enabled = self._silent_updates_enabled()
+        if self._auto_silent_enabled != enabled:
+            self._auto_silent_enabled = enabled
+            self._refresh_update_banner()
+            if enabled:
+                self._stage_app_update_if_enabled()
         changed_mode = getattr(self.main_window, "last_changed_mode", None)
         if (
             self._consumed_mode_settings_signal is not None
@@ -2929,8 +3008,66 @@ class WuxianApplication(QObject):
             QMessageBox.warning(self.main_window, "同步失败", f"同步 SPlayer 插件失败：{exc}")
 
     # ------------------------------------------------------------------
-    # Community Plugin Actions (Explicit User Action Only!)
+    # Community plugin updates (automatic checks only for an existing installation)
     # ------------------------------------------------------------------
+
+    def _check_installed_community_update(self) -> None:
+        manager = self.community_manager
+        if self._closed or self._community_auto_checked or self._community_install_busy or not manager.is_installed():
+            return
+        self._community_auto_checked = True
+
+        def _worker() -> None:
+            if self._closed or not manager.is_installed():
+                return
+            try:
+                manifest = manager.check_update()
+            except Exception as exc:
+                self.logger.warning("Community background check skipped: %s", exc)
+                return
+            if manifest is None or self._closed or not manager.is_installed():
+                return
+            staged = None
+            if self._silent_updates_enabled() and not self._community_install_busy:
+                try:
+                    staged = manager.stage_download_and_verify(manifest)
+                except Exception as exc:
+                    self.logger.warning("Community background staging skipped: %s", exc)
+            with self._state_lock:
+                if not self._closed:
+                    self._pending_plugin_stage = staged
+                    self._ui_queue.put(("community_auto_update", {"manifest": manifest}))
+                    return
+            if staged is not None:
+                staged.cleanup()
+
+        threading.Thread(target=_worker, name="Wuxian-Community-AutoUpdate", daemon=True).start()
+
+    def _finish_community_auto_update(self, manifest: Any) -> None:
+        # Only the GUI thread may inspect the live window or unload Qt plugin code.
+        with self._state_lock:
+            staged, self._pending_plugin_stage = self._pending_plugin_stage, None
+        manager = self.community_manager
+        try:
+            if self._closed or self._community_install_busy or not manager.is_installed():
+                return
+            if not is_newer_version(manifest.version, manager.installed_version()):
+                return
+            self.main_window.set_community_update_available(manifest.version)
+            window = getattr(getattr(manager, "_module", None), "_window", None)
+            if staged is None or not self._silent_updates_enabled() or (
+                window is not None and not getattr(window, "closed", False)
+            ):
+                return
+            ready, staged = staged, None  # commit cleans its stage on both success and rollback
+            status = manager.commit_staged_install(ready)
+            self.main_window.update_community_status(status or manager.status())
+            self.main_window.statusBar().showMessage(f"乐友广场插件已静默更新至 v{manifest.version}", 5000)
+        except Exception as exc:
+            self.logger.warning("Community hot update skipped: %s", exc)
+        finally:
+            if staged is not None:
+                staged.cleanup()
 
     def open_community_plaza(self) -> None:
         try:
@@ -3033,12 +3170,17 @@ class WuxianApplication(QObject):
         self.main_window.set_community_message(error_msg or "操作失败", is_error=True)
 
     def check_community_plugin_update(self) -> None:
+        if self._closed or not self.community_manager.is_installed():
+            return
         self.main_window.set_community_busy("正在检查社区插件更新…")
 
         def _worker() -> None:
             try:
+                if not self.community_manager.is_installed():
+                    return
                 manifest = self.community_manager.check_update()
-                self._ui_queue.put(("community_update_checked", {"manifest": manifest}))
+                if self.community_manager.is_installed():
+                    self._ui_queue.put(("community_update_checked", {"manifest": manifest}))
             except Exception as exc:
                 self._ui_queue.put(("community_error", {"error": str(exc)}))
 
@@ -3056,7 +3198,54 @@ class WuxianApplication(QObject):
     # AppUpdater Actions
     # ------------------------------------------------------------------
 
+    def _silent_updates_enabled(self) -> bool:
+        return bool(self.config.get("general", "auto_silent_update", default=True))
+
+    def _staged_artifact(self, candidate: UpdateCandidate) -> Path | None:
+        staged = self._staged_app_update
+        if staged and staged[1] == candidate and staged[0].is_file() and not staged[0].is_symlink():
+            return staged[0]
+        return None
+
+    def _refresh_update_banner(self) -> None:
+        candidate = self._latest_update_candidate
+        staged = False
+        progress = ""
+        if candidate is not None:
+            if self._staged_artifact(candidate) is not None:
+                staged = self._silent_updates_enabled() and self.app_updater.can_silent_install()
+                if not staged:
+                    progress = "已下载并校验，请点击立即升级"
+            elif self._auto_staging_version == candidate.version:
+                progress = "下载校验完成后将立即升级…" if self._install_after_staging else "正在后台静默下载校验…"
+        self.main_window.set_app_update_banner_state(candidate, staged=staged, progress_text=progress)
+
+    def _stage_app_update_if_enabled(self) -> None:
+        candidate = self._latest_update_candidate
+        if (self._closed or self._update_install_busy or self._update_check_busy or self._auto_staging_version
+                or not candidate or not candidate.has_verified_download or not self._silent_updates_enabled()
+                or self._staged_artifact(candidate) is not None):
+            return
+        self._auto_staging_version = candidate.version
+        self._refresh_update_banner()
+
+        def _worker() -> None:
+            artifact = None
+            try:
+                artifact = self.app_updater.download_update(candidate)
+            except Exception as exc:
+                self.logger.warning("Background update download failed: %s", exc)
+            self._ui_queue.put(("app_update_staged", {"candidate": candidate, "artifact": artifact}))
+
+        threading.Thread(target=_worker, name="Wuxian-App-Stage", daemon=True).start()
+
     def check_app_updates(self, *, silent_if_latest: bool = False) -> None:
+        if self._closed or self._update_check_busy or self._update_install_busy or self._applied_update_on_exit:
+            return
+        if self._auto_staging_version:
+            self._refresh_update_banner()
+            return
+        self._update_check_busy = True
         if not silent_if_latest:
             self.main_window.set_app_update_checking()
 
@@ -3080,12 +3269,23 @@ class WuxianApplication(QObject):
         threading.Thread(target=_worker, name="Wuxian-App-UpdateCheck", daemon=True).start()
 
     def download_and_apply_app_update(self) -> None:
+        if self._closed or self._update_install_busy or self._applied_update_on_exit or self._update_check_busy:
+            return
         candidate = self._latest_update_candidate
         if candidate is None:
             self.check_app_updates(silent_if_latest=False)
             return
-
+        if not candidate.has_verified_download:
+            return
+        if self._auto_staging_version == candidate.version:
+            self._install_after_staging = True
+            self.main_window.set_app_update_progress(0, 0)
+            self.main_window.set_app_update_banner_state(candidate, progress_text="下载校验完成后将立即升级…")
+            return
+        staged = self._staged_artifact(candidate)
+        self._update_install_busy = True
         self.main_window.set_app_update_progress(0, candidate.size)
+        self.main_window.set_app_update_banner_state(candidate, progress_text="正在校验并安装…" if staged else "正在下载更新…")
 
         def _worker() -> None:
             try:
@@ -3094,19 +3294,17 @@ class WuxianApplication(QObject):
                         ("app_update_progress", {"received": received, "total": total})
                     )
 
-                artifact = self.app_updater.download_update(candidate, progress_cb=_progress)
+                artifact = staged or self.app_updater.download_update(candidate, progress_cb=_progress)
+                if self._closed:
+                    return
+                # apply_update always revalidates the artifact against this exact candidate.
                 ok, msg = self.app_updater.apply_update(
-                    artifact,
-                    candidate,
-                    open_url_cb=self.platform.system.open_external_url,
+                    artifact, candidate, launch_after=True, open_url_cb=self.platform.system.open_external_url
                 )
-                relaunching = bool(
-                    ok
-                    and (
-                        sys.platform == "win32"
-                        or bool(os.environ.get("APPIMAGE", "").strip())
-                    )
-                )
+                relaunching = ok and (sys.platform == "win32" or (
+                    sys.platform.startswith("linux") and self.app_updater.can_silent_install()
+                    and Path(os.environ.get("APPIMAGE", "")).is_file()
+                ))
                 self._ui_queue.put(
                     ("app_update_applied", {"ok": ok, "message": msg, "should_exit": relaunching})
                 )

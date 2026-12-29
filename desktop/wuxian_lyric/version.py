@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.8"
-CORE_ENGINE_VERSION = "3.0.8"
+APP_VERSION = "3.0.9"
+CORE_ENGINE_VERSION = "3.0.9"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -20,13 +20,22 @@ COMMUNITY_MANIFEST_URL = "https://aiwuxian.cc/app/plugins/community_manifest.jso
 COMMUNITY_API_BASE = "https://aiwuxian.cc/app/api/community"
 GITHUB_REPO_URL = "https://github.com/325pro/WuxianLyric"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/325pro/WuxianLyric/releases/latest"
+PC_BETA_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/beta/pc_beta_version.json"
 PC_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/pc_version.json"
 LINUX_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/linux_version.json"
 
 
+def update_manifest_urls() -> tuple[str, ...]:
+    """Keep Linux on its own channel and check both Windows release streams."""
+    if sys.platform.startswith("linux"):
+        return (LINUX_UPDATE_MANIFEST_URL,)
+    if sys.platform == "win32":
+        return (PC_BETA_UPDATE_MANIFEST_URL, PC_UPDATE_MANIFEST_URL)
+    return (PC_UPDATE_MANIFEST_URL,)
+
+
 def update_manifest_url() -> str:
-    """Return the platform-appropriate update manifest URL."""
-    return LINUX_UPDATE_MANIFEST_URL if sys.platform.startswith("linux") else PC_UPDATE_MANIFEST_URL
+    return update_manifest_urls()[0]
 
 
 def parse_version_key(raw: str | None) -> tuple[int, int, int, int, int]:
@@ -58,26 +67,23 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 
 RELEASE_ANNOUNCEMENT = {
+    "popup_enabled": False,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} AI 乐评工作台与桌面悬浮入口回归 + 游戏严格置顶 + 最长显示 + 社区 v1.4.0",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · AI 乐评桌面入口与工作台完整回归、游戏严格置顶与社区 v1.4.0",
-    "subtitle": "回归 AI 乐评桌面悬浮入口与双页签工作台（含 SPlayer 完整 AI 桥接协议），玩无边框游戏稳稳置顶不被盖、长间奏不再挂旧词，乐友广场同步上线帖子频道与周/月热榜一键连播！",
+    "badge": f"v{APP_VERSION} 丝滑无感更新 + AI 胶囊视觉修复 + 乐友广场 v1.5.0 原生整单连播",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 双通道无感静默更新、AI 胶囊精修与社区 v1.5.0",
+    "subtitle": "重做乐友广场全端归档歌单与原生播放器整单无感连播，修复 Windows v3.x 更新通道并新增后台预下载退出自动静默更新，同时彻底打磨 AI 乐评胶囊圆角与右键菜单。",
     "highlights": [
         (
-            "✨ AI 音乐助手桌面悬浮入口 & 双页签工作台完整回归（兼容 v2.1.1 历史记录）",
-            "完整恢复桌面右下角可拖拽置顶「✦ AI 乐评」悬浮胶囊入口、顶栏/超级模式/托盘快捷入口，以及 PySide6 原生「AI 乐评」+「AI 双语歌词」双页签工作台；同步补全 14568 桥接端口全部 8 个 AI 协议接口（含 CORS 中继、指令队列、乐评自动弹出与逐字 TTML 双语回传写入），直接兼容读取原有 v2.1.1 乐评与翻译索引。",
+            "🎵 巴士乐友广场 v1.5.0（全端无感原生整单连播 + 往期周/月榜自动归档）",
+            "彻底移除 30 秒试听条，支持随时切换往期冻结周榜与月榜歌单；SPlayer-Next 修复双鉴权整单入队，QQ 音乐双端多首协议一步直达开播，网易云支持服务端自动云歌单整单直达，全曲库无损并自动联动提词器。",
         ),
         (
-            "🎮 Windows 悬浮窗严格置顶守卫（专治游戏 / 模拟器遮挡歌词）",
-            "新增 600ms 轻量 Z 序遮挡守卫与 HWND_TOPMOST 主动保底：游玩无边框全屏游戏或模拟器时自动检测外部窗口压盖并在不抢焦点的前提下按「艺术提词 → 桌面歌词 → 灵动岛」顺序重新拉回顶层，同时智能避让任务栏、开始菜单与截图工具，暂停隐藏零唤醒。",
+            "⚡ Windows v3.x 更新通道修复 + 后台预下载与退出静默升级",
+            "修复 Windows v3.x 此前检查更新无法识别新版的问题，新增主页非阻塞更新横幅与「后台自动下载并在退出时静默更新」开关（已安装社区插件同步无感热更，未安装继续保持 100% 零后台社区联网），常规修复更新不再自动弹出更新公告。",
         ),
         (
-            "⏳ 艺术提词新增「同一歌词最大显示时间」（可调 0–120 秒，默认 15 秒）",
-            "在「动效与字体 → 艺术提词动效」新增「最长显示」设置（设为 0 即不限制）：按实际播放时长计时（暂停自动冻结），超时按当前退场动效柔缓淡出并锁定当前句防止长间奏或纯音乐段落一直挂字，切句、切歌或拖进度立即恢复显示。",
-        ),
-        (
-            "🛡️ 通用修复显卡性能横幅误显 + ✦ 巴士乐友广场大更新至 v1.4.0",
-            "全面修复正常独显/核显在切换标签页或 Ctrl+F 筛选后误翻出隐藏显卡告警横幅的问题；软件内一键更新社区插件至 v1.4.0 即可体验全新「💬 帖子频道」、周/月热榜自动歌单与全端一键连播（PC 接 SPlayer-Next 自动整单入队连播，无 SPlayer 时提供内置底部连播栏；同步修复手机周/月荣耀榜封面缺失）！",
+            "✦ AI 乐评桌面悬浮胶囊圆润重构与右键纯黑菜单修复",
+            "改用抗锯齿自绘全圆角胶囊与玻璃高光描边，彻底修复 Windows 11 下右键胶囊弹出菜单显示为纯黑方块的问题，主题配色同步更清晰。",
         ),
     ],
 }

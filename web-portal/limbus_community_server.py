@@ -7,9 +7,11 @@ import base64
 import binascii
 import hashlib
 import hmac
+import http.client
 import html
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -27,8 +29,11 @@ from datetime import datetime, timedelta, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from community_admin_auth import AdminAuthManager
+from community_netease_sync import NeteasePlaylistSyncer, resolve_track_platform_ids, NeteaseError
 
 DATA_DIR = Path(os.environ.get("COMMUNITY_DATA_DIR", "/opt/1panel/www/sites/aiwuxian.cc/community_data"))
 PREFIX = "/app/api/community"
@@ -90,6 +95,7 @@ CREATE TABLE IF NOT EXISTS posts(
  post_type TEXT NOT NULL DEFAULT 'song' CHECK(post_type IN ('song','discussion')),
  song_title TEXT NOT NULL,artist TEXT NOT NULL,album TEXT NOT NULL,platform TEXT NOT NULL,
  tags TEXT NOT NULL,lyric_quote TEXT NOT NULL,comment TEXT NOT NULL,source_client TEXT NOT NULL,
+ netease_song_id TEXT NOT NULL DEFAULT '',qq_songmid TEXT NOT NULL DEFAULT '',
  song_key TEXT NOT NULL,search_text TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
  cover_ext TEXT NOT NULL DEFAULT '',cover_ver INTEGER NOT NULL DEFAULT 0,
  hidden INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,
@@ -117,6 +123,15 @@ CREATE TABLE IF NOT EXISTS leaderboard_awards(
  user_id INTEGER NOT NULL REFERENCES users(id),title_id INTEGER NOT NULL REFERENCES titles(id),
  post_id INTEGER NOT NULL REFERENCES posts(id),like_count INTEGER NOT NULL,awarded_at INTEGER NOT NULL,
  PRIMARY KEY(period,start_at,rank),UNIQUE(period,start_at,user_id));
+CREATE TABLE IF NOT EXISTS admin_sessions(
+ token_hash BLOB PRIMARY KEY,key_label TEXT NOT NULL,key_fp TEXT NOT NULL,ip TEXT NOT NULL,
+ created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS playlist_archives(
+ id TEXT PRIMARY KEY,period TEXT NOT NULL,start_at INTEGER NOT NULL,end_at INTEGER NOT NULL,
+ label TEXT NOT NULL,frozen INTEGER NOT NULL,tracks_json TEXT NOT NULL,total_likes INTEGER NOT NULL,
+ track_count INTEGER NOT NULL,netease_playlist_id TEXT NOT NULL DEFAULT '',
+ netease_synced_hash TEXT NOT NULL DEFAULT '',netease_synced_at INTEGER NOT NULL DEFAULT 0,
+ netease_sync_error TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL,UNIQUE(period,start_at));
 CREATE TABLE IF NOT EXISTS audit_log(
  id INTEGER PRIMARY KEY,created_at INTEGER NOT NULL,ip TEXT NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL);
 """
@@ -127,7 +142,7 @@ CREATE VIEW authors AS
 """
 POST_CARDS_VIEW = """
 CREATE VIEW post_cards AS
- SELECT p.id,p.post_type,p.song_key,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,p.cover_ext,p.cover_ver,
+ SELECT p.id,p.post_type,p.song_key,p.netease_song_id,p.qq_songmid,p.song_title,p.artist,p.album,p.platform,p.tags,p.lyric_quote,p.comment,p.source_client,p.cover_ext,p.cover_ver,
  p.created_at,p.pinned,p.like_count,p.comment_count,a.* FROM posts p JOIN authors a ON a.author_id=p.user_id
  WHERE p.hidden=0 AND p.deleted=0;
 """
@@ -616,6 +631,49 @@ def audio_post(db, pid):
     return post
 
 
+def _feedback(endpoint, *, params=None, payload=None, raw=False):
+    """Fixed endpoints only. Direct loopback connection, no environment proxy or redirects."""
+    url = urlsplit(os.environ.get("FEEDBACK_INTERNAL_URL", "http://127.0.0.1:18910"))
+    host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
+    try:
+        addr = ipaddress.ip_address(host)
+        require(url.scheme == "http" and addr.is_loopback and "%" not in host, "反馈服务只允许本机环回", 503)
+        query = dict(params or {})
+        if endpoint != "stats":
+            root = Path(os.environ.get("FEEDBACK_DATA_DIR", "/opt/1panel/www/sites/aiwuxian.cc/feedback_data"))
+            query["token"] = (root / "admin_token.txt").read_text(encoding="utf-8").strip()
+            require(query["token"], "反馈服务未配置", 503)
+        target = "/app/api/" + endpoint + ("?" + urlencode(query) if query else "")
+        conn = http.client.HTTPConnection(str(addr), url.port or 18910, timeout=10)
+        try:
+            body = json.dumps(payload).encode() if payload is not None else None
+            conn.request("POST" if body else "GET", target, body, {"Content-Type": "application/json"})
+            res = conn.getresponse()
+            require(res.status == 200, "反馈服务请求失败", 404 if res.status == 404 else 502)
+            content = res.read()
+            return content if raw else json.loads(content)
+        finally:
+            conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        raise Problem("反馈服务暂时不可用", 502) from None
+
+
+def feedback_data(q):
+    rows = _feedback("feedback/export")
+    require(isinstance(rows, list), "反馈数据格式错误", 502)
+    status, term = q.get("status", "all"), field(q, "q", 0, 100).casefold()
+    require(status in ("all", "", "done", "open"), "未知反馈状态")
+    pending = sum(r.get("status") != "done" for r in rows)
+    items = [r for r in reversed(rows) if (status in ("all", "") or r.get("status") == status)
+             and (not term or term in " ".join(map(str, r.values())).casefold())]
+    try:
+        downloads = _feedback("stats")
+    except Problem:
+        downloads = {}
+    return dict(stats=dict(total=len(rows), open=pending, done=len(rows)-pending),
+                download_stats=downloads, items=items, has_more=False)
+
+
 class CommunityDB(sqlite3.Connection):
     """One connection per request. Keep file cleanup scoped to its SQLite transaction."""
     covers: Path
@@ -624,14 +682,23 @@ class CommunityDB(sqlite3.Connection):
 
 
 class Community:
-    def __init__(self, data_dir=None, clock=time.time, audio_resolver=None):
+    def __init__(self, data_dir=None, clock=time.time, audio_resolver=None, *,
+                 authorized_keys_path=None, allow_legacy_token=None,
+                 track_resolver=resolve_track_platform_ids, netease_syncer=None):
         self.clock = clock
         root = Path(data_dir or os.environ.get("COMMUNITY_DATA_DIR", DATA_DIR))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.admin_token = admin_secret(root / "admin_token.txt")
-        self.admin_cookie_value = hmac.new(
-            self.admin_token.encode(), b"limbus_admin_cookie_v1", hashlib.sha256
-        ).hexdigest()
+        self.auth = AdminAuthManager(authorized_keys_path)
+        self.allow_legacy_token = not self.auth.keys if allow_legacy_token is None else allow_legacy_token
+        self.track_resolver = track_resolver
+        self.netease_syncer = netease_syncer if netease_syncer is not None else NeteasePlaylistSyncer(root)
+        self._jobs = threading.Condition()
+        self._pending_tracks = OrderedDict()
+        self._resolving = None
+        self._pending_sync = {}
+        self._sync_lock = threading.Lock()
+        self._worker = None
         self.path = root / "community.db"
         self.avatars = media_directory(root.resolve() / "avatars")
         self.covers = media_directory(root.resolve() / "covers")
@@ -660,6 +727,9 @@ class Community:
                 db.execute("ALTER TABLE posts ADD COLUMN cover_ext TEXT NOT NULL DEFAULT ''")
             if "cover_ver" not in posts:
                 db.execute("ALTER TABLE posts ADD COLUMN cover_ver INTEGER NOT NULL DEFAULT 0")
+            for column in ("netease_song_id", "qq_songmid"):
+                if column not in posts:
+                    db.execute(f"ALTER TABLE posts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             db.execute("DROP VIEW IF EXISTS post_cards")
             db.execute("DROP VIEW IF EXISTS authors")
             db.execute(AUTHORS_VIEW)
@@ -667,11 +737,17 @@ class Community:
             db.executemany("INSERT OR IGNORE INTO titles(code,name,icon,style,description) VALUES(?,?,?,?,?)", TITLES)
             db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
                        ("blocked_words", json.dumps(DEFAULT_WORDS, ensure_ascii=False)))
+            db.full_history = True
             settle(db, int(self.clock()))
+            for archive in db.execute("SELECT id,tracks_json FROM playlist_archives"):
+                _missing_ids(db, json.loads(archive["tracks_json"]))
+                db.sync_ids.add(archive["id"])
 
     def connect(self):
         db = sqlite3.connect(self.path, isolation_level=None, factory=CommunityDB)
         db.covers = self.covers
+        db.sync_ids, db.resolve_ids = set(), set()
+        db.full_history = False
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA foreign_keys=ON")
@@ -690,12 +766,125 @@ class Community:
                 db.created_cover.unlink(missing_ok=True)
             raise
         else:
+            if db.resolve_ids or db.sync_ids:
+                self._enqueue(db.resolve_ids, db.sync_ids)
             # A failed moderation action must leave the original cover intact.
             if db.deleted_post is not None:
                 for ext in IMAGE_TYPES:
                     image_file(db.covers, "p", db.deleted_post, ext).unlink(missing_ok=True)
         finally:
             db.close()
+
+    def _enqueue(self, posts=(), archives=(), *, immediate=False):
+        # Called only after commit. Never hold a SQLite transaction during I/O.
+        with self._jobs:
+            if self.track_resolver:
+                for pid in posts:
+                    if pid != self._resolving:
+                        self._pending_tracks[pid] = None
+            if archives and self.netease_syncer:
+                state = self.netease_syncer.status()
+                if state["configured"] and not state["circuit_open"]:
+                    due = time.monotonic() + (0 if immediate else 30)
+                    for aid in archives:
+                        self._pending_sync[aid] = (due, immediate)
+            if not self._pending_tracks and not self._pending_sync:
+                return
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._work, name="community-playlists", daemon=True)
+                self._worker.start()
+            self._jobs.notify()
+
+    def _work(self):
+        while True:
+            with self._jobs:
+                aid = min(self._pending_sync, key=self._pending_sync.get, default=None)
+                wait = self._pending_sync[aid][0] - time.monotonic() if aid else None
+                if aid and wait <= 0:
+                    _, force = self._pending_sync.pop(aid)
+                elif self._pending_tracks:
+                    pid, _ = self._pending_tracks.popitem(last=False)
+                    self._resolving = pid
+                    aid = None
+                elif aid:
+                    self._jobs.wait(wait)
+                    continue
+                else:
+                    self._worker = None
+                    return
+            try:
+                if aid:
+                    state = self.netease_syncer.status()
+                    if state["configured"] and not state["circuit_open"]:
+                        self._sync_archive(aid, force)
+                else:
+                    self._resolve_post(pid)
+            except Exception as exc:
+                # Third-party exception messages may contain request credentials.
+                logging.warning("Playlist job failed (%s)", type(exc).__name__)
+            finally:
+                if not aid:
+                    with self._jobs:
+                        self._resolving = None
+
+    def _resolve_post(self, pid):
+        with self.transaction() as db:
+            post = one(db, """SELECT * FROM posts WHERE id=? AND post_type='song'
+                       AND hidden=0 AND deleted=0 AND (netease_song_id='' OR qq_songmid='')""", (pid,))
+        if not post:
+            return
+        result = self.track_resolver(post["song_title"], post["artist"])
+        if not result:
+            return
+        if not isinstance(result, dict):
+            result = dict(zip(("netease_song_id", "qq_songmid"), result))
+        ids = {}
+        for key, pattern in (("netease_song_id", r"[1-9][0-9]{0,18}"), ("qq_songmid", r"[a-zA-Z0-9]{1,64}")):
+            ident = str(result.get(key) or "")
+            if not post[key] and re.fullmatch(pattern, ident):
+                ids[key] = ident
+        if not ids:
+            return
+        with self.transaction(True) as db:
+            for key, value in ids.items():
+                db.execute(f"UPDATE posts SET {key}=? WHERE id=? AND {key}=''", (value, pid))
+            for period in ("week", "month"):
+                start, _ = period_bounds(period, post["created_at"])
+                archive = one(db, "SELECT id,tracks_json FROM playlist_archives WHERE period=? AND start_at=?",
+                              (period, start))
+                if not archive:
+                    continue
+                tracks = json.loads(archive["tracks_json"])
+                for track in tracks:
+                    if track["post_id"] == pid:
+                        track.update(ids)
+                        db.execute("UPDATE playlist_archives SET tracks_json=?,updated_at=? WHERE id=?",
+                                   (json.dumps(tracks, ensure_ascii=False), int(self.clock()), archive["id"]))
+                        db.sync_ids.add(archive["id"])
+                        break
+
+    def _sync_archive(self, aid, force=False):
+        with self._sync_lock:
+            with self.transaction() as db:
+                row = one(db, "SELECT * FROM playlist_archives WHERE id=?", (aid,))
+            require(row, "归档不存在", 404)
+            require(self.netease_syncer, "网易云功能未启用", 503)
+            state = self.netease_syncer.status()
+            require(state["configured"] and not state["circuit_open"], "请先登录网易云或解除熔断", 409)
+            tracks = json.loads(row["tracks_json"])
+            ids = list(dict.fromkeys(t["netease_song_id"] for t in tracks if t.get("netease_song_id")))
+            signature = digest(json.dumps(sorted(ids))).hex()
+            pid = row["netease_playlist_id"]
+            if not ids or (not force and pid and signature == row["netease_synced_hash"]):
+                return dict(playlist_id=pid, synced_count=len(ids), error="" if ids else "暂无已解析的网易云曲目")
+            result = self.netease_syncer.sync_archive_playlist(row["label"], ids, pid)
+            error = result["error"]
+            with self.transaction(True) as db:
+                db.execute("""UPDATE playlist_archives SET netease_playlist_id=?,netease_sync_error=?,
+                    netease_synced_hash=?,netease_synced_at=? WHERE id=? AND netease_playlist_id=?""",
+                    (result["playlist_id"] or pid, error, "" if error else signature,
+                     row["netease_synced_at"] if error else int(self.clock()), aid, pid))
+            return result
 
     def register(self, data, ip, now):
         self.captchas.consume(data, now)
@@ -772,23 +961,121 @@ class Community:
         return {}
 
     def valid_admin_token(self, value):
-        return isinstance(value, str) and secrets.compare_digest(value.encode(), self.admin_token.encode())
+        return (self.allow_legacy_token and isinstance(value, str)
+                and secrets.compare_digest(value.encode(), self.admin_token.encode()))
 
-    def dispatch(self, method, path, q, data, ip, token, admin, *, cookie_admin=False):
+    def issue_admin_session(self, ip, now, key_label="旧口令", key_fp=""):
+        token = secrets.token_urlsafe(32)
+        with self.transaction(True) as db:
+            db.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now,))
+            db.execute("INSERT INTO admin_sessions VALUES(?,?,?,?,?,?)",
+                       (digest(token), key_label, key_fp, ip, now, now + SESSION_TTL))
+        return token
+
+    def valid_admin_session(self, value, now):
+        if not value or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", value):
+            return False
+        with self.transaction() as db:
+            row = one(db, "SELECT key_fp FROM admin_sessions WHERE token_hash=? AND expires_at>?",
+                      (digest(value), now))
+        return bool(row and (row[0] in self.auth.fingerprints if row[0] else self.allow_legacy_token))
+
+    def _extra_action(self, data, ip, now):
+        action = field(data, "action", 1, 40)
+        detail = {}
+        result = {}
+        if action.startswith("feedback_"):
+            op = action.removeprefix("feedback_")
+            require(op in ("done", "open", "delete", "clear_done", "bulk_delete"))
+            if op == "bulk_delete":
+                ids = data.get("ids")
+                require(isinstance(ids, list) and 0 < len(ids) <= 1000)
+                detail["ids"] = [number(i) for i in ids]
+            elif op != "clear_done":
+                detail["id"] = number(data.get("id"))
+            result = _feedback("feedback/action", payload=dict(action=op, **detail))
+        elif action in ("archive_set_netease_id", "archive_rebuild", "netease_sync_archive"):
+            aid = detail["archive_id"] = field(data, "archive_id", 1, 64, data.get("id", ""))
+            if action == "netease_sync_archive":
+                result = self._sync_archive(aid, True)
+            else:
+                with self._sync_lock, self.transaction(True) as db:
+                    row = one(db, "SELECT * FROM playlist_archives WHERE id=?", (aid,))
+                    require(row, "归档不存在", 404)
+                    if action == "archive_rebuild":
+                        _snapshot(db, row["period"], row["start_at"], row["end_at"], now)
+                        db.sync_ids.add(aid)
+                    else:
+                        pid = data.get("netease_playlist_id", data.get("playlist_id", ""))
+                        pid = detail["netease_playlist_id"] = str(number(pid)) if pid != "" else ""
+                        require(not pid or not one(db, """SELECT 1 FROM playlist_archives
+                                   WHERE netease_playlist_id=? AND id<>?""", (pid, aid)), "该歌单已绑定其他归档", 409)
+                        db.execute("""UPDATE playlist_archives SET netease_playlist_id=?,netease_synced_hash='',
+                                   netease_synced_at=0,netease_sync_error='',updated_at=? WHERE id=?""", (pid, now, aid))
+                        result = detail.copy()
+        elif action.startswith("netease_"):
+            syncer = self.netease_syncer
+            require(syncer, "网易云功能未启用", 503)
+            try:
+                if action == "netease_qr_start":
+                    result = syncer.qr_start()
+                elif action == "netease_qr_poll":
+                    result = syncer.qr_poll(field(data, "unikey", 1, 256))
+                    if result["code"] != 803:
+                        return result
+                elif action == "netease_save_cookie":
+                    result = syncer.save_manual_cookie(field(data, "music_u", 1, 4096, data.get("MUSIC_U", "")))
+                elif action == "netease_clear_session":
+                    result = syncer.clear_session()
+                elif action != "netease_sync_all":
+                    raise Problem("未知网易云操作")
+            except NeteaseError as exc:
+                raise Problem(str(exc), 502) from None
+            if action in ("netease_sync_all", "netease_save_cookie", "netease_qr_poll"):
+                state = syncer.status()
+                require(state["configured"] and not state["circuit_open"], "请先登录网易云或解除熔断", 409)
+                with self.transaction() as db:
+                    ids = [r[0] for r in db.execute("SELECT id FROM playlist_archives WHERE track_count>0 ORDER BY start_at DESC")]
+                self._enqueue(archives=ids, immediate=action == "netease_sync_all")
+                result["queued"] = len(ids)
+        else:
+            raise Problem("未知管理操作")
+        with self.transaction(True) as db:
+            audit(db, now, ip, action, detail)
+        return result
+
+    def dispatch(self, method, path, q, data, ip, token, admin, *, cookie_admin=""):
         now = int(self.clock())
-        if method == "POST" and path == "/admin/login":
-            # Commit the attempt before checking the secret so a 403 cannot undo it.
+        if method == "POST" and path in ("/admin/login", "/admin/auth/challenge"):
             with self.transaction(True) as db:
                 throttle(db, "admin_login", ip, now)
-            require(self.valid_admin_token(data.get("token")), "管理口令不正确", 403)
-            return {}
+            if path == "/admin/auth/challenge":
+                return self.auth.issue_challenge(ip, now)
+            require(self.valid_admin_token(data.get("token")), "管理口令不可用或不正确", 403)
+            return {"_session": self.issue_admin_session(ip, now)}
+        if method == "POST" and path == "/admin/auth/verify":
+            try:
+                identity = self.auth.verify_signature(data.get("challenge_id"), data.get("signature_b64", ""),
+                                                      data.get("sshsig_armor", ""), now)
+            except ValueError as exc:
+                raise Problem("签名无效或挑战已过期，请重新获取挑战", 403) from exc
+            return {"_session": self.issue_admin_session(ip, now, **identity), **identity}
         if method == "POST" and path == "/admin/logout":
+            if cookie_admin:
+                with self.transaction(True) as db:
+                    db.execute("DELETE FROM admin_sessions WHERE token_hash=?", (digest(cookie_admin),))
             return {}
         admin_cover = re.fullmatch(r"/admin/cover/([0-9]+)", path)
-        if path in ("/admin", "/admin/data", "/admin/action") or admin_cover:
-            if admin is None and not cookie_admin and method == "GET" and path == "/admin":
-                return render_admin_login()
-            require(cookie_admin if admin is None else self.valid_admin_token(admin), "无管理权限", 403)
+        if path == "/admin" or path.startswith("/admin/"):
+            signed_in = self.valid_admin_session(cookie_admin, now) if admin is None else self.valid_admin_token(admin)
+            if admin is None and not signed_in and method == "GET" and path == "/admin":
+                return render_admin_login(self.auth.fingerprints, self.allow_legacy_token)
+            require(signed_in, "无管理权限", 403)
+            if method == "GET" and path == "/admin/feedback/export":
+                return _feedback("feedback/export", raw=True), "application/json; charset=utf-8"
+            if method == "GET" and path == "/admin/feedback/log":
+                params = {"id": number(q.get("id")), "download": int(q.get("download") == "1")}
+                return _feedback("feedback/log", params=params, raw=True), "text/plain; charset=utf-8"
             if method == "GET" and admin_cover:
                 pid = number(admin_cover[1])
                 with self.transaction() as db:
@@ -798,11 +1085,26 @@ class Community:
             if method == "GET" and path == "/admin":
                 return render_admin()
             if method == "GET" and path == "/admin/data":
+                if q.get("section") == "feedback":
+                    return feedback_data(q)
+                if q.get("section") == "archives":
+                    with self.transaction(True) as db:
+                        ensure_archives(db, now)
+                        stats = admin_data(db, {"section": "boards"})["stats"]
+                        items = _archive_list(db, admin=True)
+                    state = self.netease_syncer.status() if self.netease_syncer else {"configured": False}
+                    return dict(stats=stats, items=items, has_more=False, netease=state)
                 with self.transaction() as db:
                     return admin_data(db, q)
             if method == "POST" and path == "/admin/action":
+                if field(data, "action", 1, 40).startswith(("feedback_", "archive_", "netease_")):
+                    return self._extra_action(data, ip, now)
                 with self.transaction(True) as db:
-                    return admin_action(db, data, ip, now, self.avatars)
+                    result = admin_action(db, data, ip, now, self.avatars)
+                    if data["action"] in ("ban", "hide", "delete_post", "resolve_report"):
+                        db.full_history = True
+                        ensure_archives(db, now)
+                    return result
             raise Problem("不支持的管理操作", 405)
         if method == "GET" and path.startswith("/avatar/"):
             uid = number(path.removeprefix("/avatar/"))
@@ -843,7 +1145,7 @@ class Community:
             with self.transaction(True) as db:
                 settle(db, now)
             with self.transaction() as db:
-                board = leaderboard(db, q.get("period", "week"), now, token)
+                board = leaderboard(db, q.get("period", "week"), now, token, q.get("archive", ""))
             fmt = q.get("format", "json")
             if fmt in ("txt", "m3u"):
                 return export_playlist(board["playlist"], fmt)
@@ -890,14 +1192,20 @@ class Community:
                 require(user["muted_until"] <= now, "账号正在禁言中", 403)
                 if path == "/posts":
                     throttle(db, "post", str(uid), now)
-                    return create_post(db, data, uid, now)
+                    created = create_post(db, data, uid, now)
+                    if data.get("post_type", "song") != "discussion":
+                        db.resolve_ids.add(created["id"])
+                        ensure_archives(db, now)
+                    return created
                 match = re.fullmatch(r"/posts/([0-9]+)/(like|comments)", path)
                 if match:
                     pid = number(match[1])
                     owner = visible_post(db, pid)
                     if match[2] == "like":
                         throttle(db, "like", str(uid), now)
-                        return toggle_like(db, pid, owner, uid, ip, now)
+                        result = toggle_like(db, pid, owner, uid, ip, now)
+                        ensure_archives(db, now)
+                        return result
                     throttle(db, "comment", str(uid), now)
                     content = field(data, "content", 2, 400, data.get("comment", ""))
                     moderate(db, content)
@@ -913,6 +1221,8 @@ class Community:
                     kind = "post" if match[1] == "posts" else "comment"
                     target = number(match[2])
                     remove_content(db, kind, target, None if user["is_admin"] else uid)
+                    if kind == "post":
+                        ensure_archives(db, now)
                     if user["is_admin"]:
                         audit(db, now, ip, "delete_" + kind, {"id": target, "moderator": uid})
                     return {}
@@ -1074,6 +1384,7 @@ def recommenders(db, start, end, limit):
 
 
 def settle(db, now, periods=("month", "week")):
+    ensure_archives(db, now)
     # Caller holds BEGIN IMMEDIATE. Award both periods before choosing what to wear.
     best = {}
     count = 0
@@ -1108,7 +1419,7 @@ def build_playlist(period, start, end, posts):
             rank=len(tracks) + 1, post_id=row["id"], song_title=row["song_title"],
             artist=row["artist"], album=row["album"], platform=row["platform"], cover_url=cover_url(row),
             audio_url=f"{PREFIX}/posts/{row['id']}?audio=1", like_count=row["like_count"],
-            author_name=row["display_name"],
+            author_name=row["display_name"], netease_song_id=row["netease_song_id"], qq_songmid=row["qq_songmid"],
         ))
         if len(tracks) == 20:
             break
@@ -1133,14 +1444,112 @@ def export_playlist(playlist, fmt):
     return "".join(line + "\n" for line in lines).encode("utf-8"), mime + "; charset=utf-8"
 
 
-def leaderboard(db, period, now, token):
+def _ranked_posts(db, start, end, viewer=0, limit=-1):
+    # Reconstruct the votes at the exclusive boundary, including later withdrawals.
+    return db.execute("""SELECT p.*,
+            (SELECT count(*) FROM likes l WHERE l.post_id=p.id AND l.created_at<?
+             AND (l.removed_at IS NULL OR l.removed_at>=?)) AS votes,
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=? AND l.created_at<?
+             AND (l.removed_at IS NULL OR l.removed_at>=?)) AS liked
+            FROM post_cards p JOIN users u ON u.id=p.author_id
+            WHERE p.post_type='song' AND u.banned=0 AND p.created_at>=? AND p.created_at<?
+            ORDER BY votes DESC,p.id LIMIT ?""", (end, end, viewer, end, end, start, end, limit))
+
+
+def _scored(rows):
+    for row in rows:
+        post = dict(row)
+        post["like_count"] = post.pop("votes")
+        yield post
+
+
+def _archive_label(period, start, end):
+    first, last = datetime.fromtimestamp(start, CST), datetime.fromtimestamp(end - 1, CST)
+    if period == "month":
+        return f"{first.year}年{first.month}月热榜"
+    year, week, _ = first.isocalendar()
+    return f"{year}年第{week}周热榜 · {first:%m/%d} - {last:%m/%d}"
+
+
+def _snapshot(db, period, start, end, now):
+    playlist = build_playlist(period, start, end, _scored(_ranked_posts(db, start, end)))
+    aid = playlist["id"]
+    tracks = playlist["tracks"]
+    if not tracks and end <= now:
+        db.execute("""DELETE FROM playlist_archives WHERE id=? AND frozen=0
+                      AND track_count=0 AND netease_playlist_id=''""", (aid,))
+        if not one(db, "SELECT 1 FROM playlist_archives WHERE id=?", (aid,)):
+            return
+    changed = db.execute("""INSERT INTO playlist_archives
+        (id,period,start_at,end_at,label,frozen,tracks_json,total_likes,track_count,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(period,start_at) DO UPDATE SET
+        frozen=excluded.frozen,tracks_json=excluded.tracks_json,total_likes=excluded.total_likes,
+        track_count=excluded.track_count,updated_at=excluded.updated_at
+        WHERE frozen<>excluded.frozen OR tracks_json<>excluded.tracks_json""",
+        (aid, period, start, end, _archive_label(period, start, end), int(end <= now),
+         json.dumps(tracks, ensure_ascii=False), playlist["total_likes"], len(tracks), now)).rowcount
+    if changed:
+        db.sync_ids.add(aid)
+        _missing_ids(db, tracks)
+
+
+def _missing_ids(db, tracks):
+    for track in tracks:
+        if not track.get("netease_song_id") or not track.get("qq_songmid"):
+            db.resolve_ids.add(track["post_id"])
+
+
+def ensure_archives(db, now):
+    # Scan historical post dates on startup. Subsequent passes only need new
+    # post dates plus the two active periods and any outstanding rollovers.
+    pending = {(r["period"], r["start_at"], r["end_at"]) for r in
+               db.execute("SELECT period,start_at,end_at FROM playlist_archives WHERE frozen=0 AND start_at<=?", (now,))}
+    for period in ("week", "month"):
+        pending.add((period, *period_bounds(period, now)))
+    marker = one(db, "SELECT value FROM settings WHERE key='archive_last_post'")
+    after = int(marker[0]) if marker and not db.full_history else 0
+    high = one(db, "SELECT coalesce(max(id),0) FROM posts")[0]
+    if high > after:
+        for (ts,) in db.execute("""SELECT min(created_at) FROM posts WHERE id>? AND post_type='song'
+                AND hidden=0 AND deleted=0 AND created_at<=? GROUP BY (created_at+28800)/86400""", (after, now)):
+            for period in ("week", "month"):
+                start, end = period_bounds(period, ts)
+                if end <= now and one(db, "SELECT 1 FROM playlist_archives WHERE period=? AND start_at=? AND frozen=1",
+                                      (period, start)):
+                    continue
+                pending.add((period, start, end))
+        db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('archive_last_post',?)", (str(high),))
+    for period, start, end in sorted(pending):
+        _snapshot(db, period, start, end, now)
+
+
+def _archive_list(db, period=None, admin=False):
+    cols = "id,period,label,start_at,end_at,frozen,track_count,total_likes,netease_playlist_id"
+    if admin:
+        cols += ",netease_synced_at,netease_sync_error,netease_synced_hash,updated_at"
+    where = " WHERE period=?" if period else ""
+    rows = db.execute(f"SELECT {cols} FROM playlist_archives{where} ORDER BY start_at DESC,period",
+                      (period,) if period else ())
+    return [dict(r, frozen=bool(r["frozen"]), is_current=not r["frozen"]) for r in rows]
+
+
+def leaderboard(db, period, now, token, archive=""):
     viewer = require_user(db, token, now)["id"] if token else 0
-    start, end = period_bounds(period, now)
-    prev, _ = period_bounds(period, now, True)
-    posts = db.execute("""SELECT p.*,EXISTS(SELECT 1 FROM likes WHERE post_id=p.id AND user_id=?
-                    AND removed_at IS NULL) AS liked FROM post_cards p JOIN users u ON u.id=p.author_id
-                    WHERE p.post_type='song' AND u.banned=0 AND p.created_at>=? AND p.created_at<?
-                    ORDER BY p.like_count DESC,p.id LIMIT 20""", (viewer, start, end)).fetchall()
+    current, _ = period_bounds(period, now)
+    selected = archive or f"{period}-{current}"
+    row = one(db, "SELECT * FROM playlist_archives WHERE id=? AND period=?", (selected, period))
+    require(row, "未找到该期归档", 404)
+    start, end = row["start_at"], row["end_at"]
+    prev, _ = period_bounds(period, start, True)
+    posts = _scored(_ranked_posts(db, start, end, viewer, 20))
+    tracks = json.loads(row["tracks_json"])
+    playlist = build_playlist(period, start, end, [])
+    playlist.update(archive_id=selected, id=selected, frozen=bool(row["frozen"]),
+                    netease_playlist_id=row["netease_playlist_id"], tracks=tracks,
+                    track_count=row["track_count"], total_likes=row["total_likes"],
+                    covers=[t["cover_url"] for t in tracks if t["cover_url"]][:4])
+    if row["frozen"]:
+        playlist["title"] = row["label"]
     top = [dict(rank=i, author=author(r), like_count=r["score"],
                 best_post=dict(id=r["id"], song_title=r["song_title"], artist=r["artist"],
                                platform=r["platform"], cover_url=cover_url(r), like_count=r["votes"]))
@@ -1151,7 +1560,8 @@ def leaderboard(db, period, now, token):
     last = [dict(rank=r["rank"], author=author(r), like_count=r["like_count"], post_id=r["post_id"],
                  title=dict(id=r["tid"], name=r["name"], icon=r["icon"], style=r["style"])) for r in winners]
     return dict(period=period, start_at=start, end_at=end, top_posts=[card(r) for r in posts],
-                top_recommenders=top, last_winners=last, playlist=build_playlist(period, start, end, posts))
+                top_recommenders=top, last_winners=last, playlist=playlist,
+                archives=_archive_list(db, period), selected_archive=selected)
 
 
 def audit(db, now, ip, action, detail):
@@ -1310,47 +1720,135 @@ def admin_data(db, q):
     return dict(stats=dict(stats), items=items[:limit], has_more=len(items) > limit, page=page)
 
 
-def render_admin_login():
+def render_admin_login(fingerprints=(), legacy=False):
     nonce = secrets.token_urlsafe(24)
-    return ADMIN_LOGIN_HTML.replace("__NONCE__", html.escape(nonce)), nonce
+    page = (ADMIN_LOGIN_HTML.replace("__NONCE__", nonce)
+            .replace("__COUNT__", str(len(fingerprints)))
+            .replace("__KEYS__", html.escape(" · ".join(fp[:18] + "…" + fp[-6:] for fp in fingerprints)))
+            .replace("__SSH__", "" if fingerprints else "hidden")
+            .replace("__LEGACY__", "" if legacy else "hidden"))
+    return page, nonce
 
 
 ADMIN_LOGIN_HTML = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>巴士提词器 · 社区管理登录</title>
 <style nonce="__NONCE__">
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;
-color:#fff1f4;background:radial-gradient(ellipse at 18% 10%,#48263e,transparent 58%),#110f19;
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;
+color:#fff1f4;background:radial-gradient(ellipse at 12% 0,#582b4866,transparent 60%),
+radial-gradient(ellipse at 94% 85%,#44396b66,transparent 60%),radial-gradient(#eedaff21 .7px,transparent 1px) 0 0/26px 26px,#100e19;
 font:15px/1.65 system-ui,sans-serif;color-scheme:dark}
-main{width:min(100%,410px);background:linear-gradient(145deg,#332335,#1b1929);
-border:1px solid #f4bce02e;border-radius:24px;padding:30px;box-shadow:0 20px 70px #0005}
-small{color:#f4b1c3;letter-spacing:.12em}h1{margin:6px 0 22px;font-size:24px}
-form{display:grid;gap:12px}input,button{font:inherit;border-radius:12px;padding:12px 15px;width:100%}
-input{background:#15111d;border:1px solid #775568}input:focus{outline:2px solid #ffc1d5}
-button{color:#291324;background:linear-gradient(115deg,#ffc4ba,#e0a8fc);border:0;font-weight:700;cursor:pointer}
-button:disabled{opacity:.6}p{color:#cbbcd5;font-size:13px;margin:0}#status{color:#ffafba}
-</style></head><body><main><small>✦　巴士提词器</small><h1>社区管理登录</h1>
-<form method="post"><label for="secret">管理口令</label>
-<input type="password" id="secret" required maxlength="128" autocomplete="current-password">
-<button type="submit">进入后台</button><p>登录后，本浏览器可在 30 天内直接访问收藏的管理页。共用设备上请使用「退出管理」。</p>
-<p role="alert" id="status"></p></form></main>
+main{width:min(100%,590px);min-width:0;background:linear-gradient(145deg,#302236,#181627);
+border:1px solid #f4bce02e;border-radius:24px;padding:clamp(18px,4vw,32px);box-shadow:0 20px 70px #0005}
+small{color:#f4b1c3;letter-spacing:.12em}h1{margin:5px 0;font-size:25px}h2,summary{font-size:16px;font-weight:650}
+form,details{margin-top:20px;padding-top:12px;border-top:1px solid #ffeaff20}
+input,button,textarea{font:inherit;border-radius:11px;padding:11px 14px;width:100%;margin:6px 0}
+input,textarea{background:#15111d;border:1px solid #775568}textarea{font:13px/1.5 monospace;resize:vertical}
+button{color:#291324;background:linear-gradient(115deg,#ffc4ba,#e0a8fc);border:0;font-weight:700}
+button,summary{cursor:pointer}button:disabled{opacity:.6}p{color:#cbbcd5;font-size:13px;overflow-wrap:anywhere}
+#status{color:#ffafba}#keys{font-family:monospace}button.copy{width:auto;background:#413347;color:#ffdaea;font-size:13px}
+</style></head><body><main><small>✦　LIMBUSLYRIC　/　全站控制台</small><h1>社区管理登录</h1>
+<p>已加载 __COUNT__ 把 VPS 授权公钥 · 每次挑战有效期 120 秒</p><p id="keys">__KEYS__</p>
+<section __SSH__>
+<form id="local"><h2>A　浏览器本地签名 · 推荐</h2>
+<p>仅在确认本站地址和设备可信后，选择无口令的 OpenSSH Ed25519 私钥。签名在本机完成，服务器只接收签名和挑战编号。建议使用专用管理密钥。</p>
+<label>选择 id_ed25519<input type="file" id="key" required></label>
+<button>本地签名并登录</button></form>
+<details id="terminal"><summary>B　命令行签名 · 支持带口令私钥</summary>
+<p>生成挑战后，复制适合本机的命令，运行后粘贴包含首尾标记的完整签名。</p>
+<button id="issue">生成或刷新挑战</button>
+<div id="commands" hidden>
+<button class="copy" data-copy="ps">复制 PowerShell 命令</button><textarea id="ps" rows="5" readonly></textarea>
+<button class="copy" data-copy="sh">复制 Bash / Termux 命令</button><textarea id="sh" rows="3" readonly></textarea>
+<textarea id="armor" rows="5" placeholder="-----BEGIN SSH SIGNATURE-----"></textarea>
+<button id="submitSig">验证签名并登录</button></div></details></section>
+<form id="legacy" __LEGACY__><label>管理口令<input type="password" id="secret" required maxlength="128" autocomplete="current-password"></label>
+<button>进入后台</button></form><p role="alert" id="status"></p></main>
 <script nonce="__NONCE__">
 'use strict';
-const form=document.querySelector('form'),button=form.querySelector('button');
-const input=document.getElementById('secret'),statusText=document.getElementById('status');
-form.onsubmit=async event=>{
- event.preventDefault();
- if(button.disabled)return;
- button.disabled=true;statusText.textContent='';
+const $=id=>document.getElementById(id),base=location.pathname.replace(/\/+$/,'');
+let pending;
+async function post(path,data={}){
+ const res=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+  credentials:'same-origin',cache:'no-store',body:JSON.stringify(data)});
+ const result=await res.json();
+ if(!res.ok||!result.ok)throw Error(result.error||'登录失败');
+ return result;
+}
+function run(button,fn){
+ return async e=>{
+  e.preventDefault();if(button.disabled)return;
+  button.disabled=true;$('status').textContent='';
+  try{await fn()}catch(err){$('status').textContent=err.message}finally{button.disabled=false}
+ };
+}
+const encoder=new TextEncoder();
+function seed(bytes,decoded){
+ const fail=()=>{throw Error('请选择无口令 OpenSSH Ed25519 私钥，或切换到方式 B。')};
+ const prefix=encoder.encode('-----BEGIN OPENSSH PRIVATE KEY-----');
+ if(!prefix.every((x,i)=>x===bytes[i]))fail();
+ let length=0,acc=0,bits=0;
+ for(let i=prefix.length;i<bytes.length;i++){
+  const c=bytes[i];if(c===45||c===61)break;if(c===10||c===13||c===32)continue;
+  const v='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(String.fromCharCode(c));
+  if(v<0)fail();
+  acc=(acc<<6)|v;bits+=6;if(bits>=8){bits-=8;decoded[length++]=acc>>bits}
+ }
+ let buf=decoded.subarray(0,length),pos=0;
+ function take(n){if(n>buf.length-pos)fail();pos+=n;return buf.subarray(pos-n,pos)}
+ function uint(){const part=take(4);return new DataView(part.buffer,part.byteOffset,4).getUint32(0)}
+ const field=()=>take(uint()),eq=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+ if(!eq(take(15),encoder.encode('openssh-key-v1\0')))fail();
+ if(!eq(field(),encoder.encode('none'))||!eq(field(),encoder.encode('none')))
+  throw Error('此私钥已加密，请切换到方式 B，在本机终端输入口令。');
+ if(field().length||uint()!==1)fail();
+ field();buf=field();pos=0;
+ if(uint()!==uint()||!eq(field(),encoder.encode('ssh-ed25519')))fail();
+ const pub=field(),priv=field();
+ if(pub.length!==32||priv.length!==64||!eq(pub,priv.subarray(32)))fail();
+ return priv.subarray(0,32);
+}
+async function sign(file,challenge){
+ if(!globalThis.crypto?.subtle)throw Error('浏览器不支持安全签名，请使用 HTTPS 或方式 B。');
+ if(!file||file.size>16384)throw Error('请选择 id_ed25519 私钥文件。');
+ const bytes=new Uint8Array(await file.arrayBuffer()),decoded=new Uint8Array(bytes.length),pk=new Uint8Array(48);
  try{
-  const response=await fetch(location.pathname+'/login',{method:'POST',credentials:'same-origin',
-   headers:{'Content-Type':'application/json'},redirect:'error',cache:'no-store',
-   body:JSON.stringify({token:input.value.trim()})});
-  const result=await response.json();
-  if(!response.ok||!result.ok)throw Error(result.error||'登录未成功，请重试。');
-  input.value='';location.replace(location.pathname);
- }catch(e){statusText.textContent=e.message;input.select();button.disabled=false}
-};
+  pk.set([0x30,0x2e,0x02,0x01,0,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x04,0x22,0x04,0x20]);
+  pk.set(seed(bytes,decoded),16);bytes.fill(0);decoded.fill(0);
+  try{
+   const key=await crypto.subtle.importKey('pkcs8',pk,'Ed25519',false,['sign']);
+   pk.fill(0);
+   const sig=await crypto.subtle.sign('Ed25519',key,encoder.encode(challenge));
+   return btoa(String.fromCharCode(...new Uint8Array(sig)));
+  }catch{throw Error('浏览器不支持 Ed25519 签名，请切换到方式 B。')}
+ }finally{bytes.fill(0);decoded.fill(0);pk.fill(0)}
+}
+$('local').onsubmit=run($('local').querySelector('button'),async()=>{
+ const file=$('key').files[0];$('key').value='';
+ const c=await post('/auth/challenge');
+ const signature_b64=await sign(file,c.challenge);
+ await post('/auth/verify',{challenge_id:c.challenge_id,signature_b64});location.replace(base);
+});
+$('issue').onclick=run($('issue'),async()=>{
+ pending=await post('/auth/challenge');
+ const c=pending.challenge;
+ $('ps').value="$p = [IO.Path]::GetTempFileName()\ntry {\n  [IO.File]::WriteAllBytes($p,[Text.Encoding]::UTF8.GetBytes('"+c+
+  "'))\n  ssh-keygen -Y sign -f \"$HOME/.ssh/id_ed25519\" -n wuxian-admin $p\n  if ($LASTEXITCODE -eq 0) { Get-Content -LiteralPath \"$p.sig\" }\n} finally { Remove-Item -LiteralPath $p,\"$p.sig\" -ErrorAction SilentlyContinue }";
+ $('sh').value="printf '%s' '"+c+"' | ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n wuxian-admin";
+ $('commands').hidden=false;$('armor').value='';
+});
+for(const b of document.querySelectorAll('.copy'))b.onclick=run(b,async()=>{
+ const box=$(b.dataset.copy);box.select();
+ try{await navigator.clipboard.writeText(box.value);$('status').textContent='已复制，请在本机执行。'}
+ catch{$('status').textContent='已选中，请手动复制。'}
+});
+$('submitSig').onclick=run($('submitSig'),async()=>{
+ try{await post('/auth/verify',{challenge_id:pending.challenge_id,sshsig_armor:$('armor').value.trim()});location.replace(base)}
+ finally{$('commands').hidden=true;$('armor').value=''}
+});
+$('legacy').onsubmit=run($('legacy').querySelector('button'),async()=>{
+ const token=$('secret').value.trim();$('secret').value='';await post('/login',{token});location.replace(base);
+});
 </script></body></html>"""
 
 
@@ -1365,8 +1863,13 @@ def render_admin():
 
 ADMIN_HTML = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>巴士提词器 · 社区管理</title>
+<title>巴士提词器 · 全站控制台</title>
 <style nonce="__NONCE__">
+dialog{max-width:min(680px,94vw);border:1px solid #73536b;border-radius:18px;background:#211b2d;color:inherit}
+dialog::backdrop{background:#070511ba}dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto}
+dialog img{display:block;width:min(260px,75vw);margin:14px auto}a{color:#ffc4d3}
+select{font:inherit;background:#24202f;border:1px solid #fff2;border-radius:11px;padding:9px}
+#bot p{overflow-wrap:anywhere}#feedbackQuery{flex:1}#cookie{flex:1}
 .avatar{width:42px;height:42px;object-fit:cover;border:2px solid #efadc7;border-radius:50%}
 .cover{width:56px;height:56px;object-fit:cover;border:1px solid #efadc766;border-radius:12px}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 8% 0,#49263888,transparent 45%),
@@ -1412,9 +1915,23 @@ background:linear-gradient(112deg,transparent 30%,#fff4,transparent 64%);transfo
 @media(prefers-reduced-motion:reduce){.badge,.badge:after{animation:none}}
 @media(max-width:700px){main{padding:20px 12px}#forge .layout{grid-template-columns:1fr}nav{gap:6px}nav button{padding:7px 9px}.tile{padding:12px}}
 </style></head><body>
-<main><header><div><small>✦　LIMBUSLYRIC　/　社区管理</small><h1>巴士提词器 · 荐曲社区</h1></div>
+<main><header><div><small>✦　LIMBUSLYRIC　/　全站管理</small><h1>巴士提词器 · 全站控制台</h1></div>
 <div class="tools"><button id="refresh">刷新数据</button><button id="logout">退出管理</button></div></header>
 <div id="stats"></div><nav id="nav" aria-label="管理栏目"></nav>
+<section id="feedback" class="panel" hidden>
+<form class="row" id="feedbackSearch"><select id="feedbackStatus" aria-label="反馈状态">
+<option value="all">全部反馈</option><option value="open">待处理</option><option value="done">已处理</option></select>
+<input id="feedbackQuery" maxlength="100" placeholder="搜索内容、联系方式或编号"><button>搜索反馈</button></form>
+<div class="tools"><a id="backup">导出 JSON 备份</a><button id="clearDone" class="danger">清理已处理</button>
+<button id="bulk" class="danger">删除选中项</button></div></section>
+<section id="bot" class="panel" hidden><h2>网易云音乐 · 歌单同步</h2><p id="botState"></p>
+<div class="tools"><button id="qr" class="primary">扫码登录</button><button id="syncAll">同步全部归档</button>
+<button id="unlink" class="danger">解绑 / 重置</button></div>
+<details><summary>手动填写 MUSIC_U</summary><form class="row" id="manual">
+<input id="cookie" type="password" autocomplete="off" required maxlength="4096" placeholder="仅填写 MUSIC_U 的值"><button>验证并保存</button>
+</form></details><p class="muted">仅绑定专用歌单。同步会移除歌单中不在该期榜单内的曲目。风控或登录过期后需重新登录。</p></section>
+<dialog id="modal"><div class="row"><h2 id="modalTitle"></h2><button id="closeModal">关闭</button></div>
+<img id="qrImage" alt="网易云登录二维码" hidden><pre id="modalBody"></pre></dialog>
 <form id="search" class="row"><input id="query" maxlength="60" placeholder="账号、昵称或用户编号"><button>搜索用户</button></form>
 <section class="panel" id="forge" hidden><h2>✨ 酷炫头衔工坊</h2>
 <div class="layout"><div id="preview"><small>佩戴效果</small><div id="sample"></div><p id="description"></p></div>
@@ -1435,10 +1952,10 @@ background:linear-gradient(112deg,transparent 30%,#fff4,transparent 64%);transfo
 <script nonce="__NONCE__">
 'use strict';
 const $=id=>document.getElementById(id);
-const token=new URL(location.href).searchParams.get('token');
-history.replaceState(null,'',location.pathname);
-const sections={users:'用户管理',titles:'✨ 头衔工坊',posts:'帖子',comments:'评论',reports:'举报队列',words:'违禁词库',boards:'榜单与奖励',audit:'操作审计'};
-const labels={users:'注册用户',posts:'荐曲帖子',comments:'评论',reports:'待处理举报',boards:'已结算榜单'};
+const base=location.pathname.replace(/\/+$/,'');
+history.replaceState(null,'',base);
+const sections={feedback:'📮 用户反馈',archives:'🎵 归档歌单与网易云',users:'👥 用户管理',titles:'✨ 头衔工坊',posts:'📝 帖子',comments:'💬 评论',reports:'🚩 举报队列',words:'🛡️ 违禁词库',boards:'🏆 榜单与奖励',audit:'📜 操作审计'};
+const labels={total:'总下载',android:'Android',pc:'PC',linux:'Linux',open:'待处理反馈',users:'注册用户',posts:'社区帖子',comments:'评论',reports:'待处理举报',boards:'已结算榜单'};
 let section='users',page=1,serial=0,busy=false,timer,editing=null,style='prism';
 function node(tag,text,cls=''){
  const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;
@@ -1449,10 +1966,10 @@ function button(text,fn,cls=''){
 function toast(text){
  $('toast').textContent=text;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',3800);
 }
-function adminHeaders(){return token?{'X-Admin-Token':token}:{}}
 async function api(path,data){
- const res=await fetch(location.pathname+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',credentials:'same-origin',
- headers:{...adminHeaders(),'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+ const res=await fetch(base+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',credentials:'same-origin',
+ headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
+ if(res.status===403){location.replace(base);throw Error('请重新登录')}
  const result=await res.json();
  if(!result.ok)throw Error(result.error);return result;
 }
@@ -1462,7 +1979,7 @@ async function act(action,args={},warning=''){
  try{
   const result=await api('/action',{action,...args});
   if(action==='edit_title'||action==='create_title')resetForm();
-  toast(action==='settle'?'本次发放 '+result.awarded+' 份奖励':'操作已保存');
+  toast(result.error|| (result.queued!=null?'已排队 '+result.queued+' 期':action==='settle'?'本次发放 '+result.awarded+' 份奖励':'操作已保存'));
   await load();
  }catch(e){toast(e.message)}finally{busy=false}
 }
@@ -1497,7 +2014,7 @@ function assign(t,revoke){
 function date(ts){return new Date(ts*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}
 async function hiddenCover(pic,id){
  try{
-  const res=await fetch(location.pathname+'/cover/'+id,{headers:adminHeaders(),credentials:'same-origin',cache:'no-store',redirect:'error'});
+  const res=await fetch(base+'/cover/'+id,{credentials:'same-origin',cache:'no-store',redirect:'error'});
   if(!res.ok)throw Error();
   const blob=await res.blob();
   if(!pic.isConnected)return;
@@ -1511,7 +2028,33 @@ function show(r){
  card.append(head);
  const title=t=>head.append(node('h2',t)),para=t=>card.append(node('p',t)),info=t=>card.append(node('div',t,'muted'));
  const add=(text,fn,danger)=>tools.append(button(text,fn,danger?'danger':''));
- if(section==='users'){
+ if(section==='feedback'){
+  const box=node('input','');box.type='checkbox';box.value=r.id;box.name='picked';box.setAttribute('aria-label','选择反馈 '+r.id);head.append(box);
+  title('#'+r.id+'　'+(r.category||'用户反馈')+' · '+(r.status==='done'?'已处理':'待处理'));
+  info([r.time,r.platform,r.version,r.env,r.contact,r.ip].filter(Boolean).join(' · '));para(r.content);
+  if(r.log_file||r.log_bytes){
+   const path=base+'/feedback/log?id='+encodeURIComponent(r.id);
+   add('查看日志',()=>viewLog(path,r.id));
+   const link=node('a','下载 .log');link.href=path+'&download=1';tools.append(link);
+  }
+  add(r.status==='done'?'重开':'标记已处理',()=>act(r.status==='done'?'feedback_open':'feedback_done',{id:r.id}));
+  add('删除',()=>act('feedback_delete',{id:r.id},'永久删除此反馈及其日志？'),true);
+ }else if(section==='archives'){
+  const archive_id=r.id;
+  title((r.period==='week'?'周榜':'月榜')+'　'+r.label);
+  info((r.frozen?'已冻结':'进行中')+' · '+r.track_count+' 首 · '+r.total_likes+' 赞');
+  para(r.netease_sync_error|| (r.netease_synced_at?'上次同步 '+date(r.netease_synced_at):'尚未同步'));
+  if(r.netease_playlist_id){
+   const link=node('a','打开网易云歌单 ↗');link.href='https://music.163.com/#/playlist?id='+encodeURIComponent(r.netease_playlist_id);
+   link.rel='noopener noreferrer';link.target='_blank';tools.append(link);
+  }
+  add('立即同步',()=>act('netease_sync_archive',{archive_id},'按该期曲目同步专用歌单？'));
+  add('修改歌单 ID',()=>{
+   const value=prompt('输入专用歌单数字 ID，留空解除绑定。同步会移除榜外歌曲。',r.netease_playlist_id);
+   if(value!==null)act('archive_set_netease_id',{archive_id,netease_playlist_id:value.trim()},'确认修改绑定？');
+  });
+  add('重新归档',()=>act('archive_rebuild',{archive_id},'按当前有效帖子和截至期末的赞重建该期快照？'),true);
+ }else if(section==='users'){
   if(r.avatar_url){
    const pic=node('img','','avatar');pic.alt='头像';pic.loading='lazy';pic.src=r.avatar_url;head.append(pic);
    add('重置头像',()=>act('reset_avatar',{user_id:r.id},'确认重置 @'+r.username+' 的头像？'),true);
@@ -1558,14 +2101,78 @@ function show(r){
  }
  if(tools.childNodes.length)card.append(tools);return card;
 }
+let overview={},modalVersion=0;
+function popup(title){
+ $('modalTitle').textContent=title;$('modalBody').textContent='正在加载…';$('qrImage').hidden=true;
+ $('modal').showModal();return ++modalVersion;
+}
+$('closeModal').onclick=()=>$('modal').close();
+$('modal').onclose=()=>{++modalVersion;$('qrImage').removeAttribute('src');$('modalBody').textContent=''};
+async function viewLog(path,id){
+ const version=popup('反馈 #'+id+' · 日志');
+ try{
+  const res=await fetch(path,{cache:'no-store',redirect:'error',credentials:'same-origin'});
+  if(!res.ok)throw Error('日志暂不可用');
+  const content=await res.text();
+  if(version===modalVersion)$('modalBody').textContent=content;
+ }catch(e){if(version===modalVersion)$('modalBody').textContent=e.message}
+}
+$('qr').onclick=async()=>{
+ const version=popup('使用网易云音乐扫码登录');
+ try{
+  const qr=await api('/action',{action:'netease_qr_start'});
+  if(version!==modalVersion)return;
+  $('qrImage').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr.qr_svg);
+  $('qrImage').hidden=false;$('modalBody').textContent='等待扫码';
+  for(let i=0;i<75;i++){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   if(version!==modalVersion||!$('modal').open)return;
+   const status=await api('/action',{action:'netease_qr_poll',unikey:qr.unikey});
+   if(version!==modalVersion)return;
+   $('modalBody').textContent=status.message;
+   if(status.code===800)break;
+   if(status.code===803){$('modal').close();toast(status.message);await load();return}
+  }
+  $('qrImage').hidden=true;$('modalBody').textContent='二维码已过期，请关闭后重新扫码。';
+ }catch(e){if(version===modalVersion)$('modalBody').textContent=e.message}
+};
+$('manual').onsubmit=e=>{
+ e.preventDefault();const music_u=$('cookie').value.trim();$('cookie').value='';act('netease_save_cookie',{music_u});
+};
+$('unlink').onclick=()=>act('netease_clear_session',{},'清除服务器上的网易云登录信息？');
+$('syncAll').onclick=()=>act('netease_sync_all',{},'同步全部已归档和当期专用歌单？');
+$('feedbackSearch').onsubmit=e=>{e.preventDefault();load()};
+$('feedbackStatus').onchange=()=>load();
+$('backup').href=base+'/feedback/export';
+$('clearDone').onclick=()=>act('feedback_clear_done',{},'永久删除全部已处理反馈和附件？');
+$('bulk').onclick=()=>{
+ const ids=Array.from(document.querySelectorAll('input[name=picked]:checked'),b=>b.value);
+ if(!ids.length)return toast('请先选择反馈');
+ act('feedback_bulk_delete',{ids},'永久删除选中的 '+ids.length+' 条反馈？');
+};
+function showStats(){
+ $('stats').replaceChildren(...Object.entries(labels).map(([key,label])=>{
+  const tile=node('div','','tile');tile.append(node('small',label),node('b',overview[key]?.toLocaleString('zh-CN')??'—'));return tile;
+ }));
+}
 async function load(){
  const id=++serial;
  try{
-  const data=await api('/data?'+new URLSearchParams({section,page,q:$('query').value.trim()}));
+  const feedback=section==='feedback';
+  const params=feedback?{section,q:$('feedbackQuery').value.trim(),status:$('feedbackStatus').value}
+                       :{section,page,q:$('query').value.trim()};
+  const data=await api('/data?'+new URLSearchParams(params));
   if(id!==serial)return;
-  $('stats').replaceChildren(...Object.entries(labels).map(([key,label])=>{
-    const tile=node('div','','tile');tile.append(node('small',label),node('b',data.stats[key]));return tile;
-  }));
+  if(feedback){
+   Object.assign(overview,data.download_stats,{open:data.stats.open});
+  }else Object.assign(overview,data.stats);
+  showStats();
+  if(data.netease){
+   const s=data.netease;
+   $('botState').textContent=[s.account_nickname,s.account_uid,s.circuit_open?'已熔断':s.healthy?'健康':s.configured?'异常':'未登录',
+    s.last_sync_at?'上次同步 '+date(s.last_sync_at):'',s.last_error].filter(Boolean).join(' · ');
+   $('syncAll').disabled=!s.configured||s.circuit_open;
+  }
   if(data.words)$('terms').value=data.words.join('\n');
   $('list').replaceChildren(...data.items.map(show));
   if(section!=='words'&&!data.items.length)$('list').append(node('p','暂无记录','muted'));
@@ -1575,7 +2182,7 @@ async function load(){
 }
 function go(key){
  section=key;page=1;$('list').replaceChildren();$('pager').hidden=true;
- for(const [el,tab] of Object.entries({search:'users',forge:'titles',words:'words',boards:'boards'}))$(el).hidden=tab!==key;
+ for(const [el,tab] of Object.entries({feedback:'feedback',bot:'archives',search:'users',forge:'titles',words:'words',boards:'boards'}))$(el).hidden=tab!==key;
  for(const b of $('nav').children)b.setAttribute('aria-current',String(b.dataset.key===key));
  load();
 }
@@ -1583,7 +2190,13 @@ for(const [key,label] of Object.entries(sections)){
  const b=button(label,()=>go(key));b.dataset.key=key;$('nav').append(b);
 }
 $('search').onsubmit=e=>{e.preventDefault();page=1;load()};
-$('refresh').onclick=load;$('prev').onclick=()=>{page--;load()};$('next').onclick=()=>{page++;load()};
+async function overviewStats(){
+ try{
+  const fb=section==='feedback',data=await api('/data?section='+(fb?'boards':'feedback'));
+  Object.assign(overview,fb?data.stats:{...data.download_stats,open:data.stats.open});showStats();
+ }catch(e){toast(e.message)}
+}
+$('refresh').onclick=()=>{load();overviewStats()};$('prev').onclick=()=>{page--;load()};$('next').onclick=()=>{page++;load()};
 $('saveWords').onclick=()=>act('set_words',{words:$('terms').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},'保存并立即应用新词库？');
 $('settle').onclick=()=>act('settle',{period:'both'});
 $('logout').onclick=async()=>{
@@ -1592,7 +2205,7 @@ $('logout').onclick=async()=>{
  try{await api('/logout',{});location.replace(location.pathname)}
  catch(e){toast(e.message);busy=false}
 };
-preview();go('users');
+preview();go('users');overviewStats();
 </script></body></html>"""
 
 
@@ -1644,11 +2257,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         if binary:
+            if getattr(self, "attachment", None):
+                self.send_header("Content-Disposition", f'attachment; filename="{self.attachment}"')
             self.send_header("Content-Security-Policy", "default-src 'none'")
         elif nonce:
             self.send_header("Content-Security-Policy",
                              f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                             "connect-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                             "connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1711,22 +2326,26 @@ class Handler(BaseHTTPRequestHandler):
         json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         return data
 
-    def valid_admin_cookie(self):
+    def admin_cookie(self):
         cookies = SimpleCookie()
         try:
             cookies.load(self.headers.get("Cookie", ""))
         except CookieError:
-            return False
+            return ""
         found = cookies.get("limbus_admin")
-        return found is not None and secrets.compare_digest(
-            found.value.encode(), self.server.community.admin_cookie_value.encode())
+        return found.value if found else ""
 
     def route(self):
-        self.admin_cookie_header = None
+        self.admin_cookie_header = self.attachment = None
         try:
             parsed = urlsplit(self.path)
-            require(parsed.path.startswith(PREFIX + "/"), "接口不存在", 404)
-            path = parsed.path[len(PREFIX):]
+            if parsed.path == "/app/admin" or parsed.path.startswith("/app/admin/"):
+                path = parsed.path[len("/app"):]
+            else:
+                require(parsed.path.startswith(PREFIX + "/"), "接口不存在", 404)
+                path = parsed.path[len(PREFIX):]
+            if path.startswith("/admin/"):
+                path = path.rstrip("/")
             query = parse_qs(parsed.query, max_num_fields=16, errors="strict", keep_blank_values=path == "/admin")
             require(all(len(items) == 1 for items in query.values()), "请勿重复传递查询参数")
             q = {key: values[0] for key, values in query.items()}
@@ -1737,21 +2356,30 @@ class Handler(BaseHTTPRequestHandler):
                 require(match and len(self.headers.get_all("Authorization")) == 1, "登录凭据无效", 401)
                 token = match[1]
             admin_page = self.command == "GET" and path == "/admin"
-            admin_post = self.command == "POST" and path in ("/admin/login", "/admin/logout")
+            admin_post = self.command == "POST" and path.startswith("/admin/")
             if admin_post:
                 require(self.headers.get_content_type() == "application/json", "请提交 JSON 数据", 415)
             # An explicit bookmark token must be checked even when the browser has a valid cookie.
             admin = q.get("token", self.headers.get("X-Admin-Token")) if admin_page else (
                 self.headers.get("X-Admin-Token", q.get("token")))
-            cookie_admin = admin is None and (admin_page or path.startswith("/admin/")) and self.valid_admin_cookie()
+            cookie_admin = self.admin_cookie() if admin_page or path.startswith("/admin/") else ""
             result = self.server.community.dispatch(self.command, path, q, self.body(path), client_ip(self), token,
                                                     admin, cookie_admin=cookie_admin)
-            if (admin_page and "token" in q) or admin_post:
-                logout = path == "/admin/logout"
-                value = "" if logout else self.server.community.admin_cookie_value
-                lifetime = 0 if logout else 30 * 86400
-                self.admin_cookie_header = (f"limbus_admin={value}; Path={PREFIX}/admin; Max-Age={lifetime}; "
+            value = None
+            if admin_page and admin is not None:
+                value = self.server.community.issue_admin_session(client_ip(self), int(self.server.community.clock()))
+            elif admin_post and path in ("/admin/login", "/admin/auth/verify"):
+                value = result.pop("_session")
+            elif admin_post and path == "/admin/logout":
+                value = ""
+            if value is not None:
+                lifetime = SESSION_TTL if value else 0
+                self.admin_cookie_header = (f"limbus_admin={value}; Path=/app/; Max-Age={lifetime}; "
                                             "HttpOnly; Secure; SameSite=Strict")
+            if path == "/admin/feedback/export":
+                self.attachment = "limbus_feedback_backup.json"
+            elif path == "/admin/feedback/log" and q.get("download") == "1":
+                self.attachment = f"LimbusLyric_feedback_{number(q.get('id'))}.log"
             if isinstance(result, AudioFile):
                 self.send_audio(result)
             elif isinstance(result, tuple):
@@ -2043,5 +2671,19 @@ if __name__ == "__main__":
     os.umask(0o077)
     enable_preview = os.environ.get("COMMUNITY_PREVIEW_AUDIO", "1").strip() != "0"
     resolver = resolve_public_preview_audio if enable_preview else None
-    with CommunityServer(Community(audio_resolver=resolver)) as server:
+    community = Community(audio_resolver=resolver)
+
+    def roll_periods():
+        while True:
+            now = int(community.clock())
+            boundary = min(period_bounds(p, now)[1] for p in ("week", "month"))
+            time.sleep(max(1, boundary - now))
+            try:
+                with community.transaction(True) as db:
+                    settle(db, int(community.clock()))
+            except sqlite3.Error:
+                logging.exception("Periodic settlement failed")
+
+    threading.Thread(target=roll_periods, daemon=True, name="community-rollover").start()
+    with CommunityServer(community) as server:
         server.serve_forever()

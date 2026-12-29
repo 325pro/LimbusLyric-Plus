@@ -1,23 +1,33 @@
 {
-  "latestVersion": "1.7.1",
-  "latestVersionCode": 15,
-  "releasedAt": "2026-12-25",
+  "latestVersion": "1.7.2",
+  "latestVersionCode": 16,
+  "releasedAt": "2026-12-29",
   "releasePage": "https://aiwuxian.cc/app/",
   "packages": {
     "release": {
       "certSha256": "D8FE3F072E63FBD1F0FEA7583FC25E75A5BDE793C392D4B52CE09C09503E885C",
-      "url": "https://aiwuxian.cc/app/WuxianLyric_v1.7.1_install.apk",
-      "sha256": "54423af1a9ce1db00d86fd282e93b93b6a7753bbe6712ce82ae7f71dda6676cd",
-      "sizeBytes": 12146321
+      "url": "https://aiwuxian.cc/app/WuxianLyric_v1.7.2_install.apk",
+      "sha256": "a5768bb406de7e44273643b4f2038f119b444a532930bf92bbd043c0d09cc6ff",
+      "sizeBytes": 12162705
     },
     "legacy": {
       "certSha256": "02FAD9664C88DD8CEF9D2372D53DAFF95F6A1A170186613454975350154A3FF9",
-      "url": "https://aiwuxian.cc/app/WuxianLyric_v1.7.1_update.apk",
-      "sha256": "69ee9a6aa5b3e9492b89dac18588f26c2b97f758d824ae7d1eab5ccb56f66019",
-      "sizeBytes": 12146321
+      "url": "https://aiwuxian.cc/app/WuxianLyric_v1.7.2_update.apk",
+      "sha256": "22efc2805864c1fd804c004159f611e49c381522d293a6341186b2f5da0a7403",
+      "sizeBytes": 12162705
     }
   },
   "changelog": [
+    {
+      "version": "1.7.2",
+      "date": "2026-12-29",
+      "title": "乐友广场 v1.5.0 原生整单连播桥接、已装插件自动热更与静默小更新",
+      "notes": [
+        "新增原生整单连播桥接（playPlaylist / playRecommendedSongWithIds）：配合乐友广场插件 v1.5.0，QQ 音乐支持多首协议一步到位自动开播整张归档歌单，网易云支持直达服务端自动归档云歌单，单曲收听复用服务端预解析 ID 秒开。",
+        "已安装乐友广场插件的用户启动时支持后台静默校验热更至最新版（绝不打断正在浏览的广场页面，未安装用户继续保持 100% 零后台社区联网）。",
+        "优化版本更新公告策略：常规修 Bug 与小更新不再自动弹出更新公告打扰使用，随时可在「支持」页手动回看。"
+      ]
+    },
     {
       "version": "1.7.1",
       "date": "2026-12-25",
@@ -140,6 +150,6 @@
       ]
     }
   ],
-  "releaseDate": "2026-12-25",
-  "releaseNotes": "v1.7.1（桌面歌词贴底零抖动 + 双击解锁手势隔离 + 切屏宽度重置）：\n- 温馨提示：近期集中推进了品牌焕新、新形态上线与实机反馈修复，版本更新比较频繁，给大家带来较多的更新提示敬请谅解！\n- 彻底修复贴底大字号下长短句切换与动画收尾上下回弹，并统一末帧整数像素对齐消除微闪；\n- 修复锁定后双击解锁瞬间误触发拖动跳位的问题；\n- 补齐横竖屏旋转/换字体/单双行/动效切换时的宽度重置，并拆分同曲 seek 动画重置与切歌宽度重置。"
+  "releaseDate": "2026-12-29",
+  "releaseNotes": "v1.7.2（乐友广场 v1.5.0 原生整单连播桥接 + 已装插件自动热更 + 静默小更新）：\n- 新增原生整单连播桥接（playPlaylist / playRecommendedSongWithIds）：QQ 音乐支持多首协议一步开播归档歌单，网易云直达服务端自动归档云歌单，单曲收听复用服务端预解析 ID 秒开；\n- 已安装乐友广场插件的用户启动时支持后台静默校验热更至最新版（未安装用户继续保持 100% 零后台社区联网）；\n- 常规修 Bug 与小更新不再自动弹出更新公告打扰使用，随时可在「支持」页手动回看。"
 }

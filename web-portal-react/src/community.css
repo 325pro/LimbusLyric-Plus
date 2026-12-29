@@ -355,6 +355,28 @@
 .ly-topic-title h3 { font-size:clamp(19px,2.2vw,24px) }
 .ly-photo { display:block; margin-top:16px; width:fit-content; max-width:100%; cursor:zoom-in }
 .ly-photo img { display:block; max-width:100%; max-height:min(56vh,420px); border:1px solid var(--line); border-radius:16px }
+.ly-archive-picker {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:16px;
+  padding:12px 16px; border:1px solid #f1c2e930; color:#ffe3ef;
+}
+.ly-archive-picker > span,.ly-list-state { display:flex; align-items:center; gap:8px }
+.ly-archive-picker > span { font-weight:650; font-size:14px }
+.ly-archive-picker svg.lucide { color:var(--rose) }
+.plaza .ly-archive-picker select {
+  cursor:pointer; font-size:14px; color:#faeaf3; text-overflow:ellipsis;
+  background-color:#171120c9; padding:10px; min-height:42px;
+}
+.ly-archive-picker select:hover { border-color:#ffb4cc80 }
+.ly-list-state { flex-wrap:wrap; gap:5px 10px }
+.ly-list-state span {
+  border-radius:99px; padding:3px 9px; font-size:12px; font-weight:650; color:#ffccdc;
+  border:1px solid #ffc1d538; background:#e3a7b315; white-space:nowrap;
+}
+.ly-list-actions a.ly-netease {
+  border:1px solid #ffb4cc47; border-radius:99px; padding:6px 13px; background:#f999c514;
+  color:#ffd5df; white-space:nowrap;
+}
+.ly-list-actions a.ly-netease:hover { background:#f999c52b; border-color:#ffb4cc91 }
 .ly-playlist {
   display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr); gap:16px 20px;
   padding:var(--panel); background:radial-gradient(ellipse at top left,#84465c59,transparent 66%),
@@ -458,11 +480,14 @@
 @media (max-width:560px) {
   .ly-publish { display:flex; flex-wrap:wrap; gap:8px; width:100% }
   .ly-hero .ly-publish .btn { flex:1; min-width:105px; padding-inline:6px }
+  .ly-archive-picker { grid-template-columns:minmax(0,1fr); gap:7px; padding:12px }
+  .plaza .ly-archive-picker select { font-size:13px }
   .ly-playlist { gap:12px }
   .ly-mosaic { width:86px; border-radius:14px }
   .ly-list-info small,.ly-list-info p { font-size:12px }
   .ly-list-actions { justify-content:space-between }
   .ly-list-actions .btn { width:100%; margin:0 }
+  .ly-list-actions a.ly-netease { order:1; width:100% }
   .ly-song-actions .ly-external { font-size:11px }
   .plaza[data-playing=true] { --dock-space:182px }
   .ly-dock { width:calc(100% - 16px); bottom:calc(7px + env(safe-area-inset-bottom)); border-radius:17px;
@@ -484,4 +509,3 @@
   .ly-song:has(.ly-track-play) { flex-wrap:wrap }
   .ly-song-actions:has(.ly-track-play) { width:100%; display:flex; align-items:center; gap:14px }
 }
-

@@ -68,10 +68,12 @@ from wuxian_lyric.updater.app_updater import (
 )
 from wuxian_lyric.version import (
     LINUX_UPDATE_MANIFEST_URL,
+    PC_BETA_UPDATE_MANIFEST_URL,
     PC_UPDATE_MANIFEST_URL,
     is_newer_version,
     parse_version_key,
     update_manifest_url,
+    update_manifest_urls,
 )
 
 
@@ -2015,14 +2017,92 @@ class TestQtCompatPluginsAndUpdater:
             assert _rel_lum(adapted["rose"]) > _rel_lum(adapted["field"]) + 0.25
             assert _rel_lum(adapted["rose"]) > _rel_lum(adapted["bg"]) + 0.25
 
+    def test_windows_update_channels(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        beta, stable = PC_BETA_UPDATE_MANIFEST_URL, PC_UPDATE_MANIFEST_URL
+        versions = {beta: "3.0.9", stable: "2.1.1"}
+        calls = []
+
+        def fetch(method, url, **kwargs):
+            calls.append(url)
+            if url not in versions:
+                raise OSError("offline")
+            return _MockHTTPResp(content=json.dumps({"version": versions[url]}).encode(), url=url)
+
+        monkeypatch.setattr("wuxian_lyric.updater.app_updater.request_with_proxy_fallback", fetch)
+        updater = AppUpdater(current_version="3.0.8", updates_dir=tmp_path)
+        assert updater.check_for_updates().version == "3.0.9"
+        assert calls == [beta, stable]
+        versions[stable] = "3.1.0"
+        assert updater.check_for_updates().version == "3.1.0"
+        del versions[beta]
+        assert updater.check_for_updates().version == "3.1.0"
+        versions[stable] = "2.1.1"
+        assert updater.check_for_updates() is None
+        calls.clear()
+        single = AppUpdater(manifest_url=stable, manifest_urls=(beta,), current_version="3.0.8", updates_dir=tmp_path)
+        assert single.check_for_updates() is None
+        assert calls == [stable]
+        versions.clear()
+        with pytest.raises(UpdateError):
+            updater.check_for_updates()
+
+    def test_windows_silent_install_flags(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        installer = tmp_path / "setup.exe"
+        installer.write_bytes(b"test-only")
+        updater = AppUpdater(updates_dir=tmp_path)
+        spawn = MagicMock()
+        monkeypatch.setattr("wuxian_lyric.updater.app_updater.subprocess.Popen", spawn)
+        assert updater.can_silent_install(str(tmp_path))
+        for launch in (True, False):
+            ok, _ = updater.apply_update(installer, install_dir=str(tmp_path), launch_after=launch)
+            assert ok
+            assert spawn.call_args.args[0] == [
+                str(installer), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                f"/DIR={tmp_path}", f"/LIMBUSAUTOUPDATE={int(launch)}",
+            ]
+        assert spawn.call_count == 2
+        ok, _ = updater.apply_update(installer, install_dir=str(tmp_path / "missing"), launch_after=False)
+        assert not ok and spawn.call_count == 2
+
+    def test_appimage_update_on_exit_preserves_backup_without_launch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        updater = AppUpdater(updates_dir=tmp_path)
+        active = tmp_path / "running.AppImage"
+        artifact = tmp_path / "new.AppImage"
+        active.write_bytes(b"old")
+        artifact.write_bytes(b"new")
+        spawn = MagicMock()
+        monkeypatch.setattr("wuxian_lyric.updater.app_updater.subprocess.Popen", spawn)
+        ok, _ = updater._atomic_replace_appimage(
+            artifact, active, expected_sha256=hashlib.sha256(b"new").hexdigest(), launch_after=False
+        )
+        assert ok and active.read_bytes() == b"new"
+        assert [p.read_bytes() for p in tmp_path.glob("running.AppImage.prev.*")] == [b"old"]
+        spawn.assert_not_called()
+
+    def test_announcement_requires_explicit_opt_in(self) -> None:
+        from wuxian_lyric.ui.dialogs import should_show_announcement
+
+        config = MagicMock()
+        config.get.side_effect = lambda *args, default=None: default
+        assert not should_show_announcement(config)
+        assert not should_show_announcement(config, announcement={})
+        assert not should_show_announcement(config, announcement={"popup_enabled": False})
+        assert should_show_announcement(config, announcement={"popup_enabled": True})
+
     def test_app_updater_manifest_selection_semver_and_sha256(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Platform-appropriate manifest URL selection
         monkeypatch.setattr("wuxian_lyric.version.sys.platform", "linux")
         assert update_manifest_url() == LINUX_UPDATE_MANIFEST_URL
+        assert update_manifest_urls() == (LINUX_UPDATE_MANIFEST_URL,)
         monkeypatch.setattr("wuxian_lyric.version.sys.platform", "win32")
-        assert update_manifest_url() == PC_UPDATE_MANIFEST_URL
+        assert update_manifest_url() == PC_BETA_UPDATE_MANIFEST_URL
+        assert update_manifest_urls() == (PC_BETA_UPDATE_MANIFEST_URL, PC_UPDATE_MANIFEST_URL)
 
         # Semver pre-release ordering: alpha < beta < rc < stable
         keys = [
