@@ -11,8 +11,8 @@
 > *「为了让更多人有免费的，更好的体验」*
 
 [![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.0.6%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.6)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.6%20Beta%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.6)
+[![Linux](https://img.shields.io/badge/Linux-v3.0.7%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.7)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.7%20Beta%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.7)
 [![Android](https://img.shields.io/badge/Android-v1.7.1%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
@@ -43,8 +43,8 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 
 | 平台 | 当前版本 | 推荐获取方式 | 亮点与说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | **v2.1.1**（正式版）<br>**v3.0.6**（可选实验版）<br>**x86 强兼复古版**（200 KB） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>实验版 & 32 位强兼版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**；v3.0.6 新增家电级复古极速模式，另附 200 KB 纯 C 32 位 `WuxianLyric_Legacy_Win32_x86.exe` 原生强兼 Win7 32 位 / XP SP3 / 512MB 老机 |
-| **Linux** | **v3.0.6**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.6) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、一行懒人命令、家电级复古极速模式（`--retro`）、老硬件排障卡与 Arch `PKGBUILD.source` |
+| **Windows** | **v2.1.1**（正式版）<br>**v3.0.7**（可选实验版）<br>**x86 强兼复古版**（209 KB） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>实验版 & 32 位强兼版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**；v3.0.7 新增后台显卡性能实测与自动优化、修复高分屏灵动岛扫光截断，32 位 `WuxianLyric_Legacy_Win32_x86.exe`（209 KB）新增全屏艺术斜排模式（`--art`） |
+| **Linux** | **v3.0.7**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.7) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、后台显卡测速智能降负（支持强行启用 GPU）、修复 X11 灵动岛展开瞬缩、家电级复古极速模式（`--retro`）与 Arch `PKGBUILD.source` |
 | **Android** | **v1.7.1**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
 
 ### ⚡ Linux 一行懒人安装（全发行版通用 · 自动校验 SHA-256）
@@ -101,7 +101,8 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 ## 📋 近期版本亮点
 
-- **`v3.0.6`（2026-12-28 · Linux 正式版 & Windows 可选实验版 + 32 位强兼复古版）**：新增家电级 **「🕹️ 复古极速模式（`--retro`）」**（零显存纯 2D 直绘、每句 1 帧瞬切 0 FPS 休眠、4 MB 内存上限、480×320 小屏自适应、单帧提速高达 18.9×）与 Linux 显眼老硬件排障卡片；同步推出仅 **200 KB** 的纯 C 原生 32 位 **「强兼复古版」**（`legacy-win32/`，实机私有内存 2.68 MiB，原生支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与带屏家电工控机）。
+- **`v3.0.7`（2026-12-29 · Linux 正式版 & Windows 可选实验版 + 32 位强兼艺术提词升级）**：新增后台独立子进程**真显卡离屏性能实测**与自动轻量化降负（托盘 + 首页横幅通知，支持一键 **「⚡ 仍强行启用 GPU」**）、3D 艺术提词阴影缓存减负 75%；修复 **Linux X11 灵动岛展开鼠标下移即收起** 与 **高分屏 OpenGL2 灵动岛逐字扫光提前截断**；32 位纯 C **「强兼复古版」**（`209 KB`，实机私有内存 `3.31 MiB`）重磅新增全屏斜排 **艺术提词模式（`--art` / 托盘一键切换）**！
+- **`v3.0.6`（2026-12-28 · Linux 正式版 & Windows 可选实验版 + 32 位强兼复古版）**：新增家电级 **「🕹️ 复古极速模式（`--retro`）」**（零显存纯 2D 直绘、每句 1 帧瞬切 0 FPS 休眠、4 MB 内存上限、480×320 小屏自适应、单帧提速高达 18.9×）与 Linux 显眼老硬件排障卡片；同步推出仅 **200 KB** 的纯 C 原生 32 位 **「强兼复古版」**（`legacy-win32/`，原生支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与带屏家电工控机）。
 - **`v3.0.5`（2026-12-28 · Linux 正式版 & Windows 可选实验版）**：彻底根治 Linux 老显卡（如 ATI RV515）及 Arch 等滚动发行版启动 `Could not initialize GLX -> Aborted` 闪退——移除启动期共享 OpenGL 上下文并改为独立子进程隔离探测（`--probe-gpu`）、X11 无合成器提前短路，并统一清理 AppImage 中会冲突宿主 Mesa/LLVM 的旧版 `libstdc++` / `libX11` / `libxcb-glx` / `libexpat` / `libzstd` 运行库。
 - **`v3.0.4`（2026-12-27 · Linux 正式版 & Windows 可选实验版）**：新增通用 OpenGL 2.0 / ES 2.0 硬件加速、全新「经典巴士 · 3D 纵深强化」与围绕中心区域 3D 环绕、修复 Arch / CachyOS Wayland Qt6 私有 API 跨版本加载问题（#1）、新增全局单实例防多开与三形态柔缓暂停自动隐藏。
 - **`v2.1.1` / `Android v1.7.1`（2026-12-25 · 稳定正式版）**：品牌焕新为 **无限歌词（WuxianLyric）**，实现三态同开与严格译文隔离；Android 端新增挖孔屏灵动岛、桌面歌词锁定后双击快捷解锁与贴底零回弹渲染。
@@ -114,8 +115,8 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 | 目录 | 说明 |
 | :--- | :--- |
-| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.6 正式版 / Windows v3.0.6 实验版）**：Python + PySide6 / Qt6，含隔离探测 OpenGL 2.0 GPU 加速、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
-| `legacy-win32/` | **纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，200 KB）**：零外部运行库、Win32 GDI 双缓冲单文件 EXE，支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与工控屏，内置 SPlayer-Next、千千静听/Winamp/网易云等标题搜词、本地 LRC 与「本机强兼体检」。 |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.0.7 正式版 / Windows v3.0.7 实验版）**：Python + PySide6 / Qt6，含后台性能实测 OpenGL 2.0 GPU 加速与自动降负、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
+| `legacy-win32/` | **纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB）**：零外部运行库、Win32 GDI 单文件 EXE，支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与工控屏，内置经典歌词条与全屏倾斜**艺术提词模式（`--art`）**、SPlayer-Next、千千静听/Winamp/网易云等标题搜词、本地 LRC 与「本机强兼体检」。 |
 | `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose 硬件加速悬浮窗、三形态与独立双语、四大混合词源、自定义字体/底图、应用内带日志反馈与同签名原地更新。 |
 | `pc-extension/` | **Windows 正式版增强与插件（v2.1.1）**：三态同开悬浮引擎、托盘快捷控制、SPlayer-Next 毫秒级直连、AI 乐评与 `.ttml` 双语回传插件（`limbus-ai-assistant.js`）、截屏自动关词与 Inno Setup 打包脚本。 |
 | `web-portal-react/` | **官方 React 发布、互动预览与乐友广场前端**：实时三态交互预览、全平台下载中心、免登录反馈页与「无限乐友广场」。 |

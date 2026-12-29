@@ -887,7 +887,25 @@ typedef struct {
 } Control;
 typedef struct {
     WCHAR status[384], main[LYRIC_LEN], sub[LYRIC_LEN];
+    DWORD track;
+    unsigned generation;
+    int line;
 } Frame;
+
+/* Stable across pauses, position updates and runs. Keep the source generation
+   separate so restarting a song clears history without changing its layout. */
+static DWORD track_seed(const Song *song, const Control *c)
+{
+    const WCHAR *fields[] = {song->player, song->id, song->title, song->artist,
+                             c->source == LOCAL_SOURCE ? c->file : L""};
+    DWORD hash = 2166136261u;
+    size_t i;
+    for (i = 0; i < COUNT(fields); ++i) {
+        const WCHAR *p = fields[i];
+        do { hash = (hash ^ *p) * 16777619u; } while (*p++);
+    }
+    return hash;
+}
 
 static HWND window;
 static CRITICAL_SECTION lock;
@@ -1088,11 +1106,14 @@ static void poll_player(Playback *p, const Control *c, BOOL winsock)
 static DWORD render_state(const Playback *p, const Control *c)
 {
     DWORD now = GetTickCount(), wait = INFINITE;
-    Frame f = {{0},{0},{0}};
+    Frame f = {0};
     int pos = position_at(p, now), adjusted = pos + c->offset;
     int i;
     if (p->mode == DEMO) adjusted = (adjusted % 24000 + 24000) % 24000;
     i = line_at(&p->book, adjusted);
+    f.track = track_seed(&p->song, c);
+    f.generation = c->generation;
+    f.line = i;
     if (p->mode == IDLE) {
         COPY(f.status, L"待机 · 等待播放器");
         COPY(f.main, L"无限歌词 · 强兼复古版");
@@ -1161,10 +1182,12 @@ static DWORD WINAPI sync_worker(void *arg)
 }
 
 /* Everything below lives on the UI thread. */
-typedef struct { int x, y, font, solid, locked, display; } Settings;
+typedef struct { int x, y, font, solid, locked, display, art; } Settings;
+typedef struct { Frame lines[3]; int count; } ArtStack;
 static Settings cfg;
 static WCHAR ini[MAX_PATH];
-static Frame current;
+static ArtStack stage;
+static BOOL temporary_art, art_active;
 static HICON app_icon;
 static UINT taskbar_created;
 static BOOL tray_ok;
@@ -1200,6 +1223,7 @@ static void load_settings(void)
     cfg.x = (int)GetPrivateProfileIntW(L"legacy", L"x", INT_MIN, ini);
     cfg.y = (int)GetPrivateProfileIntW(L"legacy", L"y", INT_MIN, ini);
     cfg.font = bound((int)GetPrivateProfileIntW(L"legacy", L"font", 1, ini), 0, 3);
+    cfg.art = !!GetPrivateProfileIntW(L"legacy", L"art", 0, ini);
     cfg.solid = !!GetPrivateProfileIntW(L"legacy", L"solid", 0, ini);
     cfg.locked = !!GetPrivateProfileIntW(L"legacy", L"locked", 0, ini);
     cfg.display = bound((int)GetPrivateProfileIntW(L"legacy", L"display", 0, ini), 0, 2);
@@ -1212,9 +1236,12 @@ static void save_int(const WCHAR *key, int value)
 }
 static void save_settings(void)
 {
-    if (!*ini) return;
-    save_int(L"x", cfg.x);
-    save_int(L"y", cfg.y);
+    if (!*ini || temporary_art) return;
+    if (cfg.x != INT_MIN && cfg.y != INT_MIN) {
+        save_int(L"x", cfg.x);
+        save_int(L"y", cfg.y);
+    }
+    save_int(L"art", cfg.art);
     save_int(L"font", cfg.font);
     save_int(L"solid", cfg.solid);
     save_int(L"locked", cfg.locked);
@@ -1242,8 +1269,21 @@ static void position_window(HWND hwnd)
 {
     BOOL reset = cfg.x < -65535 || cfg.y < -65535 || cfg.x > 65535 || cfg.y > 65535;
     POINT pt = {reset ? 0 : cfg.x, reset ? 0 : cfg.y};
-    RECT r = work_area(pt);
-    SIZE s = bar_size(r.right - r.left, r.bottom - r.top, sizes[cfg.font], !cfg.display);
+    RECT r;
+    SIZE s;
+    if (art_active && reset) {
+        RECT previous;
+        if (IsWindowVisible(hwnd) && GetWindowRect(hwnd, &previous)) {
+            pt.x = (previous.left + previous.right) / 2;
+            pt.y = (previous.top + previous.bottom) / 2;
+        } else GetCursorPos(&pt);
+    }
+    r = work_area(pt);
+    if (art_active) {
+        SetWindowPos(hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+        return;
+    }
+    s = bar_size(r.right - r.left, r.bottom - r.top, sizes[cfg.font], !cfg.display);
     if (reset) {
         cfg.x = r.left + (r.right - r.left - s.cx) / 2;
         cfg.y = r.bottom - s.cy - (r.bottom - r.top) / 10;
@@ -1255,15 +1295,32 @@ static void position_window(HWND hwnd)
 static void apply_style(HWND hwnd)
 {
     LONG ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
-    /* An opaque layered window with alpha=255 allows locked cross-process
-       click-through too. Unlocked solid mode needs no layered surface. */
-    if (!cfg.solid || cfg.locked) ex |= WS_EX_LAYERED;
-    if (cfg.locked) ex |= WS_EX_TRANSPARENT;
+    BOOL art = cfg.art && tray_ok;
+    BOOL switching = art != art_active;
+    BOOL reshow = switching && IsWindowVisible(hwnd);
+    /* Never stretch an opaque bar over the desktop, even during a mode switch. */
+    if (reshow) ShowWindow(hwnd, SW_HIDE);
+    if (switching) {
+        stage.count = stage.count ? 1 : 0;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+    }
+    if (art || !cfg.solid || cfg.locked) ex |= WS_EX_LAYERED;
+    if (art || cfg.locked) ex |= WS_EX_TRANSPARENT;
     SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
-    if (!cfg.solid) SetLayeredWindowAttributes(hwnd, KEY_RGB, 255, LWA_COLORKEY);
-    else if (cfg.locked) SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+    if (art || !cfg.solid) {
+        BOOL keyed = SetLayeredWindowAttributes(hwnd, KEY_RGB, 255, LWA_COLORKEY);
+        if (art && (!keyed || !(GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT))) {
+            /* Driver cannot key a layered window. Fall back to a small bar. */
+            art = FALSE;
+            if (!cfg.locked) SetWindowLongW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
+        }
+    } else if (cfg.locked) {
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+    }
+    art_active = art;
     position_window(hwnd);
     InvalidateRect(hwnd, NULL, FALSE);
+    if (reshow) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 }
 static void text_line(HDC dc, const WCHAR *text, RECT r, int px, COLORREF color)
 {
@@ -1299,6 +1356,281 @@ static void text_line(HDC dc, const WCHAR *text, RECT r, int px, COLORREF color)
         DeleteObject(font);
     }
 }
+/* One UI-owned stack. Playback metadata may change without advancing a line. */
+static BOOL present_frame(ArtStack *stack, const Frame *next, BOOL art)
+{
+    Frame *old = stack->lines;
+    BOOL new_song = !stack->count || old->track != next->track ||
+                    old->generation != next->generation;
+    BOOL step = old->line != next->line;
+    BOOL changed = wcscmp(old->main, next->main) || wcscmp(old->sub, next->sub);
+    /* Never promote a title, loading message or pre-seek line to history. */
+    if (!art || new_song || !*next->main || next->line < 0 || old->line < 0 ||
+        (step && next->line != old->line + 1)) {
+        stack->count = 1;
+    } else if (step) {
+        if (stack->count < (int)COUNT(stack->lines)) ++stack->count;
+        memmove(old + 1, old, (stack->count - 1) * sizeof(*old));
+    }
+    *old = *next;
+    return changed || (art && (new_song || step));
+}
+
+/* Clockwise screen Y is down. Positive GDI escapement rotates the baseline
+   toward the upper right. The second column of this rotation is its normal. */
+static POINT art_rotate(int x, int y, int degrees)
+{
+    static const int trig[17][2] = {
+        {100000,0}, {99985,1745}, {99939,3490}, {99863,5234}, {99756,6976},
+        {99619,8716}, {99452,10453}, {99255,12187}, {99027,13917}, {98769,15643},
+        {98481,17365}, {98163,19081}, {97815,20791}, {97437,22495}, {97030,24192},
+        {96593,25882}, {96126,27564}
+    };
+    int a = abs(degrees), c = trig[a][0], s = degrees < 0 ? -trig[a][1] : trig[a][1];
+    POINT p = {MulDiv(x, c, 100000) + MulDiv(y, s, 100000),
+               MulDiv(y, c, 100000) - MulDiv(x, s, 100000)};
+    return p;
+}
+
+typedef struct {
+    WCHAR text[LYRIC_LEN];
+    int px, width, height, ascent;
+    POINT base;
+} ArtRow;
+
+typedef struct {
+    ArtRow rows[2];
+    int count, degrees;
+    RECT box;
+} ArtBlock;
+
+static int CALLBACK found_face(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM data)
+{
+    (void)lf;
+    (void)tm;
+    if (!(type & TRUETYPE_FONTTYPE)) return 1;
+    *(BOOL *)data = TRUE;
+    return 0;
+}
+
+static const WCHAR *art_face(HDC dc)
+{
+    static const WCHAR *const faces[] = {
+        L"KaiTi", L"楷体", L"KaiTi_GB2312", L"STKaiti", L"华文楷体",
+        L"FangSong", L"仿宋", L"Microsoft YaHei", L"微软雅黑", L"SimHei", L"黑体", L"SimSun", L"宋体"
+    };
+    static const WCHAR *chosen;
+    LOGFONTW lf = {0};
+    size_t i;
+    if (chosen) return chosen;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    for (i = 0; i < COUNT(faces); ++i) {
+        BOOL found = FALSE;
+        COPY(lf.lfFaceName, faces[i]);
+        EnumFontFamiliesExW(dc, &lf, found_face, (LPARAM)&found, 0);
+        if (found) return chosen = faces[i];
+    }
+    return chosen = L"SimSun";
+}
+
+static HFONT art_font(HDC dc, int px, int degrees)
+{
+    return CreateFontW(-px, 0, degrees * 10, degrees * 10, FW_BOLD, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS,
+                       NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, art_face(dc));
+}
+
+/* Measure along the unrotated baseline. Only elide after reaching the minimum
+   legible size, and never leave half a UTF-16 surrogate in the visible prefix. */
+static BOOL measure_art_row(HDC dc, ArtRow *row, const WCHAR *text, int px, int limit)
+{
+    HFONT font = art_font(dc, px, 0);
+    HGDIOBJ old;
+    TEXTMETRICW tm;
+    SIZE extent, dots;
+    int len;
+    BOOL ok = FALSE;
+    if (!font) return FALSE;
+    old = SelectObject(dc, font);
+    if (!old) { DeleteObject(font); return FALSE; }
+    COPY(row->text, text);
+    len = (int)wcslen(row->text);
+    if (!GetTextMetricsW(dc, &tm) || !GetTextExtentPoint32W(dc, row->text, len, &extent)) goto done;
+    if (limit && extent.cx > limit) {
+        int fit = 0;
+        if (!GetTextExtentPoint32W(dc, L"…", 1, &dots) ||
+            !GetTextExtentExPointW(dc, row->text, len, max(0, limit - dots.cx), &fit, NULL, &extent))
+            goto done;
+        fit = bound(fit, 0, LYRIC_LEN - 2);
+        if (fit && row->text[fit-1] >= 0xd800 && row->text[fit-1] <= 0xdbff) --fit;
+        row->text[fit] = L'…';
+        row->text[fit+1] = 0;
+        if (!GetTextExtentPoint32W(dc, row->text, fit + 1, &extent)) goto done;
+    }
+    row->px = px;
+    row->width = extent.cx;
+    row->height = max(tm.tmHeight, extent.cy);
+    row->ascent = tm.tmAscent;
+    ok = TRUE;
+done:
+    SelectObject(dc, old);
+    DeleteObject(font);
+    return ok;
+}
+
+static POINT art_corner(const ArtRow *row, int degrees, int corner)
+{
+    POINT p = art_rotate((corner & 1) ? row->width : 0,
+                         ((corner & 2) ? row->height : 0) - row->ascent, degrees);
+    p.x += row->base.x;
+    p.y += row->base.y;
+    return p;
+}
+
+/* Center both baselines on a common normal. Union all eight corners rather
+   than reserving a diagonal for the longest line twice. */
+static void art_bounds(ArtBlock *block)
+{
+    int r, corner, top = 0, pad = 6 + block->rows[0].px / 8;
+    RECT *box = &block->box;
+    for (r = 0; r < block->count; ++r) {
+        ArtRow *row = &block->rows[r];
+        row->base = art_rotate(-row->width / 2, top + row->ascent, block->degrees);
+        for (corner = 0; corner < 4; ++corner) {
+            POINT p = art_corner(row, block->degrees, corner);
+            if (!r && !corner) SetRect(box, p.x, p.y, p.x, p.y);
+            box->left = min(box->left, p.x);
+            box->right = max(box->right, p.x);
+            box->top = min(box->top, p.y);
+            box->bottom = max(box->bottom, p.y);
+        }
+        top += row->height + max(2, row->px / 9);
+    }
+    InflateRect(box, pad, pad);
+}
+
+static BOOL art_layout(HDC dc, ArtBlock *block, const Frame *frame, int depth,
+                       int display, int font_px, int w, int h)
+{
+    static const int scale[] = {100, 78, 62};
+    const WCHAR *primary = display == 2 && *frame->sub ? frame->sub : frame->main;
+    DWORD index = (DWORD)max(0, frame->line);
+    DWORD seed = frame->track ^ ((index + 1u) * 2654435761u);
+    int lane, y0, y1, angle, sign, px, bw, bh, dx, dy, r;
+    int min_px = 12 - depth;
+    if (!*primary || w < 64 || h < 96) return FALSE;
+    seed ^= seed >> 16;
+    seed *= 2246822519u;
+    seed ^= seed >> 13;
+    /* Each group of three consecutive lines occupies three different bands.
+       A line keeps its band when it recedes, including repeated lyrics. */
+    lane = (int)((index + frame->track % 3u) % 3u);
+    y0 = h * lane / 3;
+    y1 = h * (lane + 1) / 3;
+    angle = w < 520 ? 3 + (int)(seed % 6u) : 6 + (int)(seed % 11u);
+    sign = (index ^ frame->track) & 1u ? -1 : 1;
+    px = MulDiv(font_px, w < 520 ? 100 : 140, 100);
+    px = max(min_px, MulDiv(px, scale[depth], 100));
+    block->count = !display && *frame->sub ? 2 : 1;
+    for (;;) {
+        int limit = px == min_px ? min(w - 20, (y1 - y0) * 14) : 0;
+        if (!measure_art_row(dc, &block->rows[0], primary, px, limit)) return FALSE;
+        if (block->count == 2 && !measure_art_row(dc, &block->rows[1], frame->sub,
+                                                  max(9, px * 7 / 10), limit)) return FALSE;
+        block->degrees = sign * angle;
+        art_bounds(block);
+        bw = block->box.right - block->box.left;
+        bh = block->box.bottom - block->box.top;
+        if (bw <= w && bh <= y1 - y0) break;
+        if (px > min_px) {
+            int fit = min(MulDiv(px, w, bw), MulDiv(px, y1 - y0, bh));
+            px = max(min_px, min(px - 1, fit));
+        } else if (angle > 1) {
+            --angle;
+        } else return FALSE;
+    }
+    dx = MulDiv(w - bw, 10 + (int)((seed >> 8) % 81u), 100) - block->box.left;
+    dy = y0 + MulDiv(y1 - y0 - bh, 20 + (int)((seed >> 17) % 61u), 100) - block->box.top;
+    OffsetRect(&block->box, dx, dy);
+    for (r = 0; r < block->count; ++r) {
+        block->rows[r].base.x += dx;
+        block->rows[r].base.y += dy;
+    }
+    return TRUE;
+}
+
+static void draw_art_block(HDC dc, const ArtBlock *block, int depth, int top)
+{
+    static const COLORREF inks[3][2] = {
+        {RGB(255,249,224), RGB(255,211,138)},
+        {RGB(201,180,216), RGB(182,160,199)},
+        {RGB(149,124,169), RGB(133,110,156)}
+    };
+    static const int outline[][2] = {{-1,0}, {1,0}, {0,-1}, {0,1}};
+    int r;
+    for (r = 0; r < block->count; ++r) {
+        const ArtRow *row = &block->rows[r];
+        HFONT font = art_font(dc, row->px, block->degrees);
+        HGDIOBJ old;
+        int x = row->base.x, y = row->base.y - top, n = (int)wcslen(row->text);
+        size_t i;
+        if (!font) continue;
+        old = SelectObject(dc, font);
+        if (!old) { DeleteObject(font); continue; }
+        SetTextColor(dc, RGB(33,19,49));
+        TextOutW(dc, x + 2, y + 3, row->text, n);
+        for (i = 0; i < COUNT(outline); ++i) {
+            if (!depth && i == 3) SetTextColor(dc, RGB(153,92,44));
+            TextOutW(dc, x + outline[i][0], y + outline[i][1], row->text, n);
+        }
+        SetTextColor(dc, inks[depth][r]);
+        TextOutW(dc, x, y, row->text, n);
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+}
+
+/* Double-buffer one horizontal strip at a time. Even a 3840-wide 32-bit
+   desktop uses less than 2 MiB of scratch bitmap, released after this paint. */
+static void paint_art(HDC screen, const RECT *client, const RECT *dirty)
+{
+    ArtBlock blocks[3];
+    BOOL placed[3] = {FALSE};
+    int w = client->right, h = client->bottom, depth, y, rows = min(h, 128);
+    HDC mem;
+    HBITMAP bmp;
+    HGDIOBJ old;
+    if (w <= 0 || h <= 0) return;
+    mem = CreateCompatibleDC(screen);
+    bmp = mem ? CreateCompatibleBitmap(screen, w, rows) : NULL;
+    old = bmp ? SelectObject(mem, bmp) : NULL;
+    if (!old) {
+        if (mem) DeleteDC(mem);
+        if (bmp) DeleteObject(bmp);
+        mem = screen;
+        rows = h;
+    }
+    SetTextAlign(mem, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+    SetBkMode(mem, TRANSPARENT);
+    SetDCBrushColor(mem, KEY_RGB);
+    for (depth = 0; depth < stage.count; ++depth)
+        placed[depth] = art_layout(mem, &blocks[depth], &stage.lines[depth], depth, cfg.display,
+                                   sizes[cfg.font], w, h);
+    for (y = old ? dirty->top : 0; y < dirty->bottom; y += rows) {
+        RECT strip = {0, 0, w, min(rows, h - y)};
+        FillRect(mem, &strip, (HBRUSH)GetStockObject(DC_BRUSH));
+        for (depth = stage.count - 1; depth >= 0; --depth)
+            if (placed[depth] && blocks[depth].box.bottom > y && blocks[depth].box.top < y + strip.bottom)
+                draw_art_block(mem, &blocks[depth], depth, y);
+        if (old) BitBlt(screen, 0, y, w, strip.bottom, mem, 0, 0, SRCCOPY);
+    }
+    if (old) {
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+    }
+}
+
 static void paint(HWND hwnd)
 {
     PAINTSTRUCT ps;
@@ -1307,10 +1639,16 @@ static void paint(HWND hwnd)
     HBITMAP bmp;
     HGDIOBJ old = NULL;
     HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
-    BOOL dual = !cfg.display && current.sub[0];
-    const WCHAR *main_text = cfg.display == 2 && current.sub[0] ? current.sub : current.main;
+    const Frame *current = &stage.lines[0];
+    BOOL dual = !cfg.display && current->sub[0];
+    const WCHAR *main_text = cfg.display == 2 && current->sub[0] ? current->sub : current->main;
     int px = sizes[cfg.font];
     GetClientRect(hwnd, &r);
+    if (art_active) {
+        paint_art(screen, &r, &ps.rcPaint);
+        EndPaint(hwnd, &ps);
+        return;
+    }
     mem = CreateCompatibleDC(screen);
     bmp = mem ? CreateCompatibleBitmap(screen, r.right, r.bottom) : NULL;
     if (bmp) old = SelectObject(mem, bmp);
@@ -1335,7 +1673,7 @@ static void paint(HWND hwnd)
         bottom.top = top.bottom;
     }
     text_line(mem, main_text, top, px, RGB(255,248,224));
-    if (dual) text_line(mem, current.sub, bottom, px * 3 / 4, RGB(255,192,224));
+    if (dual) text_line(mem, current->sub, bottom, px * 3 / 4, RGB(255,192,224));
     if (bmp) {
         BitBlt(screen, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
@@ -1378,7 +1716,7 @@ static void health(HWND hwnd)
     FMT(report, L"%ls · %ls\n物理内存  %ls\n本进程  %ls\n主屏幕  %d × %d\n"
         L"绘制  GDI · %ls\n应用自建 GPU 纹理 / FBO  0 MB\n系统显示缓冲另计\n\n强兼评价  %ls",
         ver, arch, physical, working, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN),
-        cfg.solid ? L"深色实体条" : L"色键透明纯字", opinion);
+        art_active ? L"艺术提词 · 全屏斜排" : cfg.solid ? L"深色实体条" : L"色键透明纯字", opinion);
     MessageBoxW(hwnd, report, TITLE L" · 体检单", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
 }
 static BOOL tray(HWND hwnd, DWORD op)
@@ -1396,7 +1734,7 @@ static BOOL tray(HWND hwnd, DWORD op)
 }
 enum {
     LOCK_BAR = 100, STYLE_TEXT, STYLE_SOLID, CHOOSE, DEMO_CMD, AUTO_CMD, TITLE_CMD,
-    OFFSET_EARLY, OFFSET_LATE, OFFSET_ZERO, CHECK_PC, QUIT_CMD, RESTART, PAUSE_CMD,
+    OFFSET_EARLY, OFFSET_LATE, OFFSET_ZERO, CHECK_PC, QUIT_CMD, RESTART, PAUSE_CMD, ART_CMD,
     SIZE_BASE = 200, MODE_BASE = 210
 };
 static void choose_file(HWND hwnd)
@@ -1424,7 +1762,14 @@ static void command(HWND hwnd, UINT cmd)
     if (cmd == QUIT_CMD) { DestroyWindow(hwnd); return; }
     if (cmd == CHECK_PC) { health(hwnd); return; }
     if (cmd == CHOOSE) { choose_file(hwnd); return; }
-    if (cmd == LOCK_BAR) cfg.locked = tray_ok && !cfg.locked;
+    if (cmd == ART_CMD) {
+        if (!tray_ok) return;
+        temporary_art = FALSE;
+        cfg.art = !cfg.art;
+    } else if (cmd == LOCK_BAR) {
+        if (art_active) return;
+        cfg.locked = tray_ok && !cfg.locked;
+    }
     else if (cmd == STYLE_TEXT || cmd == STYLE_SOLID) cfg.solid = cmd == STYLE_SOLID;
     else if (cmd >= SIZE_BASE && cmd < SIZE_BASE + 4) cfg.font = (int)cmd - SIZE_BASE;
     else if (cmd >= MODE_BASE && cmd < MODE_BASE + 3) cfg.display = (int)cmd - MODE_BASE;
@@ -1467,13 +1812,17 @@ static void menu_at(HWND hwnd, POINT pt)
     EnterCriticalSection(&lock);
     c = control;
     LeaveCriticalSection(&lock);
-    COPY(label, current.status[0] ? current.status : L"正在连接…");
+    COPY(label, stage.lines[0].status[0] ? stage.lines[0].status : L"正在连接…");
     for (i = 0; label[i]; ++i) if (label[i] == L'&' || label[i] < 32) label[i] = L' ';
     AppendMenuW(menu, MF_GRAYED | MF_STRING, 0, label);
-    item(menu, LOCK_BAR, cfg.locked ? L"🔓 解锁拖动位置" : L"🔒 锁定点击穿透", FALSE);
+    item(menu, ART_CMD, L"✨ 艺术提词模式（全屏斜排）", cfg.art);
+    if (art_active)
+        AppendMenuW(menu, MF_GRAYED | MF_STRING, 0, L"艺术模式始终点击穿透");
+    else
+        item(menu, LOCK_BAR, cfg.locked ? L"🔓 解锁拖动位置" : L"🔒 锁定点击穿透", FALSE);
     item(styles, STYLE_TEXT, L"透明纯字", !cfg.solid);
     item(styles, STYLE_SOLID, L"深色实体条（免 Aero）", cfg.solid);
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)styles, L"🎨 样式");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)styles, art_active ? L"🎨 经典条样式" : L"🎨 样式");
     for (i = 0; i < 4; ++i) item(fonts, SIZE_BASE + i, font_names[i], cfg.font == i);
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)fonts, L"🔤 字号");
     for (i = 0; i < 3; ++i) item(display, MODE_BASE + i, modes[i], cfg.display == i);
@@ -1503,10 +1852,16 @@ static void menu_at(HWND hwnd, POINT pt)
 static void install_tray(HWND hwnd)
 {
     tray_ok = tray(hwnd, NIM_ADD);
-    if (tray_ok) KillTimer(hwnd, 1);
+    if (tray_ok) {
+        KillTimer(hwnd, 1);
+        if (cfg.art && !art_active && IsWindowVisible(hwnd)) apply_style(hwnd);
+    }
     else {
         /* A missing shell must not leave the user with an unclickable bar. */
-        if (cfg.locked) { cfg.locked = FALSE; apply_style(hwnd); }
+        if (cfg.locked || art_active) {
+            cfg.locked = FALSE;
+            apply_style(hwnd);
+        }
         SetTimer(hwnd, 1, 4000, NULL);
     }
 }
@@ -1527,8 +1882,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         EnterCriticalSection(&lock);
         posted = FALSE;
         if (pending_generation == control.generation) {
-            changed = wcscmp(current.main, pending.main) || wcscmp(current.sub, pending.sub);
-            current = pending;
+            changed = present_frame(&stage, &pending, art_active);
         }
         LeaveCriticalSection(&lock);
         if (changed) InvalidateRect(hwnd, NULL, FALSE);
@@ -1539,18 +1893,19 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         else if (lp == WM_RBUTTONUP && GetCursorPos(&pt)) menu_at(hwnd, pt);
         return 0;
     case WM_RBUTTONUP:
-        if (!cfg.locked && GetCursorPos(&pt)) menu_at(hwnd, pt);
+        if (!art_active && !cfg.locked && GetCursorPos(&pt)) menu_at(hwnd, pt);
         return 0;
     case WM_NCHITTEST:
-        return cfg.locked ? HTTRANSPARENT : HTCLIENT;
+        return (art_active || cfg.locked) ? HTTRANSPARENT : HTCLIENT;
     case WM_LBUTTONDOWN:
-        if (!cfg.locked && GetCursorPos(&pt)) {
+        if (!art_active && !cfg.locked && GetCursorPos(&pt)) {
             ReleaseCapture();
             SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
         }
         return 0;
     case WM_MOVING: {
         RECT *box = (RECT *)lp;
+        if (art_active) return FALSE;
         int w = box->right - box->left, h = box->bottom - box->top;
         if (!GetCursorPos(&pt)) return FALSE;
         r = work_area(pt);
@@ -1561,7 +1916,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     case WM_EXITSIZEMOVE:
-        if (GetWindowRect(hwnd, &r)) {
+        if (!art_active && GetWindowRect(hwnd, &r)) {
             cfg.x = r.left;
             cfg.y = r.top;
             position_window(hwnd);
@@ -1595,6 +1950,80 @@ static void log_test(const char *line)
         OutputDebugStringA(line);
 }
 #define CHECK(expr, label) do { if (!(expr)) { ++failed; log_test("FAIL " label "\r\n"); } } while (0)
+static BOOL test_art_stack(void)
+{
+    ArtStack stack = {0};
+    Frame f = {0};
+    int i;
+    COPY(f.main, L"同一句，也要有自己的位置");
+    for (i = 0; i < 4; ++i) {
+        f.line = i;
+        if (!present_frame(&stack, &f, TRUE)) return FALSE;
+    }
+    if (stack.count != 3 || stack.lines[0].line != 3 ||
+        stack.lines[1].line != 2 || stack.lines[2].line != 1) return FALSE;
+    COPY(f.sub, L"Late translation");
+    present_frame(&stack, &f, TRUE);
+    if (stack.count != 3 || stack.lines[1].line != 2) return FALSE;
+    ++f.track;
+    ++f.line;
+    present_frame(&stack, &f, TRUE);
+    if (stack.count != 1) return FALSE;
+    ++f.line;
+    present_frame(&stack, &f, TRUE);
+    present_frame(&stack, &f, FALSE);
+    if (stack.count != 1) return FALSE;
+    ++f.line;
+    present_frame(&stack, &f, TRUE);
+    f.line = -1;
+    present_frame(&stack, &f, TRUE);
+    return stack.count == 1;
+}
+
+static BOOL test_art_layout(int w, int h)
+{
+    HDC dc = CreateCompatibleDC(NULL);
+    ArtBlock block;
+    Frame f = {0};
+    RECT boxes[3], intersection;
+    int i, j, mode, r, corner, previous = 0;
+    BOOL ok = FALSE;
+    if (!dc) return FALSE;
+    f.track = 321;
+    COPY(f.main, L"八芒星亮了，老朋友！");
+    COPY(f.sub, L"Hello, old friend!");
+    for (i = 0; i < 3; ++i) {
+        f.line = 5 - i;
+        for (mode = 0; mode < 3; ++mode) {
+            if (!art_layout(dc, &block, &f, i, mode, 52, w, h)) goto done;
+            if (block.count != (mode ? 1 : 2) || !block.degrees ||
+                abs(block.degrees) > (w < 520 ? 8 : 16)) goto done;
+            if (mode == 2 && wcscmp(block.rows[0].text, f.sub)) goto done;
+            if (!mode) {
+                if (i && previous * block.degrees >= 0) goto done;
+                previous = block.degrees;
+                boxes[i] = block.box;
+                for (j = 0; j < i; ++j)
+                    if (IntersectRect(&intersection, &boxes[j], &boxes[i])) goto done;
+                if (block.rows[1].base.y <= block.rows[0].base.y) goto done;
+            }
+            if (block.box.left < 0 || block.box.top < 0 ||
+                block.box.right > w || block.box.bottom > h) goto done;
+            for (r = 0; r < block.count; ++r) for (corner = 0; corner < 4; ++corner) {
+                POINT p = art_corner(&block.rows[r], block.degrees, corner);
+                if (p.x < 1 || p.y < 1 || p.x + 3 >= w || p.y + 4 >= h) goto done;
+            }
+        }
+    }
+    for (i = 0; i < LYRIC_LEN - 1; ++i) f.main[i] = L'星';
+    f.main[i] = 0;
+    ok = art_layout(dc, &block, &f, 0, 0, 52, w, h) && block.box.left >= 0 &&
+         block.box.top >= 0 && block.box.right <= w && block.box.bottom <= h;
+done:
+    DeleteDC(dc);
+    return ok;
+}
+
 static int self_test(void)
 {
     static const char now[] =
@@ -1652,6 +2081,9 @@ static int self_test(void)
     clear_book(&b);
     size = bar_size(480, 320, 52, TRUE);
     CHECK(size.cx == 464 && size.cy > 0 && size.cy <= 304, "480x320 bounds");
+    CHECK(test_art_stack(), "three-layer art history and resets");
+    CHECK(test_art_layout(480, 320), "480x320 rotated bilingual bounds");
+    CHECK(test_art_layout(1920, 1080), "art layout and alternating angles");
     log_test(failed ? "Wuxian Legacy self-test FAILED\r\n" : "Wuxian Legacy self-test OK\r\n");
     return failed ? 1 : 0;
 }
@@ -1671,6 +2103,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR raw, int show)
     for (i = 1; i < argc; ++i) {
         if (same(argv[i], L"--self-test")) test = TRUE;
         if (same(argv[i], L"--demo")) demo = TRUE;
+        if (same(argv[i], L"--art")) temporary_art = TRUE;
     }
     LocalFree(argv);
     if (test) return self_test();
@@ -1685,6 +2118,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR raw, int show)
     control.generation = 1;
     control.source = demo ? DEMO_SOURCE : AUTO_SOURCE;
     load_settings();
+    if (temporary_art) cfg.art = 1;
     app_icon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!app_icon) app_icon = LoadIconW(NULL, IDI_APPLICATION);
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");

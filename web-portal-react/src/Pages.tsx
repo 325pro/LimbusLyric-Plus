@@ -57,18 +57,18 @@ export function Beta() {
 
       <section className="glass card pc beta-hero-card" id="legacy-win32">
         <div className="beta-hero-head">
-          <h2><Terminal />🕹️ 无限歌词 · 强兼复古版（纯 C 原生 32 位 x86）</h2>
-          <span className="pill">200 KB 单文件 · 半个 G 也要追星</span>
+          <h2><Terminal />🕹️ 无限歌词 · 强兼复古版（纯 C 原生 32 位 x86 · 含艺术提词）</h2>
+          <span className="pill">209 KB 单文件 · 艺术斜排 + 经典条</span>
         </div>
-        <span className="release-tag">v{pcBetaVersion} 特别整活强兼版 · 原生兼容 Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 带屏工控机</span>
+        <span className="release-tag">v{pcBetaVersion} 升级版 · 新增全屏斜排艺术提词（--art） · 原生兼容 Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 带屏工控机</span>
         <ul className="feature-list">
-          <li><Check /><span><strong>真 32 位原生 PE32（200 KB / 私有内存仅 2.68 MiB）</strong>：纯 C99 + Win32 GDI 编写，仅依赖 9 个 Windows 系统自带 DLL，零 Python / Qt / .NET / Aero 依赖，老家 32 位 Win7 甚至 XP 也能双击秒开！</span></li>
-          <li><Check /><span><strong>双渲染不挑老显卡</strong>：支持免 Aero 的色键透明纯字与 16 位色深色实体条，0 逐帧动画定时器（每句只画 1 帧），480×320 家电/工控小屏自动缩字。</span></li>
-          <li><Check /><span><strong>三种同步 + 整活彩蛋</strong>：支持本机 SPlayer-Next（14558）、经典播放器窗口标题（千千静听 / Winamp / foobar2000 / 网易云 / QQ 音乐等，HTTPS 失败自动降级 HTTP 兼容老证书）与本地 UTF-8/GBK 双语 `.lrc`；右键托盘可打开「本机强兼体检」，命令行加 <code>--demo</code> 即可播放离线双语试音曲！</span></li>
+          <li><Check /><span><strong>真 32 位原生 PE32（209 KB / 艺术模式私有内存仅 3.31 MiB）</strong>：纯 C99 + Win32 GDI 编写，仅依赖 9 个 Windows 系统自带 DLL，零 Python / Qt / .NET / Aero / 数学库依赖，老家 32 位 Win7 甚至 XP 也能双击秒开！</span></li>
+          <li><Check /><span><strong>全新「🎨 艺术提词模式（--art）」+ 经典双渲染</strong>：托盘一键切换或命令行加 <code>--art</code>（配置 <code>art=1</code>）即可开启经典巴士风全屏斜排艺术字（3 层景深堆叠 + 免 Aero 色键全屏点击穿透 + 480×320 防裁切），也可随时切回色键纯字/深色实体歌词条，0 逐帧动画定时器超省资源。</span></li>
+          <li><Check /><span><strong>三种同步 + 整活彩蛋</strong>：支持本机 SPlayer-Next（14558）、经典播放器窗口标题（千千静听 / Winamp / foobar2000 / 网易云 / QQ 音乐等，HTTPS 失败自动降级 HTTP 兼容老证书）与本地 UTF-8/GBK 双语 `.lrc`；右键托盘可打开「本机强兼体检」，命令行加 <code>--demo --art</code> 即可播放离线双语艺术试音曲！</span></li>
         </ul>
         <div className="beta-downloads">
           <PackageButton primary file={pcBetaPackages.legacyWin32}>
-            下载 32 位强兼复古版 · 单文件 EXE（200 KB）
+            下载 32 位强兼复古版 · 单文件 EXE（209 KB）
           </PackageButton>
           <External href={repo + '/tree/main/legacy-win32'} className="btn secondary">
             查看纯 C 源码与使用说明<ArrowUpRight />
@@ -194,17 +194,17 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 上线 · 家电级「复古极速模式」+ 200 KB 纯 C 32 位「强兼复古版」</h2>
-        <span className="release-tag">发布日期 2026-12-28 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与 32 位强兼复古版同步上线（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} 上线 · 后台显卡实测自优化 + 灵动岛双修 + 32 位强兼艺术提词</h2>
+        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版与 32 位强兼复古版同步升级（Windows v{pcVersion} 与 Android v{androidFallback.version} 正式版继续保留）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；另外新增 200 KB 纯 C 32 位「强兼复古版」专供 32 位 Win7 / XP / 512MB 老机。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；另外提供 209 KB 纯 C 32 位「强兼复古版」（现已支持艺术提词）专供 32 位 Win7 / XP / 512MB 老机。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>🕹️ 家电级「复古极速模式」（--retro / 设置一键开关）：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 休眠）、4 MB 极低内存上限与 480×320 小屏自动缩字，老旧核显（Intel GMA X3100 / ATI RV515）单帧绘制最高提速 18.9×，关闭即无损恢复原画质与 GPU。</span></li>
-          <li><Sparkles /><span>💾 200 KB 纯 C 32 位「强兼复古版」（WuxianLyric_Legacy_Win32_x86.exe）：真 PE32 / 子系统 5.1、零外部运行库依赖、实机私有内存仅 2.68 MiB，原生强兼 Win7 32 位、XP SP3、Wine 与带屏工控机，内置 SPlayer/千千静听/Winamp/网易云/本地 LRC 与「本机强兼体检」！</span></li>
-          <li><MessageSquare /><span>🐧 Linux 显眼老硬件排障指引：软件设置页、欢迎引导与下方文档均支持一键复制 `--retro`、`picom --backend xrender -b`、`QT_XCB_GL_INTEGRATION=none` 与 `--probe-gpu` 排障命令；欢迎通过顶栏「💬 提交反馈」附带日志反馈体验！</span></li>
-          <li><Sparkles /><span>也非常欢迎去「巴士乐友广场」（软件内插件或官网 #/community 三端互通）晒出你在老本、32 位 Win7 或奇葩带屏设备上的点亮战绩！</span></li>
+          <li><Terminal /><span>🧠 后台真显卡性能实测 + 智能自优化：启动后在独立子进程异步实测显卡离屏 FBO 帧耗时，测出老显卡性能不足时自动切脏矩形 CPU + 30 FPS 节流 + 1× 缓存并弹出托盘/首页横幅提醒，仍支持一键「⚡ 仍强行启用 GPU」或「🕹️ 开启复古极速模式」。</span></li>
+          <li><Sparkles /><span>✨ 灵动岛双项核心修复：修复 Linux X11 下悬停展开灵动岛后鼠标下移点击播控即瞬间收起的问题，同时根治 125%/150%+ 高分屏 OpenGL2 逐字扫光提前截断跳句；3D 艺术提词阴影缓存内存直降 75%。</span></li>
+          <li><MessageSquare /><span>🎨 209 KB 纯 C 32 位「强兼复古版」（WuxianLyric_Legacy_Win32_x86.exe）重磅升级：新增全屏斜排艺术提词模式（--art / 托盘一键切换），纯 Win32 GDI 3 层景深堆叠 + 免 Aero 色键全屏穿透、实测私有内存仅 3.31 MiB！</span></li>
+          <li><Sparkles /><span>欢迎通过软件顶栏「💬 提交反馈」（现已自动附带显卡型号、OpenGL 版本、实测耗时与自动优化状态）或「巴士乐友广场」（#/community）分享你的老本/高分屏体验！</span></li>
         </ul>
         <div className="actions">
           <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>

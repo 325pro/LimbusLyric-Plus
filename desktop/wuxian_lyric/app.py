@@ -600,7 +600,8 @@ class WuxianApplication(QObject):
         self._render_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._render_timer.setInterval(self.overlay_manager.active_render_interval_ms())
         self._render_timer.timeout.connect(self._on_render_tick)
-        self.overlay_manager.gpu_status_changed.connect(self.main_window.update_gpu_status)
+        self.overlay_manager.gpu_status_changed.connect(self._sync_render_settings)
+        self.overlay_manager.gpu_auto_optimized.connect(self._on_gpu_auto_optimized)
         self.overlay_manager.settings_applied.connect(self._sync_render_settings)
         self._sync_render_settings()
 
@@ -1564,6 +1565,17 @@ class WuxianApplication(QObject):
             while len(self._cover_cache) > self._cover_cache_capacity:
                 self._cover_cache.popitem(last=False)
         QPixmapCache.setCacheLimit(4096 if retro_mode else 32768)
+
+    def _on_gpu_auto_optimized(self, status: dict[str, Any]) -> None:
+        if self._closed or not status.get("auto_optimized"):
+            return
+        tray = self.main_window.tray_icon
+        if tray is not None and tray.isVisible():
+            tray.showMessage(
+                "已自动优化歌词渲染",
+                "后台实测显卡性能偏低，已启用轻量局部重绘。可在播放页或设置中强行启用 GPU。",
+                tray.MessageIcon.Information, 6000,
+            )
 
     def _sync_render_settings(self) -> None:
         status = self.overlay_manager.gpu_status()
@@ -2706,11 +2718,17 @@ class WuxianApplication(QObject):
         self.restore_online_lyrics_for_track(snap.track)
 
     def open_feedback_dialog(self) -> None:
+        gpu = self.overlay_manager.gpu_status()
         dlg = FeedbackDialog(
             system=self.platform.system,
             logger=self.logger,
             active_players_provider=self.active_players,
-            render_backend=self.overlay_manager.gpu_status()["render_backend"],
+            render_backend=gpu["render_backend"],
+            gpu_renderer=gpu["renderer"],
+            gpu_gl_version=gpu["gl_version"],
+            gpu_bench_ms=gpu["bench_ms_per_frame"],
+            gpu_auto_optimized=gpu["auto_optimized"],
+            max_render_fps=gpu["max_render_fps"],
             retro_mode=bool(self.config.get("general", "retro_mode", default=False)),
             palette=self._active_palette,
             parent=self.main_window,

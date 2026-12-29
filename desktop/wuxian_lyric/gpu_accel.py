@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from PySide6.QtCore import QRect, Qt, QThread, Signal
@@ -42,6 +44,9 @@ class GpuCapabilities:
     alpha_bits: int = 0
     stencil_bits: int = 0
     fallback_reason: str = ""
+    bench_ms_per_frame: float = 0.0
+    gpu_perf_low: bool = False
+    perf_note: str = ""
 
 
 _PROBE_PREFIX = "WUXIAN_GPU_PROBE_JSON:"
@@ -99,6 +104,84 @@ def _gl_strings(ctx: QOpenGLContext) -> tuple[str, str, str]:
     return read(0x1F00), read(0x1F01), read(0x1F02)  # GL_VENDOR, GL_RENDERER, GL_VERSION
 
 
+def _benchmark_gl_fbo(ctx: QOpenGLContext) -> float:
+    """Measure complete frames including GPU completion, excluding the warm-up."""
+    from PySide6.QtGui import QColor, QPixmap
+    from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLPaintDevice
+
+    deadline = time.perf_counter() + 1.0
+    gl = ctx.functions()
+    fbo = QOpenGLFramebufferObject(960, 540, QOpenGLFramebufferObject.Attachment.CombinedDepthStencil)
+    if not fbo.isValid() or not fbo.bind():
+        raise RuntimeError("实测帧缓冲不可用")
+    try:
+        device = QOpenGLPaintDevice(960, 540)
+        tile = QPixmap(64, 64)
+        tile.fill(QColor(235, 151, 199, 196))
+        if tile.isNull():
+            raise RuntimeError("实测贴图分配失败")
+        gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+        total = 0.0
+        for frame in range(4):
+            started = time.perf_counter()
+            gl.glClear(0x00004000 | 0x00000400)
+            painter = QPainter(device)
+            try:
+                if not painter.isActive() or painter.paintEngine().type() != QPaintEngine.Type.OpenGL2:
+                    raise RuntimeError("OpenGL 画笔不可用")
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                painter.setOpacity(0.72)
+                for i in range(24):
+                    painter.resetTransform()
+                    painter.translate(80 + 160 * (i % 6), 68 + 134 * (i // 6))
+                    painter.rotate(7 * i + frame)
+                    scale = 1.15 + (i % 4) * 0.12
+                    painter.scale(scale, scale)
+                    painter.drawPixmap(-32, -32, tile)
+            finally:
+                if painter.isActive():
+                    painter.end()
+            gl.glFinish()
+            finished = time.perf_counter()
+            if gl.glGetError():
+                raise RuntimeError("实测绘制失败")
+            if finished >= deadline:
+                raise TimeoutError("实测超过 1 秒")
+            if frame:
+                total += finished - started
+        return total * 1000.0 / 3.0
+    finally:
+        fbo.release()
+
+
+def _measure_performance(ctx: QOpenGLContext, caps: GpuCapabilities) -> GpuCapabilities:
+    # A driver can block inside glFinish. Only the dedicated CLI child may exit
+    # on the watchdog deadline, never the desktop process or in-process tests.
+    watchdog = None
+    if os.environ.get("WUXIAN_GPU_PROBE_CHILD") == "1" and "--probe-gpu" in sys.argv:
+        slow = replace(caps, gpu_perf_low=True, perf_note="离屏实测超时（1 秒）")
+
+        def timeout() -> None:
+            try:
+                print(_PROBE_PREFIX + json.dumps(asdict(slow)), flush=True)
+            finally:
+                os._exit(0)
+
+        watchdog = threading.Timer(1.0, timeout)
+        watchdog.daemon = True
+        watchdog.start()
+    try:
+        avg = _benchmark_gl_fbo(ctx)
+    except Exception as exc:
+        return replace(caps, gpu_perf_low=True, perf_note=f"离屏实测未通过（{exc}）")
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+    low = avg >= 22.0 or (avg >= 12.0 and is_vintage_hardware_renderer(caps.vendor, caps.renderer))
+    note = f"实测离屏绘制 {avg:.1f} ms/帧" + ("，低于流畅阈值" if low else "")
+    return replace(caps, bench_ms_per_frame=round(avg, 2), gpu_perf_low=low, perf_note=note)
+
+
 def _probe_context_in_process(qpa: str) -> GpuCapabilities:
     """Native GL calls can abort the process. Normally called only by --probe-gpu."""
     from PySide6.QtOpenGL import QOpenGLFramebufferObject
@@ -136,11 +219,12 @@ def _probe_context_in_process(qpa: str) -> GpuCapabilities:
                 fbo.release()
             finally:
                 del fbo  # Dispose while the context is still current.
-        return GpuCapabilities(
+        caps = GpuCapabilities(
             opengl_available=bool(renderer and version), is_hardware_gpu=hardware,
             vendor=vendor, renderer=renderer, gl_version=version, qpa_platform=qpa,
             alpha_bits=fmt.alphaBufferSize(), stencil_bits=fmt.stencilBufferSize(), fallback_reason=reason,
         )
+        return caps if reason else _measure_performance(ctx, caps)
     finally:
         if QOpenGLContext.currentContext() is ctx:
             ctx.doneCurrent()
@@ -179,10 +263,10 @@ def _probe_context_subprocess(qpa: str) -> GpuCapabilities:
     try:
         result = subprocess.run(
             cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=8.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=10.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired:
-        return failed("探测超时 8 秒")
+        return failed("探测超时 10 秒")
     except OSError as exc:
         return failed(str(exc)[:160])
 
@@ -202,15 +286,48 @@ def _probe_context_subprocess(qpa: str) -> GpuCapabilities:
             continue
         try:
             data = json.loads(line[len(_PROBE_PREFIX):])
+            if isinstance(data, dict) and type(data.get("bench_ms_per_frame")) in (float, int):
+                ms = float(data["bench_ms_per_frame"])
+                if not math.isfinite(ms) or ms < 0:
+                    return failed("实测耗时无效")
+                data["bench_ms_per_frame"] = ms
             caps = GpuCapabilities(**data)
             if caps.qpa_platform != qpa or any(
                 type(value) is not type(getattr(GpuCapabilities, key)) for key, value in data.items()
             ):
                 return failed("探测结果与当前环境不匹配")
             return caps
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, OverflowError):
             return failed("探测结果格式异常")
     return failed("未收到探测结果")
+
+
+def set_cached_gpu_capabilities(caps: GpuCapabilities) -> None:
+    global _cached_caps
+    _cached_caps = caps
+
+
+def needs_background_gpu_probe(qpa: str) -> bool:
+    return (
+        qpa not in _HEADLESS and QOpenGLWidget is not QWidget
+        and os.environ.get("WUXIAN_GPU_PROBE_IN_PROCESS") != "1"
+        and (_cached_caps is None or _cached_caps.qpa_platform != qpa)
+    )
+
+
+def probe_gpu_async(qpa: str, deliver: Callable[[GpuCapabilities], None]) -> None:
+    """The worker does only process I/O. deliver is a queued signal emitter."""
+    def run() -> None:
+        try:
+            caps = _probe_context_subprocess(qpa)
+        except Exception as exc:
+            caps = GpuCapabilities(qpa_platform=qpa, fallback_reason=f"后台探测失败（{exc}）")
+        try:
+            deliver(caps)
+        except RuntimeError:
+            pass  # Qt may already have destroyed the receiver at shutdown.
+
+    threading.Thread(target=run, daemon=True, name="wuxian-gpu-probe").start()
 
 
 def probe_gpu_capabilities(*, force_refresh: bool = False, qpa_override: str | None = None) -> GpuCapabilities:
@@ -263,11 +380,16 @@ def should_enable_gpu_overlay(
         return False, caps.fallback_reason or "检测到软件光栅渲染器"
     if caps.alpha_bits < 8:
         return False, "透明通道不足 8 位，已回退 CPU"
+    if caps.gpu_perf_low:
+        note = caps.perf_note or f"{caps.bench_ms_per_frame:.1f} ms/帧"
+        if gpu_mode == "auto":
+            return False, f"后台显卡实测性能不足（{note}），已自动启用轻量局部重绘优化（仍可强行启用 GPU）"
+        return True, f"已按用户选择强行启用 GPU（{note}）"
     return True, "GPU 硬件加速已启用（OpenGL 2 画笔）"
 
 
 def is_vintage_hardware_renderer(vendor: str, renderer: str) -> bool:
-    """UI recommendation only. Never select a graphics backend by vendor."""
+    """Use a tighter benchmark threshold for low-bandwidth renderers."""
     description = f"{vendor or ''} {renderer or ''}".casefold()
     return any(token in description for token in (
         "gma", "x3100", "945g", "965g", "gm965", "ironlake", "pineview", "poulsbo",
@@ -278,13 +400,13 @@ def is_vintage_hardware_renderer(vendor: str, renderer: str) -> bool:
 
 
 def resolve_render_interval_ms(
-    max_render_fps: int, *, screen_hz: float = 60.0, retro_mode: bool = False,
+    max_render_fps: int, *, screen_hz: float = 60.0, retro_mode: bool = False, low_perf_opt: bool = False,
 ) -> int:
     if retro_mode:
         return 120
     if max_render_fps == 20:
         return 50
-    if max_render_fps == 30:
+    if max_render_fps == 30 or (max_render_fps == 0 and low_perf_opt):
         return 33
     if max_render_fps == 60:
         return 16
@@ -386,6 +508,7 @@ class GpuOverlayWindow(QWidget):
         super().__init__(*args, **kwargs)
         self._gl_canvas: GpuOverlayCanvas | None = None
         self._retro_mode = False
+        self._low_perf_opt = False
         self._max_render_fps = 0
         self._defer_failure.connect(self._finish_gl_failure, Qt.ConnectionType.QueuedConnection)
 
@@ -441,6 +564,10 @@ class GpuOverlayWindow(QWidget):
         if self.isVisible():
             self.update()
 
+    def set_low_perf_opt(self, enabled: bool) -> None:
+        if self._low_perf_opt != enabled:
+            self._low_perf_opt = enabled
+            self._sync_anim_timer_interval()
 
     def set_max_render_fps(self, max_fps: int) -> None:
         self._max_render_fps = max_fps

@@ -1692,7 +1692,9 @@ class DesktopBarWindow(GpuOverlayWindow):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
+        target_ms = resolve_render_interval_ms(
+            self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode, low_perf_opt=self._low_perf_opt,
+        )
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 

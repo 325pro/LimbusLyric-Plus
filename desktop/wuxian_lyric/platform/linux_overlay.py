@@ -992,6 +992,53 @@ def matches_screenshot_process(comm: str, cmdline: str = "") -> bool:
     return bool(matched)
 
 
+def _reset_x11_input_shape(widget: Any) -> bool:
+    """Restore the server's resize-aware default instead of Qt's fixed input rectangle."""
+    if not sys.platform.startswith("linux") or threading.current_thread() is not threading.main_thread():
+        return False
+    try:
+        if detect_qpa_platform() not in ("xcb", "x11") or not widget or not widget.winId():
+            return False
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        # Qt and Xlib use separate connections. Finish pending XCB flag/mask changes first.
+        QGuiApplication.sync()
+        if widget.windowFlags() & Qt.WindowType.WindowTransparentForInput:
+            return False
+        wid = int(widget.winId())
+        if not wid:
+            return False
+        x11 = ctypes.CDLL("libX11.so.6")
+        ext = ctypes.CDLL("libXext.so.6")
+        display, xid, integer = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = display
+        for fn in (x11.XFlush, x11.XCloseDisplay):
+            fn.argtypes = [display]
+            fn.restype = integer
+        ext.XShapeQueryVersion.argtypes = [display, ctypes.POINTER(integer), ctypes.POINTER(integer)]
+        ext.XShapeQueryVersion.restype = integer
+        ext.XShapeCombineMask.argtypes = [display, xid, integer, integer, integer, xid, integer]
+        ext.XShapeCombineMask.restype = None
+        dpy = x11.XOpenDisplay(None)
+        if not dpy:
+            return False
+        try:
+            major, minor = integer(), integer()
+            if not ext.XShapeQueryVersion(dpy, ctypes.byref(major), ctypes.byref(minor)):
+                return False
+            if (major.value, minor.value) < (1, 1):
+                return False
+            ext.XShapeCombineMask(dpy, wid, 2, 0, 0, 0, 0)  # ShapeInput, None, ShapeSet
+            x11.XFlush(dpy)
+            return True
+        finally:
+            x11.XCloseDisplay(dpy)
+    except Exception:
+        return False
+
+
 class LinuxOverlayHelper(OverlayWindowHelper):
     """Cross-compositor Linux overlay helper supporting X11, Wayland layer-shell, and GNOME fallback."""
 
@@ -1233,6 +1280,8 @@ class LinuxOverlayHelper(OverlayWindowHelper):
                 widget.clearMask()
             if was_visible and not widget.isVisible():
                 widget.show()
+            if not click_through and self.qpa_platform in ("xcb", "x11"):
+                _reset_x11_input_shape(widget)
             if use_x11_bypass and widget.isVisible() and hasattr(widget, "raise_"):
                 widget.raise_()
         except Exception as exc:
@@ -1271,6 +1320,8 @@ class LinuxOverlayHelper(OverlayWindowHelper):
                 widget.clearMask()
             if was_visible and not widget.isVisible():
                 widget.show()
+            if not pass_through and self.qpa_platform in ("xcb", "x11"):
+                _reset_x11_input_shape(widget)
             is_xwayland = (self._session_info.session_type == "wayland") and (self.qpa_platform == "xcb")
             if (self.is_tiling_wm() or is_xwayland) and widget.isVisible() and hasattr(widget, "raise_"):
                 widget.raise_()

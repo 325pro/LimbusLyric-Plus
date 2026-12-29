@@ -62,6 +62,70 @@ def test_gpu_policy_and_session_failure():
     assert should_enable_gpu_overlay("auto", caps)[0]
 
 
+def test_measured_gpu_policy_and_explicit_frame_caps(monkeypatch):
+    caps = GpuCapabilities(True, True, "Mesa", "hardware", "4.6", "xcb", 8, 8)
+    monkeypatch.setattr(gpu_accel, "_runtime_error", "")
+    monkeypatch.setattr(gpu_accel, "_benchmark_gl_fbo", lambda ctx: 22.0)
+    slow = gpu_accel._measure_performance(None, caps)
+    assert slow.gpu_perf_low and slow.bench_ms_per_frame == 22
+    enabled, message = should_enable_gpu_overlay("auto", slow)
+    assert not enabled and "局部重绘" in message
+    enabled, message = should_enable_gpu_overlay("gpu", slow)
+    assert enabled and "强行启用" in message
+    assert not should_enable_gpu_overlay("gpu", replace(slow, alpha_bits=0))[0]
+    monkeypatch.setattr(gpu_accel, "_benchmark_gl_fbo", lambda ctx: 12.0)
+    assert not gpu_accel._measure_performance(None, caps).gpu_perf_low
+    assert gpu_accel._measure_performance(None, replace(caps, renderer="RV515")).gpu_perf_low
+    assert resolve_render_interval_ms(0, screen_hz=144, low_perf_opt=True) == 33
+    assert resolve_render_interval_ms(60, low_perf_opt=True) == 16
+    assert resolve_render_interval_ms(0, retro_mode=True, low_perf_opt=True) == 120
+
+
+def test_x11_reset_input_shape_only_for_interactive_windows(qapp, monkeypatch):
+    from wuxian_lyric.platform import linux_overlay
+
+    reset = Mock()
+    monkeypatch.setattr(linux_overlay, "_reset_x11_input_shape", reset)
+    helper = Mock(qpa_platform="xcb")
+    helper._session_info = DesktopEnvironmentInfo(os_name="linux", session_type="x11", desktop_env="i3wm")
+    helper._can_use_layer_shell.return_value = False
+    widget = Mock()
+    widget.isVisible.return_value = True
+    for click_through in (True, False):
+        linux_overlay.LinuxOverlayHelper.configure_overlay_window(helper, widget, click_through=click_through)
+        linux_overlay.LinuxOverlayHelper.set_click_through(helper, widget, click_through)
+        assert reset.call_count == (0 if click_through else 2)
+    reset.assert_called_with(widget)
+
+
+def test_island_expand_ignores_child_leave_and_recovers_missed_exit(qapp, monkeypatch):
+    from PySide6.QtCore import QEvent, QPoint
+    from wuxian_lyric.overlays import dynamic_island_window as island
+
+    window = island.DynamicIslandWindow()
+    cursor = Mock()
+    monkeypatch.setattr(island, "QCursor", cursor)
+    try:
+        window.hover_mode, window.locked = "expand", False
+        window.show()
+        cursor.pos.return_value = window.mapToGlobal(window.rect().center())
+        window.hover = True
+        window.leaveEvent(QEvent(QEvent.Type.Leave))
+        assert window.hover
+        window.hover = False
+        window._expand()
+        assert window.hover and window.target == 1.0 and window._hover_watch.isActive()
+        cursor.pos.return_value = window.frameGeometry().bottomRight() + QPoint(12, 12)
+        window._poll_hover()
+        assert not window.hover and window._expand_delay.isActive()
+        window._expand_delay.stop()
+        window._expand()
+        assert window.target == 0.0
+    finally:
+        window.close()
+        window.deleteLater()
+
+
 def test_startup_does_not_request_shared_gl(monkeypatch):
     gui = Mock()
     gui.instance.return_value = None
@@ -101,7 +165,8 @@ def xcb_probe(monkeypatch, qapp):
 def test_isolated_probe_success_and_cache(xcb_probe, monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     caps = GpuCapabilities(True, True, "Mesa", "hardware", "4.6", "xcb", 8, 8)
-    output = "loader diagnostic\nWUXIAN_GPU_PROBE_JSON:" + json.dumps(asdict(caps)) + "\n"
+    reply = dict(asdict(caps), bench_ms_per_frame=0)
+    output = "loader diagnostic\nWUXIAN_GPU_PROBE_JSON:" + json.dumps(reply) + "\n"
     xcb_probe.return_value = subprocess.CompletedProcess([], 0, output, "")
     assert probe_gpu_capabilities() == caps
     assert probe_gpu_capabilities() == caps
@@ -110,7 +175,7 @@ def test_isolated_probe_success_and_cache(xcb_probe, monkeypatch):
     assert args[0] == [sys.executable, "-m", "wuxian_lyric", "--probe-gpu"]
     assert kwargs["env"]["QT_QPA_PLATFORM"] == "xcb"
     assert kwargs["env"]["WUXIAN_GPU_PROBE_CHILD"] == "1"
-    assert kwargs["timeout"] == 8.0
+    assert kwargs["timeout"] == 10.0
 
 
 @pytest.mark.parametrize(("code", "stderr", "reason"), [
@@ -131,7 +196,7 @@ def test_isolated_probe_failure_uses_cpu(xcb_probe, code, stderr, reason):
 
 def test_isolated_probe_timeout_uses_cpu(xcb_probe, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    xcb_probe.side_effect = subprocess.TimeoutExpired("probe", 8.0)
+    xcb_probe.side_effect = subprocess.TimeoutExpired("probe", 10.0)
     caps = probe_gpu_capabilities()
     assert not caps.opengl_available and "超时" in caps.fallback_reason
     assert not should_enable_gpu_overlay("auto", caps)[0]
@@ -155,6 +220,43 @@ def test_x11_no_compositor_skips_probe(qapp, isolated_env, monkeypatch):
             status = manager.gpu_status()
             assert not status["enabled"] and "picom" in status["fallback_reason"]
         probe.assert_not_called()
+    finally:
+        manager.shutdown()
+
+
+def test_background_probe_respects_latest_mode_and_notifies_once(qapp, isolated_env, monkeypatch):
+    config = ConfigManager()
+    for surface in ("teleprompter", "desktop_bar", "dynamic_island"):
+        config.set("overlays", surface, "enabled", False, save=False)
+    config.set("general", "gpu_acceleration", "auto", save=False)
+    reply = GpuCapabilities(True, True, renderer="slow", qpa_platform="xcb", alpha_bits=8,
+                            gpu_perf_low=True, bench_ms_per_frame=33.0)
+    probe = Mock()
+    monkeypatch.setattr(gpu_accel, "_cached_caps", None)
+    monkeypatch.setattr(gpu_accel, "_runtime_error", "")
+    monkeypatch.setattr(overlay_manager, "QGuiApplication", Mock(platformName=lambda: "xcb"))
+    monkeypatch.setattr(overlay_manager, "needs_background_gpu_probe", lambda _: gpu_accel._cached_caps is None)
+    monkeypatch.setattr(overlay_manager, "probe_gpu_async", probe)
+    monkeypatch.setattr(overlay_manager, "probe_gpu_capabilities", lambda: gpu_accel._cached_caps)
+    manager = OverlayManager(config, None)
+    notices = []
+    manager.gpu_auto_optimized.connect(notices.append)
+    try:
+        manager.apply_settings()
+        probe.assert_called_once()
+        assert manager.gpu_status()["probing"] and not manager.gpu_status()["enabled"]
+        manager._apply_render_settings({"gpu_acceleration": "cpu"})
+        probe.call_args.args[1](reply)
+        qapp.processEvents()
+        assert gpu_accel._cached_caps == reply
+        assert not manager.gpu_status()["auto_optimized"] and not notices
+        for _ in range(2):
+            manager._apply_render_settings({"gpu_acceleration": "auto"})
+            assert manager.active_render_interval_ms() == 33
+            qapp.processEvents()
+            manager._apply_render_settings({"gpu_acceleration": "gpu"})
+            assert manager.gpu_status()["enabled"] and not manager.gpu_status()["auto_optimized"]
+        assert len(notices) == 1
     finally:
         manager.shutdown()
 
@@ -385,6 +487,13 @@ def test_retro_controls_and_linux_help(qapp, isolated_env, monkeypatch):
         assert panel._max_render_fps_combo.findData(20) >= 0
         panel.update_gpu_status(dict(enabled=True, is_vintage_gpu=True))
         assert not panel._retro_banner.isHidden()
+        panel.update_gpu_status(dict(mode="auto", auto_optimized=True, bench_ms_per_frame=33.0, renderer="slow"))
+        assert not panel._gpu_banner.isHidden() and "33.00 ms/帧" in panel._gpu_banner_text.text()
+        panel._home_force_gpu_btn.click()
+        assert config.get("general", "gpu_acceleration") == "gpu"
+        panel._gpu_banner_close.click()
+        panel.update_gpu_status(dict(enabled=True, mode="gpu", is_vintage_gpu=True))
+        assert panel._gpu_banner.isHidden() and panel._gpu_status_badge.text() == "GPU · 强制启用"
         panel._retro_enable_btn.click()
         assert config.get("general", "retro_mode") and panel._retro_banner.isHidden()
         panel.update_gpu_status(dict(mode="gpu", enabled=False, retro_mode=True))

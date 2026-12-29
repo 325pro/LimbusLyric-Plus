@@ -1,4 +1,4 @@
-# 🐧 无限歌词 WuxianLyric · Linux 零基础安装与使用指南（v3.0.6）
+# 🐧 无限歌词 WuxianLyric · Linux 零基础安装与使用指南（v3.0.7）
 
 > 🌐 官方发布与下载中心：https://aiwuxian.cc/app/
 > 📖 网页版安装指引（支持一键复制全部命令）：https://aiwuxian.cc/app/#/notice#linux-guide
@@ -74,12 +74,12 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 ### Ubuntu / Linux Mint / Debian / Deepin（`.deb`）
 
-1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric_v3.0.6_amd64.deb`。
+1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric_v3.0.7_amd64.deb`。
 2. 在文件管理器中双击 `.deb` 文件，在弹出的软件中心里点击「安装」。
 3. 若系统双击无反应，在安装包所在文件夹右键「在此处打开终端」，运行：
 
 ```bash
-sudo apt install ./WuxianLyric_v3.0.6_amd64.deb
+sudo apt install ./WuxianLyric_v3.0.7_amd64.deb
 ```
 
 - **卸载**：
@@ -90,11 +90,11 @@ sudo apt remove wuxian-lyric
 
 ### Fedora（`.rpm`，内置原生 Wayland 穿透）
 
-1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric-3.0.6-1.x86_64.rpm`。
+1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric-3.0.7-1.x86_64.rpm`。
 2. 双击 `.rpm` 文件点击「安装」；或在该目录打开终端运行：
 
 ```bash
-sudo dnf install ./WuxianLyric-3.0.6-1.x86_64.rpm
+sudo dnf install ./WuxianLyric-3.0.7-1.x86_64.rpm
 ```
 
 - **卸载**：
@@ -105,11 +105,11 @@ sudo dnf remove wuxian-lyric
 
 ### openSUSE（`.rpm`，内置原生 Wayland 穿透）
 
-1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric-3.0.6-1.x86_64.rpm`。
+1. 前往 [官网下载中心](https://aiwuxian.cc/app/#/#linux) 下载 `WuxianLyric-3.0.7-1.x86_64.rpm`。
 2. 双击 `.rpm` 文件安装；或在该目录打开终端运行：
 
 ```bash
-sudo zypper install ./WuxianLyric-3.0.6-1.x86_64.rpm
+sudo zypper install ./WuxianLyric-3.0.7-1.x86_64.rpm
 ```
 
 - **卸载**：
@@ -124,8 +124,8 @@ sudo zypper remove wuxian-lyric
 
 整合包内包含 **SPlayer-Next Linux** + **无限歌词通用版 & 原生 Wayland 双版 AppImage** + **桥接与 AI 音乐助手插件**，适合想离线完整体验「✦ 超级模式」的用户：
 
-1. 在官网下载中心展开「更多手动下载」，下载 `WuxianLyric_Linux_SPlayer_AI_v3.0.6.tar.gz`。
-2. 右键解压（或终端运行 `tar -xzf WuxianLyric_Linux_SPlayer_AI_v3.0.6.tar.gz`）。
+1. 在官网下载中心展开「更多手动下载」，下载 `WuxianLyric_Linux_SPlayer_AI_v3.0.7.tar.gz`。
+2. 右键解压（或终端运行 `tar -xzf WuxianLyric_Linux_SPlayer_AI_v3.0.7.tar.gz`）。
 3. 进入解压后的目录，在终端执行：
 
 ```bash
@@ -151,8 +151,8 @@ sudo zypper remove wuxian-lyric
 ## 📎 方式四：单提词器 `.AppImage`（绿色免安装单文件）
 
 在官网下载中心展开「更多手动下载」可按需下载：
-- **通用版** `WuxianLyric-v3.0.6-x86_64.AppImage`：兼容 X11 / i3wm / GNOME 与绝大多数发行版；
-- **原生 Wayland 增强版** `WuxianLyric-v3.0.6-wayland-x86_64.AppImage`：内置 `zwlr_layer_shell_v1` 透明穿透支持，推荐 KDE Plasma 6 / Hyprland / Sway / Niri（需 `glibc >= 2.38`）。
+- **通用版** `WuxianLyric-v3.0.7-x86_64.AppImage`：兼容 X11 / i3wm / GNOME 与绝大多数发行版；
+- **原生 Wayland 增强版** `WuxianLyric-v3.0.7-wayland-x86_64.AppImage`：内置 `zwlr_layer_shell_v1` 透明穿透支持，推荐 KDE Plasma 6 / Hyprland / Sway / Niri（需 `glibc >= 2.38`）。
 
 ### 赋予可执行权限并启动
 
@@ -160,8 +160,8 @@ sudo zypper remove wuxian-lyric
 - **终端命令**：
 
 ```bash
-chmod +x WuxianLyric-v3.0.6-*.AppImage
-./WuxianLyric-v3.0.6-x86_64.AppImage
+chmod +x WuxianLyric-v3.0.7-*.AppImage
+./WuxianLyric-v3.0.7-x86_64.AppImage
 ```
 
 ### Ubuntu 22.04 / 24.04 缺少 `libfuse2` 导致双击没反应？
@@ -170,7 +170,7 @@ Ubuntu 22.04+ 默认不再预装 FUSE 2，直接运行裸 `.AppImage` 可能静�
 
 1. **无需安装任何库（推荐）**：直接加环境变量启动即可：
    ```bash
-   APPIMAGE_EXTRACT_AND_RUN=1 ./WuxianLyric-v3.0.6-x86_64.AppImage
+   APPIMAGE_EXTRACT_AND_RUN=1 ./WuxianLyric-v3.0.7-x86_64.AppImage
    ```
    > 提示：通过**方式一（一行懒人命令）**或**方式二（`.deb` / `.rpm`）**安装后，以及在软件「设置」页点击「添加应用菜单与桌面图标」，系统已自动做好 FUSE2 兜底，无需手动输入！
 2. **或补装 FUSE 2 运行库**：
@@ -204,14 +204,14 @@ Ubuntu 22.04+ 默认不再预装 FUSE 2，直接运行裸 `.AppImage` 可能静�
 | **想确认当前显卡是否成功走 OpenGL 2.0 硬件加速** | 可用隔离探测模式直接打印驱动与 FBO 能力 | 运行隔离自检（绝不卡死主程序）：<br>`./WuxianLyric-*.AppImage --probe-gpu` |
 | **旧发行版或 Ubuntu 22.04+ 缺 `libfuse2` 双击无反应** | 系统未预装 FUSE 2 | 无需装库直接免 FUSE 运行：<br>`APPIMAGE_EXTRACT_AND_RUN=1 ./WuxianLyric-*.AppImage --retro` |
 
-> 💡 **提示**：如果系统检测到老显卡（如 GMA X3100 / ATI RV515）或 OpenGL 自动回退 CPU，软件「设置」页会自动弹出醒目的 **「⚡ 一键开启复古极速模式」** 推荐横幅与老硬件命令急救箱。
+> 💡 **提示**：v3.0.7 启动后会自动在后台通过独立子进程实测显卡离屏绘制速度（绝不卡死主程序）；若发现老显卡性能不足（如 Intel GMA X3100 / ATI RV515），会自动启用智能轻量化优化并通过托盘与首页横幅通知你，你仍可随时一键 **「⚡ 仍强行启用 GPU」** 或 **「🕹️ 开启复古极速模式」**。
 
 ---
 
 ## 🖥️ 常见桌面环境贴士与排障 FAQ
 
 ### 1. KDE Plasma 6 / Hyprland / Sway / Niri（原生 Wayland）
-- 推荐使用 **一行懒人命令**、**`.rpm` 包** 或 **Wayland 增强版 AppImage**，自动启用原生 `zwlr_layer_shell_v1` 全屏透明叠加与点击穿透，不抢前台窗口焦点；若桥接库在特定环境下不可用，v3.0.6 会自动回退至 XWayland 兼容运行而不闪退。
+- 推荐使用 **一行懒人命令**、**`.rpm` 包** 或 **Wayland 增强版 AppImage**，自动启用原生 `zwlr_layer_shell_v1` 全屏透明叠加与点击穿透，不抢前台窗口焦点；若桥接库在特定环境下不可用，v3.0.7 会自动回退至 XWayland 兼容运行而不闪退。
 - **Arch / CachyOS 等滚动发行版原生编译推荐**：可直接拉取仓库后运行 `cd desktop/packaging/linux && makepkg -si -p PKGBUILD.source` 直接链接系统当前 Qt6 与 `layer-shell-qt`；或运行 `bash desktop/packaging/linux/rebuild_layershell_local.sh` 仅重建用户级桥接库至 `~/.local/lib/wuxian-lyric/`。
 - **Hyprland 防截屏/录屏入镜规则**（写入 `~/.config/hypr/hyprland.conf`，软件「形态与显示」页亦可一键复制）：
   ```conf

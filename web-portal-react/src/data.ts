@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.6'
-export const linuxVersion = '3.0.6'
+export const pcBetaVersion = '3.0.7'
+export const linuxVersion = '3.0.7'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,28 +45,39 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.6_amd64.deb', size: '37.4 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.6-1.x86_64.rpm', size: '155.5 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.6.tar.gz', size: '329.8 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.6-x86_64.AppImage', size: '44.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.6-wayland-x86_64.AppImage', size: '181.9 MB' },
+  deb: { url: '/app/WuxianLyric_v3.0.7_amd64.deb', size: '38.9 MB' },
+  rpm: { url: '/app/WuxianLyric-3.0.7-1.x86_64.rpm', size: '153.5 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.7.tar.gz', size: '329.6 MB' },
+  universal: { url: '/app/WuxianLyric-v3.0.7-x86_64.AppImage', size: '46.6 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.0.7-wayland-x86_64.AppImage', size: '179.8 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
-  date: '2026-12-28',
-  title: '家电级「复古极速模式」上线 + 200 KB 纯 C 32 位「强兼复古版」首发（不覆盖 v2.1.1 正式通道）',
+  date: '2026-12-29',
+  title: '后台真显卡性能实测自优化 + 灵动岛高分屏扫光修复 + 32 位强兼版新增艺术提词模式（不覆盖 v2.1.1 正式通道）',
   notes: [
-    '新增家电级「🕹️ 复古极速模式」（设置页一键开关 / `--retro` 启动参数，关闭无损恢复原画质与 GPU）：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 彻底休眠）、4 MB 极低内存上限、自动适配 480×320 极小屏，老旧核显与弱 CPU 桌面歌词单帧耗时直降 18.9×。',
-    '同步首发 200 KB 纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，位于本页下方专属卡片）：真 32 位 PE32（子系统 5.1），仅依赖 9 个 Windows 系统自带 DLL、实机私有内存仅 2.68 MiB，原生兼容 Windows 7 32 位、XP SP3、Wine 与 512 MB 带屏工控机！',
-    '完整保留 v3.0.5 隔离探测 OpenGL 2.0 硬件加速（老显卡零闪退）、全新「经典巴士 · 3D 纵深强化」与「围绕中心区域 3D 环绕」、16 层精细景深、三形态暂停缓隐/恢复浮现及跨平台单实例防多开。',
-    '与 Windows v2.1.1 稳定正式版并行发布、互不覆盖；欢迎尝鲜并通过主界面「💬 提交反馈」或「✦ 巴士乐友广场」晒出你的老机器点亮战绩！',
+    '新增「🧠 后台真显卡性能实测 + 智能自优化」：启动时在独立子进程中异步实测离屏 FBO 绘制帧耗时（不阻塞开屏、零闪退）；检测到老显卡/低速驱动时自动切换脏矩形 CPU、30 FPS 节流与 1× 精灵缓存并通过托盘和首页横幅通知，同时保留「⚡ 仍强行启用 GPU」与「🕹️ 开启复古极速模式」一键开关。',
+    '彻底修复高分屏（125%/150%+ DPI）开启 OpenGL2 硬件加速时灵动岛逐字扫光提前在约 66% 处截断跳句的问题：改用局部逻辑坐标多遍裁剪绘制，2.25× 缩放实机实测逐字扫光精准到达句末；3D 艺术提词阴影/厚边缓存显存直降 75%。',
+    '32 位纯 C99「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB / 实测私有内存仅 3.31 MiB）重磅新增全屏斜排「🎨 艺术提词模式」（`--art` / 配置文件 `art=1` / 托盘一键切换）：纯 Win32 GDI 零浮点库、3 层景深堆叠 + 免 Aero 色键全屏点击穿透，老家 32 位 Win7 / XP SP3 / 480×320 工控屏也能看艺术字！',
+    '与 Windows v2.1.1 稳定正式版并行发布、互不覆盖；完整保留家电级复古极速模式（`--retro`）、经典巴士 3D 纵深环绕与 16 层精细景深。',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-29',
+    title: '后台真显卡测速自优化（可强行开 GPU）+ 修复 X11 灵动岛展开瞬缩 & 高分屏扫光截断 + 32 位强兼艺术提词',
+    notes: [
+      '新增「🧠 后台真显卡离屏性能实测 + 智能自优化」：独立子进程 `--probe-gpu` 实测 `960×540` FBO 多帧耗时（带 1 秒防卡死看门狗，后台异步不阻塞启动）；对 ThinkPad T60（ATI RV515）等老旧显卡自动切换脏矩形 CPU + 30 FPS 节流 + 1× 缓存并弹出托盘/首页横幅提示，仍支持一键「⚡ 仍强行启用 GPU」或「🕹️ 开启复古极速模式」。',
+      '彻底修复 Linux X11 下悬停展开顶部灵动岛后鼠标下移点击播控按钮即瞬间收起的问题：关闭点击穿透后同步调用 X11 `XShapeCombineMask` 重置完整窗口 `ShapeInput` 区域并加固悬停防抖，Fedora X11 实机实测全高 `540×136` 稳定可点。',
+      '彻底修复高分屏（125%/150%+ 缩放）OpenGL2 模式下灵动岛逐字扫光提前在 66% 处截断跳句的缺陷，并将 3D 艺术提词平面阴影与厚边精灵缓存统一降为 1× DPR（显存/内存立省 75%）；反馈日志自动附带显卡型号、OpenGL 版本、实测帧耗时与自动优化状态。',
+      '同版本 32 位纯 C「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB）同步升级新增全屏倾斜「🎨 艺术提词模式（`--art` / 托盘切换）」；全部 5 种 Linux 安装包与一键脚本同步升级至 v3.0.7。',
+    ],
+  },
+  {
+    version: '3.0.6',
     date: '2026-12-28',
     title: '家电级「复古极速模式」与显眼老硬件排障指引（专治 Intel GMA X3100 / ATI RV515 / 弱 CPU）',
     notes: [
@@ -382,9 +393,9 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.6.zip', size: '196.8 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.6_Setup.exe', size: '32.7 MB' },
-  legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '200 KB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.7.zip', size: '196.8 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.7_Setup.exe', size: '32.7 MB' },
+  legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 
 function record(value: unknown): value is Record<string, unknown> {

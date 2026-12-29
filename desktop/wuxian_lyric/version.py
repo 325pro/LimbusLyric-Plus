@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.6"
-CORE_ENGINE_VERSION = "3.0.6"
+APP_VERSION = "3.0.7"
+CORE_ENGINE_VERSION = "3.0.7"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -59,25 +59,25 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 RELEASE_ANNOUNCEMENT = {
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} 家电级「复古极速模式」+ 32 位纯 C 强兼复古版",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 家电级复古极速模式 + Linux 老硬件排障 + 32 位纯 C 强兼版",
-    "subtitle": "从 RTX 独显 120Hz 3D 环绕，到 Intel GMA X3100 / Win7 32 位 / 512MB 老机都能丝滑听歌！",
+    "badge": f"v{APP_VERSION} 后台显卡测速自优化 + 灵动岛双修 + 32 位艺术提词",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 后台显卡实测智能降负、灵动岛高分屏/X11 修复与 32 位艺术提词",
+    "subtitle": "自动实测显卡真性能、低配静默减负仍可强行启用 GPU；灵动岛悬停与高分屏扫光彻底顺滑！",
     "highlights": [
         (
-            "🕹️ 全新家电级「复古极速模式」（--retro / 设置一键开关 · 关闭无损恢复）",
-            "专为 Intel GMA X3100、ATI RV515、弱 CPU 与小屏主机打造：零显存纯 2D 直绘、每句 1 帧瞬切（静止 0 FPS 彻底休眠）、4 MB 极低显存/内存上限、跳过封面取色与高潮轮询，并支持 480×320 极小屏自动缩字；老旧设备实测单帧提速高达 18.9 倍。",
+            "🧠 后台真显卡性能实测 + 智能自优化（可通知 · 可一键强行启用 GPU）",
+            "启动时在隔离进程中后台实测显卡离屏 FBO 绘制帧耗时（不阻塞开屏、零闪退）；测出老核显或低速驱动（如 ThinkPad T60 ATI RV515）性能不足时，自动启用脏矩形 CPU、30 FPS 节流与 1× 缓存并通过托盘及首页横幅通知，仍支持一键「⚡ 仍强行启用 GPU」或「🕹️ 开启复古极速模式」。",
         ),
         (
-            "🐧 Linux 老硬件显眼排障指引（设置页 + 首次欢迎页 + 官网一键复制命令）",
-            "在 Linux 主界面、首次引导与文档中醒目展示老显卡排障方案（--retro 复古启动、picom --backend xrender -b 省显存合成、QT_XCB_GL_INTEGRATION=none 强制 CPU 与 --probe-gpu 自检），遇到老核显或平铺 WM 黑底一键复制即解。",
+            "✨ 灵动岛双项核心修复（Linux X11 展开不再瞬缩 + 高分屏 OpenGL2 扫光精准到底）",
+            "修复 Linux X11 下悬停展开灵动岛后鼠标下移点按播控即收起的 Input Shape 锁死缺陷，同时改用局部逻辑坐标多遍裁剪绘制彻底根治 125%/150%+ 高分屏 OpenGL2 逐字扫光只扫 66% 就跳句的问题。",
         ),
         (
-            "💾 全新 200 KB 纯 C 32 位「强兼复古版」（XP SP3 / Win7 32 位 / Wine / 512MB 老机）",
-            "额外随版本发布独立原生 32 位 x86 单文件 EXE（仅 200 KB、运行私有内存仅 2.7 MB、零 Python/Qt/.NET/Aero 依赖），支持色键透明纯字与实体条、SPlayer/千千静听/Winamp/foobar2000/网易云/QQ音乐/本地 LRC，并内置「本机强兼体检」与 --demo 离线试音曲！",
+            "🎨 32 位纯 C「强兼复古版」重磅新增全屏艺术提词模式（--art · 仅 209 KB）",
+            "32 位 x86 原生单文件 EXE（兼容 Win7 32 位 / XP SP3 / Wine / 512MB 老机）新增经典巴士风全屏倾斜艺术提词模式（托盘一键切换或 --art 启动），纯 Win32 GDI 零浮点库、免 Aero 色键穿透、3 层景深堆叠，实测私有内存仅 3.31 MiB！",
         ),
         (
-            "🚀 完整保留 v3.0.5 全量隔离 GPU 探测与 3D 纵深环绕能力",
-            f"现代显卡依然享有隔离探测 OpenGL 2.0 加速、经典巴士 3D 纵深环绕、16 层精细景深、三形态暂停缓隐与 Wayland 自包含运行时；欢迎通过顶栏「💬 提交反馈」或「✦ 巴士乐友广场」分享你在各种奇葩老设备上的点亮战绩！",
+            "🚀 3D 艺术提词阴影缓存减负 75% + 完整保留家电级复古极速模式",
+            "平面阴影与立体厚边精灵全面降为 1× DPR 缓存，显著降低内存与 CPU 占用；反馈弹窗自动附带显卡型号、OpenGL 版本、实测耗时与优化状态，欢迎点击顶栏「💬 提交反馈」或「✦ 巴士乐友广场」分享体验！",
         ),
     ],
 }

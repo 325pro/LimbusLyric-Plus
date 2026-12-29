@@ -1132,6 +1132,32 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(6, 4, 10, 6)
         lay.setSpacing(10)
 
+        self._gpu_banner_dismissed = False
+        self._gpu_banner = _make_card(highlight=True, parent=page)
+        gpu_lay = QVBoxLayout(self._gpu_banner)
+        gpu_lay.setContentsMargins(12, 8, 12, 8)
+        gpu_lay.setSpacing(4)
+        self._gpu_banner_text = QLabel()
+        self._gpu_banner_text.setTextFormat(Qt.TextFormat.PlainText)
+        self._gpu_banner_text.setWordWrap(True)
+        gpu_lay.addWidget(self._gpu_banner_text)
+        actions = QHBoxLayout()
+        self._home_force_gpu_btn = QPushButton("⚡ 仍强行启用 GPU")
+        self._home_force_gpu_btn.clicked.connect(self._force_gpu)
+        actions.addWidget(self._home_force_gpu_btn)
+        self._home_retro_btn = QPushButton("🕹️ 开启复古极速模式")
+        self._home_retro_btn.clicked.connect(lambda: self._retro_mode_cb.setChecked(True))
+        actions.addWidget(self._home_retro_btn)
+        actions.addStretch()
+        self._gpu_banner_close = QPushButton("✕")
+        self._gpu_banner_close.setToolTip("本次运行不再提示")
+        self._gpu_banner_close.setAccessibleName("关闭显卡性能提示")
+        self._gpu_banner_close.clicked.connect(self._dismiss_gpu_banner)
+        actions.addWidget(self._gpu_banner_close)
+        gpu_lay.addLayout(actions)
+        self._gpu_banner.hide()
+        lay.addWidget(self._gpu_banner)
+
         # 1. Prominent slim top Community Plugin quick card
         self._home_comm_card = _make_card(highlight=True, parent=page)
         c_lay = QHBoxLayout(self._home_comm_card)
@@ -3158,13 +3184,19 @@ class MainWindow(QMainWindow):
         self._retro_banner = QFrame()
         self._retro_banner.setObjectName("HighlightCard")
         self._retro_banner.setProperty("highlight", True)
-        banner_layout = QHBoxLayout(self._retro_banner)
+        banner_layout = QVBoxLayout(self._retro_banner)
         self._retro_hint = QLabel()
         self._retro_hint.setWordWrap(True)
         banner_layout.addWidget(self._retro_hint, 1)
         self._retro_enable_btn = QPushButton("⚡ 一键开启复古极速模式")
         self._retro_enable_btn.setProperty("primary", True)
-        banner_layout.addWidget(self._retro_enable_btn)
+        retro_actions = QHBoxLayout()
+        self._retro_force_gpu_btn = QPushButton("⚡ 仍强行启用 GPU")
+        self._retro_force_gpu_btn.clicked.connect(self._force_gpu)
+        retro_actions.addWidget(self._retro_force_gpu_btn)
+        retro_actions.addWidget(self._retro_enable_btn)
+        retro_actions.addStretch()
+        banner_layout.addLayout(retro_actions)
         self._retro_banner.hide()
         sy_lay.addWidget(self._retro_banner)
 
@@ -4145,7 +4177,16 @@ QPushButton#WarmFeedbackButton:pressed {
         now_txt = f"正在播放：{title} - {artist}" if title else "SPlayer 已在线（待机）"
         self._splayer_detail_lbl.setText(f"{now_txt} · 状态：{state} · 词轴：{wbw} · Revision #{rev}")
 
+    def _dismiss_gpu_banner(self) -> None:
+        self._gpu_banner_dismissed = True
+        self._gpu_banner.hide()
+
+    def _force_gpu(self) -> None:
+        _set_combo_by_data(self._gpu_mode_combo, "gpu")
+
     def _on_retro_toggled(self, enabled: bool) -> None:
+        if enabled:
+            self._gpu_banner.hide()
         self._gpu_mode_combo.setEnabled(not enabled)
         self._max_render_fps_combo.setEnabled(not enabled)
         self._retro_banner.setVisible(self._retro_recommended and not enabled)
@@ -4155,21 +4196,44 @@ QPushButton#WarmFeedbackButton:pressed {
         enabled = bool(status.get("enabled"))
         fallback = bool(status.get("fallback_reason"))
         vintage = bool(status.get("is_vintage_gpu"))
-        self._retro_recommended = vintage or (fallback and status.get("mode") != "cpu")
-        self._retro_hint.setText(
-            "检测到老款显卡或软件渲染器，建议开启复古极速模式。"
-            if vintage else "显卡加速不可用。开启复古极速模式可减轻 CPU 负担。"
-        )
+        optimized = bool(status.get("auto_optimized"))
+        probing = bool(status.get("probing"))
+        forced = status.get("mode") == "gpu"
         retro = self._retro_mode_cb.isChecked() or bool(status.get("retro_mode"))
-        self._retro_banner.setVisible(self._retro_recommended and not retro)
+        self._retro_recommended = vintage or optimized or (fallback and status.get("mode") != "cpu")
+        renderer = str(status.get("renderer") or "")
+        ms = float(status.get("bench_ms_per_frame") or 0)
+        measured = f"{ms:.2f} ms/帧" if ms else str(status.get("perf_note") or "暂无实测耗时")
+        if optimized:
+            hint = "已自动启用 CPU 局部重绘，保留 3D 透视并精简阴影。"
+            if not status.get("max_render_fps"):
+                hint += "自动帧率已调至 30 FPS。"
+        elif vintage:
+            hint = "检测到老款显卡或软件渲染器。若播放卡顿，可开启复古极速模式。"
+        else:
+            hint = "显卡加速不可用。开启复古极速模式可减轻 CPU 负担。"
+        self._gpu_banner_text.setText(f"{renderer or '显卡'} · {measured}　{hint}")
+        self._gpu_banner.setVisible(
+            (optimized or vintage) and not (retro or probing or self._gpu_banner_dismissed)
+        )
+        self._retro_hint.setText(hint)
+        self._retro_banner.setVisible(self._retro_recommended and not retro and not probing)
+        for button in (self._home_force_gpu_btn, self._retro_force_gpu_btn):
+            button.setVisible(not forced)
         badge = "GPU · OpenGL" if enabled else ("CPU · 自动回退" if fallback else "CPU · 兼容模式")
         if retro:
             badge = "CPU · 复古极简"
+        elif probing:
+            badge = "后台测试显卡中…"
+        elif forced and enabled:
+            badge = "GPU · 强制启用"
+        elif optimized:
+            badge = "CPU · 自动优化"
         if self._gpu_status_badge.text() != badge:
             _set_status_badge(self._gpu_status_badge, badge, "warn" if fallback else "ok")
-        renderer = str(status.get("renderer") or "")
         message = str(status.get("message") or status.get("fallback_reason") or "")
-        self._gpu_status_detail.setText(" · ".join(filter(None, (renderer, message))))
+        note = str(status.get("perf_note") or "")
+        self._gpu_status_detail.setText(" · ".join(filter(None, (renderer, note if note not in message else "", message))))
 
 
     def update_community_status(self, status: CommunityPluginStatus) -> None:

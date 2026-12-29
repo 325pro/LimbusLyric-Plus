@@ -254,6 +254,19 @@ def _format_diagnostics_for_feedback(diag: dict[str, Any]) -> tuple[str, str]:
             lines.append(f"X11 平铺窗口管理器：{de or 'tiling'} · 合成器：{comp_str}")
     if diag.get("render_backend"):
         lines.append(f"渲染引擎：{diag['render_backend']}")
+    if diag.get("gpu_renderer"):
+        lines.append(f"显卡型号：{diag['gpu_renderer']}")
+    if diag.get("gpu_gl_version"):
+        lines.append(f"OpenGL：{diag['gpu_gl_version']}")
+    if "gpu_bench_ms" in diag:
+        ms = diag["gpu_bench_ms"]
+        measured = f"{ms:.2f} ms/帧" if isinstance(ms, (float, int)) and ms > 0 else "暂无有效结果"
+        lines.append(f"显卡离屏实测：{measured}")
+    if "gpu_auto_optimized" in diag:
+        lines.append(f"显卡性能自动优化：{'已开启' if diag['gpu_auto_optimized'] else '未开启'}")
+    if "max_render_fps" in diag:
+        fps = diag["max_render_fps"]
+        lines.append(f"帧率上限：{str(fps) + ' FPS' if fps else '自动'}")
     if "retro_mode" in diag:
         lines.append(f"复古极速模式：{'已开启' if diag['retro_mode'] else '未开启'}")
     if diag.get("screen"):
@@ -809,6 +822,11 @@ class FeedbackDialog(QDialog):
         palette: ThemePalette | None = None,
         parent: QWidget | None = None,
         render_backend: str = "",
+        gpu_renderer: str = "",
+        gpu_gl_version: str = "",
+        gpu_bench_ms: float = 0.0,
+        gpu_auto_optimized: bool = False,
+        max_render_fps: int = 0,
         retro_mode: bool = False,
     ) -> None:
         super().__init__(parent)
@@ -816,6 +834,11 @@ class FeedbackDialog(QDialog):
         self._logger = logger or get_logger()
         self._players_provider = active_players_provider
         self._render_backend = render_backend
+        self._gpu_diagnostics = {
+            "gpu_renderer": gpu_renderer, "gpu_gl_version": gpu_gl_version,
+            "gpu_bench_ms": gpu_bench_ms, "gpu_auto_optimized": gpu_auto_optimized,
+            "max_render_fps": max_render_fps,
+        }
         self._retro_mode = retro_mode
         self._initial_players = list(active_players or [])
         self._palette = _apply_dialog_chrome(self, palette, f"提交反馈 · {APP_NAME} v{APP_VERSION}")
@@ -1076,6 +1099,7 @@ class FeedbackDialog(QDialog):
                 diag["players"] = players
             if self._render_backend:
                 diag["render_backend"] = self._render_backend
+            diag.update(self._gpu_diagnostics)
             diag["retro_mode"] = self._retro_mode
 
             try:

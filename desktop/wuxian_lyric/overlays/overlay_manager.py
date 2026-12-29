@@ -31,6 +31,7 @@ from ..config import ConfigManager
 from ..gpu_accel import (
     GpuCapabilities, GpuOverlayWindow, get_gpu_runtime_error, probe_gpu_capabilities,
     is_vintage_hardware_renderer, resolve_render_interval_ms, should_enable_gpu_overlay,
+    needs_background_gpu_probe, probe_gpu_async, set_cached_gpu_capabilities,
 )
 from ..logging_util import get_logger
 from ..models import (
@@ -60,6 +61,8 @@ class OverlayManager(QObject):
     bar_position_changed = Signal(int, int)
     settings_applied = Signal()
     gpu_status_changed = Signal(dict)
+    gpu_auto_optimized = Signal(dict)
+    _gpu_probe_done = Signal(object)
 
     def __init__(
         self,
@@ -82,6 +85,11 @@ class OverlayManager(QObject):
         self._gpu_enabled = False
         self._gpu_caps = GpuCapabilities()
         self._gpu_message = ""
+        self._gpu_probe_pending = False
+        self._probing = False
+        self._low_perf_opt = False
+        self._optimization_notified = False
+        self._gpu_probe_done.connect(self._on_gpu_probe_done, Qt.ConnectionType.QueuedConnection)
         self._retro_mode = False
         self._max_render_fps = 0
 
@@ -316,25 +324,33 @@ class OverlayManager(QObject):
         return {
             "mode": self._gpu_mode, "enabled": enabled, "max_render_fps": self._max_render_fps,
             "retro_mode": self._retro_mode,
+            "bench_ms_per_frame": self._gpu_caps.bench_ms_per_frame,
+            "gpu_perf_low": self._gpu_caps.gpu_perf_low,
+            "perf_note": self._gpu_caps.perf_note,
+            "auto_optimized": self._low_perf_opt,
+            "probing": self._probing,
             "is_vintage_gpu": is_vintage_hardware_renderer(self._gpu_caps.vendor, self._gpu_caps.renderer),
             "renderer": self._gpu_caps.renderer, "vendor": self._gpu_caps.vendor,
             "gl_version": self._gpu_caps.gl_version, "render_backend": backend,
-            "fallback_reason": "" if self._retro_mode or enabled or self._gpu_mode == "cpu" else message,
+            "fallback_reason": "" if self._probing or self._retro_mode or enabled or self._gpu_mode == "cpu" else message,
             "message": message,
         }
 
     def active_render_interval_ms(self) -> int:
         # Match the fastest active overlay, including a high-refresh secondary display.
-        if not self._max_render_fps and not self._retro_mode:
+        if not self._max_render_fps and not self._retro_mode and not self._low_perf_opt:
             for window in (self._teleprompter, self._desktop_bar, self._dynamic_island):
                 if window is not None and window.isVisible() and window._anim_timer.interval() == 8:
                     return 8
-        return resolve_render_interval_ms(self._max_render_fps, retro_mode=self._retro_mode)
+        return resolve_render_interval_ms(
+            self._max_render_fps, retro_mode=self._retro_mode, low_perf_opt=self._low_perf_opt,
+        )
 
     def _init_rendering(self, window: GpuOverlayWindow) -> None:
         window.gpu_failed.connect(self._on_gpu_failure)
         window.set_max_render_fps(self._max_render_fps)
         window.set_retro_mode(self._retro_mode)
+        window.set_low_perf_opt(self._low_perf_opt)
         window.set_gpu_acceleration(self._gpu_enabled)
 
     def _on_gpu_failure(self, reason: str) -> None:
@@ -348,11 +364,36 @@ class OverlayManager(QObject):
                 window.set_gpu_acceleration(False)
         self.gpu_status_changed.emit(self.gpu_status())
 
+    def _on_gpu_probe_done(self, caps: GpuCapabilities) -> None:
+        if self._closed:
+            return
+        self._gpu_probe_pending = False
+        set_cached_gpu_capabilities(caps)
+        self._gpu_caps = caps
+        # Use the latest choices, including a switch to CPU/retro while testing.
+        self._apply_render_settings({
+            "gpu_acceleration": self._gpu_mode, "max_render_fps": self._max_render_fps,
+            "retro_mode": self._retro_mode,
+        })
+        status = self.gpu_status()
+        self._logger.info(
+            "GPU renderer=%s gl_version=%s bench_ms_per_frame=%.2f gpu_perf_low=%s render_backend=%s max_render_fps=%s",
+            caps.renderer, caps.gl_version, caps.bench_ms_per_frame, caps.gpu_perf_low,
+            status["render_backend"], self._max_render_fps,
+        )
+        self.gpu_status_changed.emit(status)
+
+    def _notify_auto_optimization(self) -> None:
+        if not self._closed and self._low_perf_opt and not self._optimization_notified:
+            self._optimization_notified = True
+            self.gpu_auto_optimized.emit(self.gpu_status())
+
     def _apply_render_settings(self, general: dict[str, Any]) -> None:
         mode = general.get("gpu_acceleration", "auto")
         fps = general.get("max_render_fps", 0)
         retro_mode = bool(general.get("retro_mode", False))
         compositor = None
+        self._probing = False
         if not retro_mode and mode != "cpu" and not get_gpu_runtime_error():
             qpa = QGuiApplication.platformName().lower()
             if qpa in ("xcb", "x11"):
@@ -364,12 +405,29 @@ class OverlayManager(QObject):
                         self._logger.warning("X11 compositor probe failed: %s", exc)
                         compositor = False
             # Without an X11 compositor transparent GL overlays cannot work.
-            self._gpu_caps = (
-                GpuCapabilities(qpa_platform=qpa) if compositor is False else probe_gpu_capabilities()
-            )
+            if compositor is False:
+                self._gpu_caps = GpuCapabilities(qpa_platform=qpa)
+            elif needs_background_gpu_probe(qpa):
+                self._probing = True
+                self._gpu_caps = GpuCapabilities(qpa_platform=qpa, fallback_reason="后台测试显卡中…")
+                if not self._gpu_probe_pending:
+                    self._gpu_probe_pending = True
+                    try:
+                        probe_gpu_async(qpa, self._gpu_probe_done.emit)
+                    except RuntimeError as exc:
+                        self._gpu_probe_pending = self._probing = False
+                        self._gpu_caps = GpuCapabilities(qpa_platform=qpa, fallback_reason=f"无法启动显卡检测（{exc}）")
+            else:
+                self._gpu_caps = probe_gpu_capabilities()
         enabled, message = should_enable_gpu_overlay(
             mode, self._gpu_caps, x11_compositor_active=compositor, retro_mode=retro_mode,
         )
+        low_perf = mode == "auto" and not retro_mode and self._gpu_caps.gpu_perf_low
+        low_perf_changed = low_perf != self._low_perf_opt
+        self._low_perf_opt = low_perf
+        if low_perf_changed and low_perf and not self._optimization_notified:
+            # Initial settings can run before the application has connected the tray.
+            QTimer.singleShot(0, self._notify_auto_optimization)
         retro_changed = retro_mode != self._retro_mode
         self._retro_mode = retro_mode
         fps_changed = fps != self._max_render_fps
@@ -383,6 +441,8 @@ class OverlayManager(QObject):
                 window.set_max_render_fps(fps)
             if retro_changed:
                 window.set_retro_mode(retro_mode)
+            if low_perf_changed:
+                window.set_low_perf_opt(low_perf)
             if backend_changed:
                 window.set_gpu_acceleration(enabled)
                 # Adding the first GL child may recreate the native top-level handle.

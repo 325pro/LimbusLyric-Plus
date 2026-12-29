@@ -216,8 +216,9 @@ def _get_glyph_sprite(
     stroke_color: QColor,
     shadow_enabled: bool,
     shadow_color: QColor,
+    dpr_override: float | None = None,
 ) -> _GlyphSprite | None:
-    """Render or retrieve a 2x supersampled vector-path glyph sprite with soft halo, shadow & outline."""
+    """Render or retrieve a resolution-keyed vector-path glyph sprite with soft halo, shadow & outline."""
     if not text or text.isspace():
         return None
 
@@ -231,7 +232,9 @@ def _get_glyph_sprite(
     font_italic = bool(font.italic())
     q_stroke = round(float(stroke_width), 2) if eff_stroke_on else 0.0
 
+    dpr = _GLYPH_SUPERSAMPLE_DPR if dpr_override is None else max(1.0, dpr_override)
     sprite_key = (
+        dpr,
         text,
         font_family,
         pixel_size,
@@ -269,7 +272,6 @@ def _get_glyph_sprite(
     logical_w = max(2, int(math.ceil(brect.right()) + pad - offset_x))
     logical_h = max(2, int(math.ceil(brect.bottom()) + pad - offset_y))
 
-    dpr = _GLYPH_SUPERSAMPLE_DPR
     max_side = max(logical_w, logical_h)
     if max_side * dpr > _GLYPH_MAX_PHYS_SIDE:
         dpr = max(1.0, _GLYPH_MAX_PHYS_SIDE / float(max_side))
@@ -468,7 +470,7 @@ def _get_extrude_sprite(text: str, font: QFont, shadow_color: QColor) -> _GlyphS
         text, font, text_color=_with_alpha(shadow_color, 220),
         glow_enabled=False, glow_size=0, glow_alpha=0, glow_color=shadow_color,
         stroke_enabled=False, stroke_width=0.0, stroke_color=shadow_color,
-        shadow_enabled=False, shadow_color=shadow_color,
+        shadow_enabled=False, shadow_color=shadow_color, dpr_override=1.0,
     )
 
 
@@ -478,7 +480,7 @@ def _get_plane_sprite(text: str, font: QFont, is_sub: bool, shadow_color: QColor
         text, font, text_color=_with_alpha(shadow_color, 215),
         glow_enabled=True, glow_size=6 if is_sub else 8, glow_alpha=150, glow_color=shadow_color,
         stroke_enabled=False, stroke_width=0.0, stroke_color=shadow_color,
-        shadow_enabled=False, shadow_color=shadow_color,
+        shadow_enabled=False, shadow_color=shadow_color, dpr_override=1.0,
     )
 
 
@@ -1042,6 +1044,16 @@ class TeleprompterWindow(GpuOverlayWindow):
 
     def _is_classic_bus_family(self) -> bool:
         return self._art_style in _ART_STYLES
+
+    def set_low_perf_opt(self, enabled: bool) -> None:
+        if enabled == self._low_perf_opt:
+            return
+        super().set_low_perf_opt(enabled)
+        self._prewarm_queue.clear()
+        self._prewarm_next_key = ()
+        _clear_sprite_caches()
+        self._sync_timers()
+        self._request_dirty_update(full=True)
 
     def set_retro_mode(self, enabled: bool) -> None:
         if self._retro_mode == enabled:
@@ -1783,6 +1795,11 @@ class TeleprompterWindow(GpuOverlayWindow):
         line_idx = int(frame.line_index)
         active = self._active_entry()
         frame_seek = bool(getattr(frame, "seek_detected", False))
+        # A stopped animation timer must not turn the playback clock into another
+        # paint loop. Still present the last tick and paused seeks.
+        refresh_static = was_animating or (not self._retro_mode and (
+            not self._low_perf_opt or frame_seek or (not self._is_playing and prev_pos_ms != self._position_ms)
+        ))
         # Detect backward seeks to an earlier line, or before line 0 (line_idx < 0 ONLY when
         # playback position actually moved backward — NOT on forward end-of-song empty frames!).
         if active is not None and active.line_index >= 0:
@@ -1839,7 +1856,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._current_line_index = -1
             if self.isVisible():
                 self._sync_timers(now_ms)
-                if had_active or discrete_change or ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
+                if had_active or discrete_change or (refresh_static and not self._anim_timer.isActive()):
                     self._request_dirty_update(full=bmode_changed)
             return
 
@@ -1861,7 +1878,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             self._prune_expired(now_ms)
             if self.isVisible():
                 self._sync_timers(now_ms)
-                if ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
+                if (refresh_static and not self._anim_timer.isActive()):
                     self._request_dirty_update(full=bmode_changed)
             return
 
@@ -2067,12 +2084,14 @@ class TeleprompterWindow(GpuOverlayWindow):
         if frame.next_line is not None and self._entries:
             self._enqueue_prewarm_for_next_line(frame, frame_bmode)
 
+        before_prune = len(self._entries)
         self._prune_expired(now_ms)
         if self.isVisible():
             self._sync_timers(now_ms)
+            discrete_change |= len(self._entries) != before_prune
             # Single smooth pacer: when _anim_timer is already pacing frames and nothing discrete
             # changed on this tick, skip the redundant repaint to eliminate dual-timer beat stutter!
-            if discrete_change or ((not self._retro_mode or was_animating) and not self._anim_timer.isActive()):
+            if discrete_change or (refresh_static and not self._anim_timer.isActive()):
                 self._request_dirty_update(full=bmode_changed)
 
     def set_area_preview(self, area: DisplayAreaConfig, duration_ms: int = 2400) -> None:
@@ -2204,7 +2223,9 @@ class TeleprompterWindow(GpuOverlayWindow):
                 hz = float(scr.refreshRate() or 0.0)
             except Exception:
                 hz = 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
+        target_ms = resolve_render_interval_ms(
+            self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode, low_perf_opt=self._low_perf_opt,
+        )
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -2372,7 +2393,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                         )
                         if exit_progress >= 1.0:
                             continue
-                    if not self._retro_mode and self._shake_intensity > 0:
+                    if not self._retro_mode and not self._low_perf_opt and self._shake_intensity > 0:
                         self._advance_living_shake(entry, now_ms)
                     elif entry.shake_states:
                         entry.shake_states.clear()
@@ -2735,6 +2756,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             eff_stroke_on = bool(self._stroke_enabled and g_stroke_w > 0.0)
             q_stroke = round(float(g_stroke_w), 2) if eff_stroke_on else 0.0
             probe_key = (
+                1.0 if self._low_perf_opt else _GLYPH_SUPERSAMPLE_DPR,
                 text,
                 font.family(),
                 max(8, font.pixelSize()),
@@ -2751,7 +2773,8 @@ class TeleprompterWindow(GpuOverlayWindow):
                 bool(self._shadow_enabled),
                 int(shadow_color.rgba()) if self._shadow_enabled else 0,
             )
-            if (self._art_style == "classic_bus_3d" and self._shadow_enabled and self._perspective_enabled
+            if (not self._low_perf_opt and self._art_style == "classic_bus_3d"
+                    and self._shadow_enabled and self._perspective_enabled
                     and (self._persp_x_strength or self._persp_y_strength) and built + 1 < max_items):
                 _get_plane_sprite(text, font, is_sub, shadow_color)
                 built += 1
@@ -2760,7 +2783,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             _get_glyph_sprite(
                 text,
                 font,
-                text_color=base_color,
+                text_color=base_color, dpr_override=1.0 if self._low_perf_opt else None,
                 glow_enabled=self._glow_enabled,
                 glow_size=g_glow_sz,
                 glow_alpha=self._glow_alpha,
@@ -2831,7 +2854,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                 needs_anim = True
 
             # Keep 60 FPS running while living micro-shake is active on visible lyrics.
-            if self._shake_intensity > 0 and self._entries:
+            if not self._low_perf_opt and self._shake_intensity > 0 and self._entries:
                 needs_anim = True
 
             # Drain incremental next-line sprite prewarm queue while playing, then drop to 0% idle.
@@ -2842,7 +2865,9 @@ class TeleprompterWindow(GpuOverlayWindow):
             if (
                 self._karaoke_sweep
                 and self._is_playing
-                and self._active_entry() is not None
+                and active_entry is not None
+                and (not self._low_perf_opt or not self._is_classic_bus_family()
+                     or active_entry.block.enter_style == EntranceStyle.TOKEN)
                 and (now - self._last_frame_ms) <= _KARAOKE_MAX_EXTRAPOLATE_MS
             ):
                 needs_anim = True
@@ -4838,7 +4863,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                 spr = _get_glyph_sprite(
                     g_obj.text,
                     fnt,
-                    text_color=g_col,
+                    text_color=g_col, dpr_override=1.0 if self._low_perf_opt else None,
                     glow_enabled=eff_glow_enabled,
                     glow_size=g_glow_sz,
                     glow_alpha=eff_glow_alpha,
@@ -4950,7 +4975,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             # Render the whole shadow plane first so it never darkens a neighbouring foreground glyph.
             plane_poses: dict[int, tuple[GlyphEntrancePose, GlyphExitPose | None]] | None = None
             if (
-                block.enhanced_3d and eff_shadow_enabled and depth_ratio < 0.72
+                not self._low_perf_opt and block.enhanced_3d and eff_shadow_enabled and depth_ratio < 0.72
                 and (abs(block.rot_y_deg) > 1.0 or abs(block.rot_x_deg) > 1.0)
             ):
                 plane_poses = {}
@@ -5106,7 +5131,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                         hi_sprite = _get_glyph_sprite(
                             glyph.text,
                             font,
-                            text_color=highlight_color,
+                            text_color=highlight_color, dpr_override=1.0 if self._low_perf_opt else None,
                             glow_enabled=eff_glow_enabled,
                             glow_size=glyph_glow_size,
                             glow_alpha=eff_glow_alpha,
@@ -5140,7 +5165,7 @@ class TeleprompterWindow(GpuOverlayWindow):
                         hi_sprite = _get_glyph_sprite(
                             glyph.text,
                             font,
-                            text_color=highlight_color,
+                            text_color=highlight_color, dpr_override=1.0 if self._low_perf_opt else None,
                             glow_enabled=eff_glow_enabled,
                             glow_size=glyph_glow_size,
                             glow_alpha=eff_glow_alpha,

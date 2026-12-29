@@ -26,7 +26,6 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush,
     QColor,
     QCursor,
     QFont,
@@ -625,7 +624,10 @@ class DynamicIslandWindow(GpuOverlayWindow):
         return self.hover_mode == "expand" and not self.locked
 
     def _sync_hover_watch(self) -> None:
-        if self.hover_mode == "auto_hide" and (self.isVisible() or self.hover_hidden):
+        watch_expand = self._can_expand() and self.isVisible() and (
+            self.hover or self.amount > 0.01 or self.target > 0.01
+        )
+        if watch_expand or (self.hover_mode == "auto_hide" and (self.isVisible() or self.hover_hidden)):
             if not self._hover_watch.isActive():
                 self._hover_watch.start()
         else:
@@ -978,7 +980,9 @@ class DynamicIslandWindow(GpuOverlayWindow):
         if screen is None:
             screen = QApplication.primaryScreen()
         hz = float(screen.refreshRate() or 0.0) if screen is not None else 0.0
-        target_ms = resolve_render_interval_ms(self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode)
+        target_ms = resolve_render_interval_ms(
+            self._max_render_fps, screen_hz=hz, retro_mode=self._retro_mode, low_perf_opt=self._low_perf_opt,
+        )
         if self._anim_timer.interval() != target_ms:
             self._anim_timer.setInterval(target_ms)
 
@@ -990,17 +994,25 @@ class DynamicIslandWindow(GpuOverlayWindow):
         if self._can_expand():
             self.hover = True
             self._expand_delay.start(160)
+            self._sync_hover_watch()
         super().enterEvent(event)
 
     def leaveEvent(self, event: Any) -> None:
-        self.hover = False
-        if self._can_expand():
+        self.hover = self._can_expand() and self._cursor_inside()
+        if self._can_expand() and not self.hover:
             self._expand_delay.start(240)
+        self._sync_hover_watch()
         super().leaveEvent(event)
 
+    def _cursor_inside(self) -> bool:
+        return self.isVisible() and self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+
     def _expand(self) -> None:
+        if not self.hover and self._can_expand() and self._cursor_inside():
+            self.hover = True
         self.origin = self.amount
         self.target = float(self.hover and self._can_expand())
+        self._sync_hover_watch()
         self.started = time.monotonic()
         self._tick()
 
@@ -1029,6 +1041,13 @@ class DynamicIslandWindow(GpuOverlayWindow):
         self._place()
 
     def _poll_hover(self) -> None:
+        if self._can_expand():
+            if self.isVisible() and not self.frameGeometry().adjusted(-4, -4, 4, 4).contains(QCursor.pos()):
+                if self.hover or (self.target > 0.01 and not self._expand_delay.isActive()):
+                    self.hover = False
+                    self._expand_delay.start(240)
+            self._sync_hover_watch()
+            return
         if self.hover_mode != "auto_hide":
             self.suspend_auto_hide()
             return
@@ -1455,24 +1474,32 @@ class DynamicIslandWindow(GpuOverlayWindow):
             p.restore()
 
         if not self._retro_mode and lyric and bool(self._cfg.get("karaoke_sweep", True)) and prog < 1.0:
-            w_grad = 14.0
-            frac = boundary / max(1.0, advance)
-            edge = draw_x - w_grad + (advance + 2.0 * w_grad) * frac
-            gradient = QLinearGradient(edge - w_grad, 0.0, edge + w_grad, 0.0)
-            shimmer_tint = (
-                _blend_color(QColor("#FFFFFF"), accent, 0.24)
-                if accent is not None
-                else QColor("#F5F6FF")
-            )
-            gradient.setColorAt(0.0, QColor("#FFFFFF"))
-            gradient.setColorAt(0.28, shimmer_tint)
-            gradient.setColorAt(0.46, QColor("#E8E9F0"))
-            gradient.setColorAt(1.0, QColor("#6E6E78"))
-            p.setPen(QPen(QBrush(gradient), 1.0))
+            # Keep the sweep in local logical coordinates. GL2 gradient text pens
+            # can place the edge in device pixels instead on fractional-DPI screens.
+            origin = QPointF(draw_x, baseline_y)
+            p.setPen(QColor("#6E6E78"))
+            p.drawText(origin, value)
+            text_top = baseline_y - fm.ascent() - 4.0
+            text_h = fm.ascent() + fm.descent() + 8.0
+            if boundary > 0.0:
+                white = QColor("#FFFFFF")
+                shimmer_tint = _blend_color(white, accent, 0.28) if accent is not None else QColor("#F5F6FF")
+                p.setClipRect(
+                    QRectF(draw_x - 2.0, text_top, min(advance + 4.0, boundary + 8.0), text_h),
+                    Qt.ClipOperation.IntersectClip,
+                )
+                p.setPen(shimmer_tint)
+                p.drawText(origin, value)
+                if boundary > 4.0:
+                    p.setClipRect(
+                        QRectF(draw_x - 2.0, text_top, boundary - 2.0, text_h),
+                        Qt.ClipOperation.IntersectClip,
+                    )
+                    p.setPen(white)
+                    p.drawText(origin, value)
         else:
             p.setPen(color)
-
-        p.drawText(QPointF(draw_x, baseline_y), value)
+            p.drawText(QPointF(draw_x, baseline_y), value)
         p.restore()
 
         sliding = abs(offset_x) > 0.5
