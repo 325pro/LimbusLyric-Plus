@@ -1552,7 +1552,9 @@ class DesktopBarWindow(GpuOverlayWindow):
         width_limit = max(1, area.width() - 16) if self._retro_mode else area.width()
         win_w = min(width_limit, max(320, int(cfg.get("width", 780) or 780)))
         if self.width() != win_w:
-            self.resize(win_w, max(48, self.height()))
+            initial_h = max(48, int(cfg.get("height") or 96))
+            self.setFixedSize(win_w, initial_h)
+            self.resize(win_w, initial_h)
 
         main_pt = float(cfg.get("font_size", 24) or 24)
         sub_pt = max(9.0, round(main_pt * 0.70))
@@ -1657,6 +1659,7 @@ class DesktopBarWindow(GpuOverlayWindow):
         old_win_y = self._desired_screen_pos.y() if self._desired_screen_pos is not None else self.y()
         old_win_h = self.height()
         old_win_w = self.width()
+        self.setFixedSize(win_w, target_h)
         self.resize(win_w, target_h)
         point = (
             QPoint(int(x), int(y))

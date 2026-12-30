@@ -599,6 +599,7 @@ class WuxianApplication(QObject):
         self.ai_workbench = AiWorkbenchController(
             self.config,
             self._current_splayer_bridge,
+            overlay_helper=self.platform.overlay_helper,
             palette=self._active_palette,
             parent=self,
         )

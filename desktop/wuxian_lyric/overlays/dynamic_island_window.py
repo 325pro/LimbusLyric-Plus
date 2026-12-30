@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -223,6 +223,7 @@ class DynamicIslandWindow(GpuOverlayWindow):
         self._last_frame: ActiveLyricFrame | None = None
         self.screen_point: QPoint | None = None
         self._desired_screen_pos: QPoint | None = None
+        self._target_size = QSize(540, 40)
 
         # Hover dodge & expand state
         self.locked: bool = False
@@ -956,11 +957,13 @@ class DynamicIslandWindow(GpuOverlayWindow):
         x_offset = int(self._cfg.get("x_offset", 0) or 0)
         top = 0 if self.notch else top_margin
         point = QPoint(area.x() + (area.width() - width) // 2 + x_offset, area.y() + top)
+        self._target_size = QSize(width, height)
+        self.setFixedSize(width, height)
         self.resize(width, height)
         placed = _clamp_point(point, width, height, area)
         self._desired_screen_pos = QPoint(placed)
         self.move(placed)
-        self.anchor_rect = QRect(placed, self.size())
+        self.anchor_rect = QRect(placed, self._target_size)
         self._sync_anim_timer_interval(placed)
         if (
             self._overlay_helper is not None
@@ -1233,7 +1236,8 @@ class DynamicIslandWindow(GpuOverlayWindow):
         self._paint(painter)
 
     def _outline(self) -> QPainterPath:
-        w, h = float(self.width()), float(self.height())
+        size = self.size().boundedTo(self._target_size)
+        w, h = float(size.width()), float(size.height())
         path = QPainterPath()
         if not self.notch:
             radius = min(h * 0.5, 44.0)
@@ -1510,7 +1514,8 @@ class DynamicIslandWindow(GpuOverlayWindow):
         )
 
     def _paint(self, p: QPainter) -> None:
-        w, h = self.width(), self.height()
+        size = self.size().boundedTo(self._target_size)
+        w, h = size.width(), size.height()
         if self.dodge > 0.0:
             p.translate(0.0, -h * self.dodge)
             p.setOpacity(self.fade * max(0.0, 1.0 - self.dodge))

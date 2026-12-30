@@ -210,6 +210,8 @@ class AiDesktopBadge(QWidget):
             | Qt.WindowType.Tool,
         )
         self.controller = controller
+        self._overlay_helper = getattr(controller, "overlay_helper", None)
+        self._desired_screen_pos = QPoint()
         self.drag_start: QPoint | None = None
         self.drag_origin: QPoint | None = None
         self.dragging: bool = False
@@ -238,6 +240,11 @@ class AiDesktopBadge(QWidget):
         self.apply_palette(self._palette)
         self.set_count(controller.review_count())
         self._place_initial()
+        if self._overlay_helper is not None:
+            self._overlay_helper.configure_overlay_window(
+                self, click_through=False, fullscreen_layer=False, anchor_top=False, namespace="wuxian-ai-badge",
+            )
+            self._move_badge(self._desired_screen_pos)
 
     def text(self) -> str:
         return self.label.text()
@@ -259,17 +266,26 @@ class AiDesktopBadge(QWidget):
             " font-weight: 700;"
             " }"
         )
-        self.adjustSize()
+        self._sync_badge_size()
         self.update()
+
+    def _sync_badge_size(self) -> None:
+        self.layout().invalidate()
+        hint = self.sizeHint()
+        self.setFixedSize(hint)
         if self.isVisible() and not self.dragging:
-            area = _screen_area(self.pos())
-            self.move(_fit_point(self.x(), self.y(), self.width(), self.height(), area))
+            pos = self._badge_pos()
+            self._move_badge(_fit_point(pos.x(), pos.y(), hint.width(), hint.height(), _screen_area(pos)))
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        pill_rect = QRectF(self.rect()).adjusted(5.0, 3.5, -5.0, -5.5)
+        hint = self.sizeHint()
+        width = min(self.width(), hint.width())
+        height = min(self.height(), hint.height(), 48)
+        pill_rect = QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+        pill_rect.adjust(5.0, 3.5, -5.0, -5.5)
         if pill_rect.isEmpty():
             return
-        radius = pill_rect.height() / 2.0
+        radius = min(pill_rect.height() / 2.0, 24.0)
         pill = QPainterPath()
         pill.addRoundedRect(pill_rect, radius, radius)
 
@@ -328,12 +344,24 @@ class AiDesktopBadge(QWidget):
             value = 0
         self.count = value
         self.label.setText("✦ AI 乐评" + (" · %d" % value if value > 0 else ""))
-        self.adjustSize()
-        if self.isVisible() and not self.dragging:
-            area = _screen_area(self.pos())
-            self.move(_fit_point(self.x(), self.y(), self.width(), self.height(), area))
+        self._sync_badge_size()
 
     # -- Placement ------------------------------------------------------
+    def _badge_pos(self) -> QPoint:
+        if getattr(self._overlay_helper, "layer_shell_protocol_active", False):
+            return QPoint(self._desired_screen_pos)
+        return self.pos()
+
+    def _move_badge(self, point: QPoint) -> None:
+        self._desired_screen_pos = QPoint(point)
+        self.move(point)
+        if getattr(self._overlay_helper, "layer_shell_protocol_active", False):
+            screen = self.screen()
+            origin = screen.geometry().topLeft() if screen else QPoint()
+            top = max(0, point.y() - origin.y())
+            left = max(0, point.x() - origin.x())
+            self._overlay_helper.apply_wayland_margins(self, top, 0, 0, left)
+
     def _place_initial(self) -> None:
         saved = self.controller.badge_pos()
         area = _screen_area(QPoint(int(saved[0]), int(saved[1]))) if saved else _screen_area()
@@ -342,13 +370,14 @@ class AiDesktopBadge(QWidget):
         else:
             x = area.right() - self.width() - 24
             y = area.bottom() - self.height() - 92
-        self.move(_fit_point(x, y, self.width(), self.height(), area))
+        self._desired_screen_pos = _fit_point(x, y, self.width(), self.height(), area)
+        self.move(self._desired_screen_pos)
 
     # -- Mouse interaction ---------------------------------------------
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.drag_start = event.globalPosition().toPoint()
-            self.drag_origin = self.pos()
+            self.drag_origin = self._badge_pos()
             self.dragging = False
             event.accept()
             return
@@ -361,7 +390,7 @@ class AiDesktopBadge(QWidget):
         if offset.x() * offset.x() + offset.y() * offset.y() > _DRAG_THRESHOLD_SQ:
             self.dragging = True
         if self.dragging:
-            self.move(self.drag_origin + offset)
+            self._move_badge(self.drag_origin + offset)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self.drag_start is not None:
@@ -380,8 +409,10 @@ class AiDesktopBadge(QWidget):
         self.drag_origin = None
         if self.dragging:
             area = _screen_area(point)
-            self.move(_fit_point(self.x(), self.y(), self.width(), self.height(), area))
-            self.controller.save_badge_pos(self.x(), self.y())
+            pos = self._badge_pos()
+            placed = _fit_point(pos.x(), pos.y(), self.width(), self.height(), area)
+            self._move_badge(placed)
+            self.controller.save_badge_pos(placed.x(), placed.y())
         else:
             self.controller.toggle_workbench()
         self.dragging = False
@@ -1550,8 +1581,10 @@ class AiWorkbenchController(QObject):
         bridge_getter: Callable[[], Any],
         palette: ThemePalette | None = None,
         parent: QObject | None = None,
+        overlay_helper=None,
     ) -> None:
         super().__init__(parent)
+        self.overlay_helper = overlay_helper
         self.config = config_manager
         self.config_manager = config_manager
         self._bridge_getter = bridge_getter

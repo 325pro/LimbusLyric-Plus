@@ -11,8 +11,8 @@
 > *「为了让更多人有免费的，更好的体验」*
 
 [![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.1.1%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1)
-[![Windows](https://img.shields.io/badge/Windows-v3.1.1%20正式版%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1)
+[![Linux](https://img.shields.io/badge/Linux-v3.1.2%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.2)
+[![Windows](https://img.shields.io/badge/Windows-v3.1.2%20正式版%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.2)
 [![Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-一键安装-087F8C?style=flat-square)](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk)
 [![Android](https://img.shields.io/badge/Android-v1.7.2%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
@@ -44,8 +44,8 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 
 | 平台 | 当前版本 | 推荐获取方式 | 亮点与说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | **v3.1.1 正式版** | [官网下载](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1) · [升级指南](https://aiwuxian.cc/app/#/notice#latest-release) | 独立安装包与 SPlayer-Next AI 整合包。内置 v2.1.1 原位无损迁移。[强兼与归档](https://aiwuxian.cc/app/#/beta) 提供 v2.1.1 与 209 KB 32 位强兼版。 |
-| **Linux** | **v3.1.1**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、网页听歌伴侣、MPRIS2 浏览器标题清洗与复古极速模式（`--retro`） |
+| **Windows** | **v3.1.2 正式版** | [官网下载](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.2) · [升级指南](https://aiwuxian.cc/app/#/notice#latest-release) | 独立安装包与 SPlayer-Next AI 整合包。内置 v2.1.1 原位无损迁移。[强兼与归档](https://aiwuxian.cc/app/#/beta) 提供 v2.1.1 与 209 KB 32 位强兼版。 |
+| **Linux** | **v3.1.2**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.2) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、Wayland 平铺 WM 悬浮防拉伸、网页听歌伴侣与复古极速模式（`--retro`） |
 | **Android** | **v1.7.2**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
 
 ### ⚡ Linux 一行懒人安装（全发行版通用 · 自动校验 SHA-256）
@@ -108,6 +108,7 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 ## 📋 近期版本亮点
 
+- **`v3.1.2`（2026-12-30 · 诚挚致歉与紧急热修）** 向近几天受到频繁热修与 Bug 困扰的每一位乐友诚恳道歉。恢复乐友广场 SPlayer-Next 超级模式 `14568` 直连播歌（无需开 MCP 即可一键收听，同步热更社区插件 `v1.5.1` 修复歌单整单连播）；彻底修复 Linux Wayland 平铺 WM（Hyprland / Niri / Sway）下 AI 乐评胶囊被拉成巨型红圆、顶部灵动岛/桌面条被拉成半屏黑方块的问题；完整保留 `v3.1.1` 老配置自动补迁与 Windows 播放器识别修复。[致歉公告与说明](https://aiwuxian.cc/app/#/notice#latest-release)
 - **`v3.1.1`（2026-12-30 · Windows / Linux 紧急热修）** 向从 v2.x 升级的老用户郑重道歉。v3.1.0 漏迁了部分设置，Windows 安装包还遗漏了媒体组件。旧文件未被删除。直接升级或已装 v3.1.0 的用户启动新版后会自动补迁可读取的配置，恢复壁纸、配色、位置和歌词偏移。修复网易云、QQ 音乐、酷狗和 Spotify 检测、网易云暂停归零及旧整合包启动问题。[致歉公告与找回指南](https://aiwuxian.cc/app/#/notice#latest-release)
 - **`v3.1.0`（2026-12-30 · Windows 与 Linux 正式版）** Windows 3.x 正式成为稳定主线，与 Linux 共享 Qt6 内核。内置 v2.1.1 无损迁移，继承字体、三态布局与配色、播放器绑定、AI 配置和本地歌词库。新增网页听歌伴侣与首页三步图文教程，修复三大国内词源。[升级指南](https://aiwuxian.cc/app/#/notice#latest-release) · [v2.1.1 归档](https://aiwuxian.cc/app/#/beta)
 - **Android v1.7.2** 支持乐友广场原生歌单连播与已安装社区插件自动更新。
@@ -125,7 +126,7 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 | 目录 | 说明 |
 | :--- | :--- |
-| `desktop/` | **跨平台桌面端统一核心（Linux v3.1.1 正式版 / Windows v3.1.1 正式版）**：Python + PySide6 / Qt6，含后台性能实测 OpenGL 2.0 GPU 加速与自动降负、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.1.2 正式版 / Windows v3.1.2 正式版）**：Python + PySide6 / Qt6，含后台性能实测 OpenGL 2.0 GPU 加速与自动降负、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
 | `legacy-win32/` | **纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB）**：零外部运行库、Win32 GDI 单文件 EXE，支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与工控屏，内置经典歌词条与全屏倾斜**艺术提词模式（`--art`）**、SPlayer-Next、千千静听/Winamp/网易云等标题搜词、本地 LRC 与「本机强兼体检」。 |
 | `android/` | **Android 原生版（v1.7.2）**：Kotlin + Jetpack Compose 硬件加速悬浮窗、三形态与独立双语、四大混合词源、自定义字体/底图、应用内带日志反馈与同签名原地更新。 |
 | `pc-extension/` | **Windows v2.1.1 历史架构与配套插件**：三态同开悬浮引擎、托盘快捷控制、SPlayer-Next 毫秒级直连、AI 乐评与 `.ttml` 双语回传插件（`limbus-ai-assistant.js`）、截屏自动关词与 Inno Setup 打包脚本。 |

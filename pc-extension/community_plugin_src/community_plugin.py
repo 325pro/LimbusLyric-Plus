@@ -18,7 +18,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 _HISTORY = _HOST = _window = None
 _DarkDialog = None
-USER_AGENT = 'LimbusLyric-Community-PC/1.5.0'
+USER_AGENT = 'LimbusLyric-Community-PC/1.5.1'
 BROWSER_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
 PLATFORMS = ('网易云音乐', 'QQ音乐', '酷狗音乐')
@@ -1169,57 +1169,74 @@ def _normalize_player_name(value):
     return ''
 
 
-def _running_players():
-    """Inspect running Windows processes without spawning any shell subprocess."""
+def _windows_players(splayer_dirs=None):
+    """Read process names, opening only SPlayer-Next with query-limited access."""
     found = set()
-    if os.name != 'nt':
+    if sys.platform != "win32":
         return found
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Entry(c.Structure):
+        _fields_ = [
+            ("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD),
+            ("heap", c.c_size_t), ("module", w.DWORD), ("threads", w.DWORD),
+            ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD),
+            ("exe", w.WCHAR * 260),
+        ]
+
     try:
-        import ctypes as c
-        from ctypes import wintypes
-
-        class PROCESSENTRY32W(c.Structure):
-            _fields_ = [
-                ('dwSize', wintypes.DWORD),
-                ('cntUsage', wintypes.DWORD),
-                ('th32ProcessID', wintypes.DWORD),
-                ('th32DefaultHeapID', c.c_void_p),
-                ('th32ModuleID', wintypes.DWORD),
-                ('cntThreads', wintypes.DWORD),
-                ('th32ParentProcessID', wintypes.DWORD),
-                ('pcPriClassBase', c.c_long),
-                ('dwFlags', wintypes.DWORD),
-                ('szExeFile', wintypes.WCHAR * 260),
-            ]
-
-        kernel32 = c.windll.kernel32
-        snap = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-        if snap in (0, -1, c.c_void_p(-1).value):
+        api = c.WinDLL("kernel32")
+        api.CreateToolhelp32Snapshot.restype = w.HANDLE
+        api.OpenProcess.restype = w.HANDLE
+        api.CloseHandle.argtypes = [w.HANDLE]
+        api.Process32FirstW.argtypes = api.Process32NextW.argtypes = [w.HANDLE, c.POINTER(Entry)]
+        api.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+        snapshot = api.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+        if not snapshot or snapshot == c.c_void_p(-1).value:
             return found
         try:
-            entry = PROCESSENTRY32W()
-            entry.dwSize = c.sizeof(PROCESSENTRY32W)
-            ok = kernel32.Process32FirstW(snap, c.byref(entry))
-            proc_map = {
-                'splayer-next.exe': 'SPlayer-Next',
-                'splayer.exe': 'SPlayer-Next',
-                'cloudmusic.exe': '网易云音乐',
-                'qqmusic.exe': 'QQ音乐',
-                'kugou.exe': '酷狗音乐',
-                'kgmusic.exe': '酷狗音乐',
-                'spotify.exe': 'Spotify',
-            }
+            entry = Entry()
+            entry.size = c.sizeof(entry)
+            ok = api.Process32FirstW(snapshot, c.byref(entry))
             while ok:
-                exe = str(entry.szExeFile or '').strip().lower()
-                player = proc_map.get(exe)
-                if player:
-                    found.add(player)
-                ok = kernel32.Process32NextW(snap, c.byref(entry))
+                name = entry.exe.casefold()
+                found.add(name)
+                if name == "splayer-next.exe" and splayer_dirs is not None:
+                    handle = api.OpenProcess(0x1000, False, entry.pid)
+                    if handle:
+                        try:
+                            buf = c.create_unicode_buffer(32768)
+                            size = w.DWORD(len(buf))
+                            if api.QueryFullProcessImageNameW(handle, 0, buf, c.byref(size)):
+                                splayer_dirs.append(Path(buf.value).parent)
+                        finally:
+                            api.CloseHandle(handle)
+                ok = api.Process32NextW(snapshot, c.byref(entry))
         finally:
-            kernel32.CloseHandle(snap)
-    except Exception:
+            api.CloseHandle(snapshot)
+    except (AttributeError, OSError):
         pass
     return found
+
+
+def _portable_splayer_settings():
+    folders = []
+    _windows_players(folders)
+    base = Path(sys.executable).resolve().parent
+    folders.extend((base / "SPlayer-Next", base.parent / "SPlayer-Next"))
+    for folder in dict.fromkeys(folders):
+        for root in (folder / "UserData", folder):
+            yield root / "app-data" / "config" / "settings.json"
+
+def _running_players():
+    names = {
+        'splayer-next.exe': 'SPlayer-Next', 'splayer.exe': 'SPlayer-Next',
+        'cloudmusic.exe': '网易云音乐', 'qqmusic.exe': 'QQ音乐',
+        'kugou.exe': '酷狗音乐', 'kgmusic.exe': '酷狗音乐', 'spotify.exe': 'Spotify',
+    }
+    return {names[exe] for exe in _windows_players() if exe in names}
+
 
 
 def _detect_active_player(host=None):
@@ -1276,7 +1293,7 @@ def _detect_active_player(host=None):
 
 
 def _splayer_mcp_config():
-    candidates = []
+    candidates = list(_portable_splayer_settings())
     if os.name != 'nt':
         root = (Path.home() / 'Library/Application Support' if sys.platform == 'darwin'
                 else Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config'))
@@ -1285,15 +1302,16 @@ def _splayer_mcp_config():
     appdata = os.environ.get('APPDATA', '')
     if appdata:
         candidates.append(Path(appdata) / 'SPlayer-Next' / 'app-data' / 'config' / 'settings.json')
-    candidates.append(Path(r'D:\S\SPlayer-Next\UserData\app-data\config\settings.json'))
     local = os.environ.get('LOCALAPPDATA', '')
     if local:
         candidates.append(Path(local) / 'SPlayer-Next' / 'app-data' / 'config' / 'settings.json')
-    for path in candidates:
+    if sys.platform == 'win32':
+        candidates.append(Path(r'D:\S\SPlayer-Next\UserData\app-data\config\settings.json'))
+    for path in dict.fromkeys(candidates):
         try:
             if not path.is_file():
                 continue
-            data = json.loads(path.read_text(encoding='utf-8'))
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
             mcp = data.get('mcp') if isinstance(data, dict) else None
             if not isinstance(mcp, dict) or not mcp.get('enabled'):
                 continue
@@ -1459,7 +1477,7 @@ def _splayer_mcp_play_playlist(tracks, cancel=None):
         init = rpc(1, 'initialize', {
             'protocolVersion': '2024-11-05',
             'capabilities': {},
-            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.5.0'},
+            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.5.1'},
         })
         if not init or init.get('error'):
             return False, 0, total
@@ -1483,6 +1501,8 @@ def _splayer_mcp_play_playlist(tracks, cancel=None):
         elif 'pageSize' in s_props:
             search_args['pageSize'] = 8
 
+        source_key = next((key for key in ('platform', 'source') if key in s_props), None)
+        sources = ('netease', 'qqmusic', 'kugou')
         for i, track in enumerate(tracks):
             tool = 'add_to_queue' if queued else 'play_track'
             title = str(track.get('song_title') or '').strip()
@@ -1490,17 +1510,30 @@ def _splayer_mcp_play_playlist(tracks, cancel=None):
             if not title:
                 continue
             query = (title + ' ' + artist).strip()
-            resp = rpc(3 + 2*i, 'tools/call', {'name': search_tool, 'arguments': {**search_args, q_key: query}})
-            result = resp.get('result') or {}
-            if resp.get('error') or result.get('isError'):
-                continue
-            best = _mcp_best_song(title, artist, _extract_mcp_songs(result))
+            hint = str(track.get('platform') or '').strip().casefold()
+            preferred = {'QQ音乐': 'qqmusic', '酷狗音乐': 'kugou', '网易云音乐': 'netease'}.get(
+                _normalize_player_name(hint), 'qqmusic' if hint in ('qq', 'tencent') else 'netease')
+            order = sorted(sources, key=lambda source: source != preferred) if source_key else (None,)
+            best = None
+            for j, source in enumerate(order):
+                params = {**search_args, q_key: query}
+                if source_key:
+                    params[source_key] = source
+                resp = rpc(3 + 4*i + j, 'tools/call', {'name': search_tool, 'arguments': params})
+                result = resp.get('result') or {}
+                if resp.get('error') or result.get('isError'):
+                    continue
+                best = _mcp_best_song(title, artist, _extract_mcp_songs(result))
+                if best:
+                    if source and not (best.get('source') or best.get('platform') or best.get('provider')):
+                        best = dict(best, source=source)
+                    break
             if not best:
                 continue
             args = _mcp_track_args(best, tools.get(tool, {}))
             if not args:
                 continue
-            resp = rpc(4 + 2*i, 'tools/call', {'name': tool, 'arguments': args})
+            resp = rpc(6 + 4*i, 'tools/call', {'name': tool, 'arguments': args})
             result = resp.get('result')
             if not isinstance(result, dict) or resp.get('error') or result.get('isError'):
                 continue

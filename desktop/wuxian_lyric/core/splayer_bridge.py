@@ -606,6 +606,24 @@ class SPlayerBridge:
             return False
 
     def play_track(self, track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "") -> bool:
+        if (isinstance(track, (str, TrackInfo)) and self._server is not None
+                and self._ai_commands.status().get("online")):
+            song = track if isinstance(track, TrackInfo) else TrackInfo(title=track, artist=artist)
+            if song.is_valid:
+                platform = _map_splayer_platform(platform_hint) or _map_splayer_platform(song.source_platform)
+                command = self.request_ai_command("play_song", force_refresh=False, payload={
+                    "title": song.title.strip()[:200], "artist": (song.artist or artist or "").strip()[:200],
+                    "platform": platform,
+                })
+                cmd_id = command.get("id")
+                if cmd_id:
+                    done = self.wait_ai_command(cmd_id, timeout=6.0)
+                    if done and done.get("status") == "done" and done.get("ok"):
+                        self._wake.set()
+                        return True
+                    if done and done.get("status") == "pending":
+                        self.cancel_pending_ai_command(cmd_id)
+
         success = play_track(track, artist, platform_hint, mcp_port=self.mcp_port, access_key=self.access_key)
         if success:
             self._wake.set()
@@ -621,6 +639,12 @@ class SPlayerBridge:
         if self._server is None:
             return {"ok": False, "message": "提词器直连未开启。请先启用 SPlayer-Next 直连。"}
         return self._ai_commands.request_command(action, force_refresh, payload=payload)
+
+    def wait_ai_command(self, command_id: str, timeout: float = 6.0):
+        return self._ai_commands.wait_ai_command(command_id, timeout=timeout)
+
+    def cancel_pending_ai_command(self, command_id: str):
+        return self._ai_commands.cancel_pending_ai_command(command_id)
 
     def _apply_ai_review_push(self, client, origin, payload):
         def check_push():
@@ -1032,9 +1056,68 @@ def _map_splayer_platform(hint: str) -> str:
     return ""
 
 
+def _running_splayer_dirs() -> list[Path]:
+    """Read process names, opening only SPlayer-Next with query-limited access."""
+    found: list[Path] = []
+    if sys.platform != "win32":
+        return found
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Entry(c.Structure):
+        _fields_ = [
+            ("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD),
+            ("heap", c.c_size_t), ("module", w.DWORD), ("threads", w.DWORD),
+            ("parent", w.DWORD), ("priority", w.LONG), ("flags", w.DWORD),
+            ("exe", w.WCHAR * 260),
+        ]
+
+    try:
+        api = c.WinDLL("kernel32")
+        api.CreateToolhelp32Snapshot.restype = w.HANDLE
+        api.OpenProcess.restype = w.HANDLE
+        api.CloseHandle.argtypes = [w.HANDLE]
+        api.Process32FirstW.argtypes = api.Process32NextW.argtypes = [w.HANDLE, c.POINTER(Entry)]
+        api.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+        snapshot = api.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+        if not snapshot or snapshot == c.c_void_p(-1).value:
+            return found
+        try:
+            entry = Entry()
+            entry.size = c.sizeof(entry)
+            ok = api.Process32FirstW(snapshot, c.byref(entry))
+            while ok:
+                name = entry.exe.casefold()
+                if name == "splayer-next.exe":
+                    handle = api.OpenProcess(0x1000, False, entry.pid)
+                    if handle:
+                        try:
+                            buf = c.create_unicode_buffer(32768)
+                            size = w.DWORD(len(buf))
+                            if api.QueryFullProcessImageNameW(handle, 0, buf, c.byref(size)):
+                                found.append(Path(buf.value).parent)
+                        finally:
+                            api.CloseHandle(handle)
+                ok = api.Process32NextW(snapshot, c.byref(entry))
+        finally:
+            api.CloseHandle(snapshot)
+    except (AttributeError, OSError):
+        pass
+    return found
+
+
+def _portable_splayer_settings():
+    folders = _running_splayer_dirs()
+    base = Path(sys.executable).resolve().parent
+    folders.extend((base / "SPlayer-Next", base.parent / "SPlayer-Next"))
+    for folder in dict.fromkeys(folders):
+        for root in (folder / "UserData", folder):
+            yield root / "app-data" / "config" / "settings.json"
+
+
 def _splayer_settings_candidates() -> list[Path]:
     """Known read-only locations of SPlayer-Next's settings.json across Windows & Linux."""
-    out: list[Path] = []
+    out = list(_portable_splayer_settings())
     if sys.platform == "win32":
         appdata = (os.environ.get("APPDATA") or "").strip()
         if appdata:
@@ -1043,6 +1126,7 @@ def _splayer_settings_candidates() -> list[Path]:
         localappdata = (os.environ.get("LOCALAPPDATA") or "").strip()
         if localappdata:
             out.append(Path(localappdata) / "SPlayer-Next" / "app-data" / "config" / "settings.json")
+        # Last-resort compatibility for the original portable layout.
         out.append(Path(r"D:\S\SPlayer-Next\UserData\app-data\config\settings.json"))
     else:
         xdg = (os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")).strip()
@@ -1050,13 +1134,14 @@ def _splayer_settings_candidates() -> list[Path]:
         out.append(base / "SPlayer-Next" / "app-data" / "config" / "settings.json")
         out.append(base / "splayer-next" / "app-data" / "config" / "settings.json")
         out.append(Path.home() / ".config" / "SPlayer-Next" / "app-data" / "config" / "settings.json")
-    return out
+    return list(dict.fromkeys(out))
 
 
 def discover_splayer_mcp_config(
     candidates: list[Path] | None = None,
 ) -> dict[str, object] | None:
     """Read SPlayer-Next's local MCP port and accessKey without ever logging secrets."""
+    fallback = None
     for path in (candidates if candidates is not None else _splayer_settings_candidates()):
         try:
             if not path.is_file():
@@ -1069,17 +1154,21 @@ def discover_splayer_mcp_config(
         mcp = data.get("mcp")
         if isinstance(mcp, dict):
             try:
-                port = int(mcp.get("port") or 14559)
-            except (TypeError, ValueError):
-                port = 14559
-            if not (1 <= port <= 65535):
-                port = 14559
-            return {
+                port = int(mcp.get("port", 14559))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not 1 <= port <= 65535:
+                continue
+            config = {
                 "enabled": bool(mcp.get("enabled", True)),
                 "port": port,
                 "access_key": str(mcp.get("accessKey") or "").strip(),
             }
-    return None
+            if mcp.get("enabled") is True:
+                return config
+            if fallback is None:
+                fallback = config
+    return fallback
 
 
 def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "",

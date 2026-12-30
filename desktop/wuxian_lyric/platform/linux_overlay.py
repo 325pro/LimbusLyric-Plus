@@ -1184,6 +1184,7 @@ class LinuxOverlayHelper(OverlayWindowHelper):
         is_tiling = self._session_info.desktop_env in X11_TILING_WMS
         use_x11_bypass = is_x11_session and (
             fullscreen_layer or anchor_top or click_through or is_tiling or is_xwayland
+            or namespace == "wuxian-ai-badge"
         )
 
         flags = (
@@ -1207,7 +1208,7 @@ class LinuxOverlayHelper(OverlayWindowHelper):
                 if was_visible:
                     widget.hide()
                 existing_handle = widget.windowHandle() if hasattr(widget, "windowHandle") else None
-                if was_visible and existing_handle is not None and hasattr(existing_handle, "destroy"):
+                if existing_handle is not None and hasattr(existing_handle, "destroy"):
                     try:
                         existing_handle.destroy()
                     except Exception:
