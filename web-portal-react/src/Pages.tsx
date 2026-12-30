@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
 import {
-  allIssues, androidFallback, groupNumber, issues,
+  allIssues, androidFallback, edgeAddonUrl, groupNumber, issues,
   linuxInstallBundleCmd, linuxInstallCmd, linuxInstallWgetCmd, linuxLog, linuxUninstallCmd, linuxVersion,
   pcBetaPackages, pcLegacyArchiveVersion, pcLegacyPackages, pcUpgradeHighlights, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release,
@@ -141,6 +141,7 @@ function CmdBox({ label, cmd, note }: { label: string; cmd: string; note?: strin
 }
 
 export function Notice() {
+  const [webCompanion, ...otherHighlights] = pcUpgradeHighlights
   const debInstallCmd = `sudo apt install ./WuxianLyric_v${linuxVersion}_amd64.deb`
   const fedoraInstallCmd = `sudo dnf install ./WuxianLyric-${linuxVersion}-1.x86_64.rpm`
   const suseInstallCmd = `sudo zypper install ./WuxianLyric-${linuxVersion}-1.x86_64.rpm`
@@ -157,7 +158,16 @@ export function Notice() {
         </div>
         <h3>从 v2.1.1 到 v{pcVersion} 的六大变化</h3>
         <ul className="feature-list">
-          {pcUpgradeHighlights.map(note => <li key={note}><Check /><span>{note}</span></li>)}
+          <li>
+            <Check />
+            <div>
+              <span>{webCompanion}</span>
+              <div className="actions">
+                <External href={edgeAddonUrl} className="btn secondary">Edge 商店一键装网页伴侣<ArrowUpRight /></External>
+              </div>
+            </div>
+          </li>
+          {otherHighlights.map(note => <li key={note}><Check /><span>{note}</span></li>)}
         </ul>
         <div className="guide-section">
           <h3>老用户必读的四件事</h3>
@@ -166,7 +176,7 @@ export function Notice() {
             <li><strong>主程序换了名字。</strong> <code>LimbusLyric.exe</code> → <code>WuxianLyric.exe</code>。快捷方式与开机自启自动迁移。若任务栏曾手动固定旧图标，请取消固定，打开新版后右键新图标，再选「固定到任务栏」。</li>
             <li><strong>网页听歌伴侣三步上手。</strong> 只用本地播放器可以跳过这一步。
               <ol>
-                <li>在首页「连接与词源」打开使用教程，导出并安装浏览器扩展或油猴脚本，任选一种即可。</li>
+                <li>Edge 用户可直接从商店安装，无需解压或开启开发者模式。其他浏览器用户可在首页「连接与词源」打开使用教程，导出并安装扩展或油猴脚本。</li>
                 <li>选择「通用媒体会话」或「网页听歌伴侣」，在支持的音乐网站播放歌曲。自建音乐站可点扩展里的「接管当前网页」。</li>
                 <li>B 站、YouTube 和抖音视频默认待机，点右下角「🎵 无限歌词」开启。遇到二创视频，可在扩展弹窗指定原曲歌名。</li>
               </ol>
@@ -177,6 +187,7 @@ export function Notice() {
         <p>如果升级后遇到问题，请在反馈中写明原版本、Windows 版本、播放器和具体表现，方便我们复现。请勿附上密码或 API 密钥。</p>
         <div className="actions">
           <a href="#/#pc" className="btn solid">前往 Windows 下载<ArrowRight /></a>
+          <External href={edgeAddonUrl} className="btn secondary">Edge 商店一键装网页伴侣<ArrowUpRight /></External>
           <a href="#/changelog" className="btn secondary"><BookOpen />查看更新日志</a>
           <a href="#/beta" className="btn secondary">32 位强兼与 v{pcLegacyArchiveVersion} 归档</a>
           <Feedback className="btn secondary">提交反馈</Feedback>

@@ -13,6 +13,7 @@
 [![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
 [![Linux](https://img.shields.io/badge/Linux-v3.1.0%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
 [![Windows](https://img.shields.io/badge/Windows-v3.1.0%20正式版%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-一键安装-087F8C?style=flat-square)](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk)
 [![Android](https://img.shields.io/badge/Android-v1.7.2%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
@@ -74,7 +75,9 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 ## 💡 核心特性
 
 - **🌐 网页听歌伴侣（Chrome / Edge / Firefox 扩展 + 油猴脚本）**
-  - 在桌面端首页「连接与词源」打开「使用教程」，导出扩展或油猴脚本，任选一种安装。播放器选择「通用媒体会话」或「网页听歌伴侣」，刷新音乐页即可同步。
+  - **Edge 用户**可[从 Microsoft Edge 扩展商店一键安装「网页听歌伴侣」](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk)，确认添加即可，无需手动解压或开启开发者模式。
+  - 其他浏览器用户可在桌面端首页「连接与词源」打开「使用教程」，导出扩展或油猴脚本，任选一种安装。
+  - 安装后，播放器选择「通用媒体会话」或「网页听歌伴侣」，刷新音乐页即可同步。
   - B 站、YouTube 和抖音视频可点右下角「🎵 无限歌词」开启。手书或二创视频可以手动指定原曲名。使用自建音乐库时，点扩展图标选择「接管当前网页」。
 
 - **🎭 三形态悬浮歌词自由同开，互不干扰**

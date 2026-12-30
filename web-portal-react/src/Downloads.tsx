@@ -7,7 +7,7 @@ import {
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
 import PreviewStage from './PreviewStage'
 import {
-  groupNumber, linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
+  edgeAddonUrl, groupNumber, linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
   official, pcPackages, pcVersion,
   repo, type AndroidInfo, type Platform, type Stats,
 } from './data'
@@ -299,6 +299,17 @@ function PlatformHead({ kind, version, suggested }: { kind: Platform; version: s
   )
 }
 
+function EdgeCompanionInstall() {
+  return (
+    <div className="edition">
+      <External href={edgeAddonUrl} className="btn secondary">
+        <span>🌐 Edge 扩展商店一键安装「网页听歌伴侣」</span><ArrowUpRight />
+      </External>
+      <p>Edge 用户在商店确认添加即可，无需手动解压或开启开发者模式。安装后刷新音乐网页即可同步。</p>
+    </div>
+  )
+}
+
 function LinuxCard({ suggested }: { suggested: boolean }) {
   const [installKind, setInstallKind] = useState<'bundle' | 'standalone'>('bundle')
   const activeCmd = installKind === 'bundle' ? linuxInstallBundleCmd : linuxInstallCmd
@@ -349,6 +360,7 @@ function LinuxCard({ suggested }: { suggested: boolean }) {
           </div>
         </div>
       </details>
+      <EdgeCompanionInstall />
       <div className="quick-start linux-quick-start">
         <ol>{['复制命令或双击 DEB/RPM', '按需选全家桶或单提词器', '点应用菜单图标开听'].map(step => <li key={step}>{step}</li>)}</ol>
         <a className="text-link" href="#/notice#linux-guide"><BookOpen />查看 Linux 零基础安装与排障说明<ArrowUpRight /></a>
@@ -381,6 +393,7 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
             <p>沿用现有播放器。网易云、QQ 音乐和酷狗三大词源已修复，网页伴侣可按网易云与 QQ 曲目 ID 直接取词。v2.1.1 老用户可原位无损迁移配置和本地歌词库。</p>
             <PackageButton file={pcPackages.setup}>下载独立版 · EXE</PackageButton>
           </div>
+          <EdgeCompanionInstall />
           <Modes />
           <div className="beta-callout">
             <BookOpen aria-hidden="true" />

@@ -14,6 +14,7 @@
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
 [![Linux](https://img.shields.io/badge/Linux-v3.1.0%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
 [![Windows](https://img.shields.io/badge/Windows-v3.1.0%20Stable%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-Install-087F8C?style=flat-square)](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk)
 [![Android](https://img.shields.io/badge/Android-v1.7.2%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
@@ -68,7 +69,9 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 ## 💡 Key Features
 
 - **🌐 Web Companion for Chrome, Edge, Firefox and userscript managers**
-  - Open the illustrated guide on the desktop home screen and export either the browser extension or the userscript. Select a generic media session or Web Companion as your player, then refresh the music page.
+  - **Edge:** [Install Web Companion from Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk). Confirm the installation in Edge. No manual extraction or developer mode is required.
+  - For other browsers, open the illustrated guide on the desktop home screen and export the extension or userscript.
+  - Select a generic media session or Web Companion as your player, then refresh the music page.
   - On Bilibili, YouTube or Douyin, use the button in the lower right to enable lyrics for the current video. Enter the original song title for fan edits, or use the extension popup to connect a self-hosted music library.
 
 - **🎭 Three Simultaneous Overlay Modes — Independent Bilingual Controls**
