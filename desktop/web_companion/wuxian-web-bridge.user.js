@@ -3,6 +3,11 @@
 // @namespace    https://github.com/325pro/WuxianLyric
 // @version      1.0.0
 // @description  将当前网页歌曲和播放进度发送到本机无限歌词，视频页面可按需开启。
+// @author       325pro (无限歌词 WuxianLyric)
+// @license      GPL-3.0-or-later
+// @homepageURL  https://aiwuxian.cc/app/
+// @supportURL   https://github.com/325pro/WuxianLyric/issues
+// @icon         https://aiwuxian.cc/app/app_logo_256.png
 // @run-at       document-start
 // @noframes
 // @match        *://music.163.com/*

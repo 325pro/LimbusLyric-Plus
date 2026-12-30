@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Check, ChevronDown, CircleHelp, Code2, CupSoda,
-  Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor, Pickaxe,
+  Download, ExternalLink, Flame, Github, Heart, Layers3, Monitor, Pickaxe,
   CirclePlay, ShieldCheck, Smartphone, Sparkles, Star, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
 import PreviewStage from './PreviewStage'
 import {
   groupNumber, linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
-  official, pcBetaVersion, pcPackages, pcVersion,
+  official, pcPackages, pcVersion,
   repo, type AndroidInfo, type Platform, type Stats,
 } from './data'
 
@@ -241,7 +241,7 @@ function Hero({ android, platform, stats }: Props) {
         <div className="hero-actions">
           <div className="hero-cta-row">
             <a href={'#/#' + platform} className="btn solid"><Download />下载 {ctaLabel} 版<ArrowDown /></a>
-            <a href="#/beta" className="btn secondary"><FlaskConical />v{pcBetaVersion} 实验版</a>
+            <a href="#/notice#latest-release" className="btn secondary"><BookOpen />v{pcVersion} 正式版升级公告</a>
           </div>
           <div className="hero-sublinks">
             <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
@@ -373,20 +373,20 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
           <PlatformHead kind="pc" version={pcVersion} suggested={platform === 'pc'} />
           <div className="edition">
             <h4>Windows AI 全家桶整合包 <span className="pill">推荐</span></h4>
-            <p>包含无限歌词、SPlayer-Next 和 AI 音乐助手。解压即用，支持艺术提词 / 桌面歌词 / 灵动岛多形态同时开启、托盘快捷开关与 AI 双语歌词生成。</p>
+            <p>含无限歌词、SPlayer-Next 和 AI 音乐助手。全新 Qt6 架构支持网页听歌伴侣、通用 OpenGL 2.0 GPU 加速与自动降负。老电脑可选复古极速模式。</p>
             <PackageButton primary file={pcPackages.bundle}>下载整合包 · ZIP</PackageButton>
           </div>
           <div className="edition">
             <h4>无限歌词独立安装包</h4>
-            <p>继续使用网易云、QQ 音乐、酷狗等播放器。安装后默认进入普通模式，支持三态同开、独立双语与 0 秒暂停即隐，已有 SPlayer-Next 也可开启直连。</p>
+            <p>沿用现有播放器。网易云、QQ 音乐和酷狗三大词源已修复，网页伴侣可按网易云与 QQ 曲目 ID 直接取词。v2.1.1 老用户可原位无损迁移配置和本地歌词库。</p>
             <PackageButton file={pcPackages.setup}>下载独立版 · EXE</PackageButton>
           </div>
           <Modes />
           <div className="beta-callout">
-            <FlaskConical aria-hidden="true" />
+            <BookOpen aria-hidden="true" />
             <div>
-              <span>想尝鲜 v{pcBetaVersion} 实验版（含复古极速模式）或 200 KB 纯 C 32 位 Win7/XP 强兼复古版？</span>
-              <a className="text-link" href="#/beta">前往实验版与强兼版<ArrowRight /></a>
+              <a className="text-link" href="#/notice#latest-release">v2 → v3 详尽升级公告<ArrowRight /></a>
+              <a className="text-link" href="#/beta">32 位 Win7/XP 强兼复古版 / v2.1.1 历史归档<ArrowRight /></a>
             </div>
           </div>
         </article>

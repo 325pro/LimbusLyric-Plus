@@ -4,7 +4,8 @@ export const issues = allIssues + '/new/choose'
 export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
-export const pcVersion = '2.1.1'
+export const pcVersion = '3.1.0'
+export const pcLegacyArchiveVersion = '2.1.1'
 export const pcBetaVersion = '3.1.0'
 export const linuxVersion = '3.1.0'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
@@ -40,6 +41,11 @@ export interface Stats {
 }
 
 export const pcPackages = {
+  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v3.1.0.zip', size: '197.1 MB' },
+  setup: { url: '/app/WuxianLyric_PC_v3.1.0_Setup.exe', size: '32.9 MB' },
+}
+
+export const pcLegacyPackages = {
   bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v2.1.1.zip', size: '204.2 MB' },
   setup: { url: '/app/WuxianLyric_PC_v2.1.1_Setup.exe', size: '39.0 MB' },
 }
@@ -51,6 +57,15 @@ export const linuxPackages = {
   universal: { url: '/app/WuxianLyric-v3.1.0-x86_64.AppImage', size: '46.7 MB' },
   wayland: { url: '/app/WuxianLyric-v3.1.0-wayland-x86_64.AppImage', size: '182.1 MB' },
 }
+
+export const pcUpgradeHighlights = [
+  '🌐 网页听歌伴侣支持 Chrome、Edge、Firefox 扩展和油猴脚本。首页有三步图文教程，音乐网站自动同步，视频按需开启。',
+  '🎶 修复网易云、QQ 音乐和酷狗词源。国内优先直连，连接失败时回退代理。网易云和 QQ 音乐网页可按曲目 ID 直接获取歌词与已有的中文翻译。',
+  '⚡ 通用 OpenGL 2.0 硬件加速会在后台实测显卡性能并自动优化。老电脑和小屏设备可用家电级「复古极速模式」降低负担。',
+  '🎨 经典巴士支持 3D 纵深环绕和 16 层景深。艺术提词可设置每句最长显示时间，长间奏时上一句也能及时退场。',
+  '✦ AI 乐评换上全圆角悬浮胶囊和原生双页签工作台。巴士乐友广场 v1.5.0 支持回看周月榜、用原生播放器整单连播。',
+  '🔄 开启自动更新后，主程序在后台下载校验，退出时静默升级。已安装的社区插件可在空闲时自动更新。全局单实例可避免重复启动。',
+]
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
@@ -116,7 +131,7 @@ export const linuxLog: Release[] = [
     notes: [
       '新增家电级「🕹️ 复古极速模式（Retro Mode）」（设置页一键开关或命令行加 `--retro`，关闭即无损恢复原画质与 GPU）：强制零显存纯 2D 软绘、每句仅 1 帧瞬切（静止 0 FPS 休眠）、清空字形纹理缓存并将 QPixmapCache 限制在 4 MB、跳过封面取色与音频高潮轮询，支持 480×320 极小屏自动缩字，老机单帧渲染最高提速 18.9×。',
       '全面强化 Linux 老硬件排障可见度：在软件设置页、首次欢迎引导、整合包说明与官网公告页均醒目展示老显卡/平铺 WM 一键复制命令（`--retro`、`picom --backend xrender -b`、`QT_XCB_GL_INTEGRATION=none`、`--probe-gpu`）与一键开启复古模式入口。',
-      '同版本配套推出 200 KB 纯 C99 原生 32 位 Windows「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，支持 32 位 Win7 / XP SP3 / Wine / 512 MB 老机），可于官网实验版页或 GitHub Release 下载。',
+      '同版本配套推出 200 KB 纯 C99 原生 32 位 Windows「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，支持 32 位 Win7 / XP SP3 / Wine / 512 MB 老机），可于官网「强兼与归档」页或 GitHub Release 下载。',
       '完整保留 v3.0.5 全部稳定性修复（子进程隔离 GPU 探测防 GLX 闪退、剔除冲突宿主 Mesa/C++ 运行库、原生 Wayland 自包含 Qt6 与 5 种分发格式），全部 5 种 Linux 安装包与一键脚本同步升级至 v3.0.6。',
     ],
   },
@@ -192,7 +207,21 @@ export const linuxLog: Release[] = [
 
 export const pcLog: Release[] = [
   {
-    version: pcVersion, date: '2026-12-25', title: '三态彻底隔离、渲染稳定性修复与新品牌命名包',
+    version: pcVersion, date: '2026-12-30', title: 'Windows 3.x 正式转正 · 从 v2.1.1 原位升级到 Qt6 正式版',
+    notes: [
+      'Windows 与 Linux 共享 PySide6 / Qt6 内核。v2.1.1 原位无损迁移字体、三态布局与配色、播放器绑定、AI 配置和本地歌词库。主程序更名为 WuxianLyric.exe，快捷方式和开机自启自动迁移，手动固定的任务栏图标请重新固定。',
+      ...pcUpgradeHighlights,
+    ],
+  },
+  {
+    version: '3.0.x', date: '2026-12-29', title: '跨平台架构演进回顾 · 截至 v3.0.9',
+    notes: [
+      '早期体验版将三态悬浮窗、系统媒体会话和 SPlayer 直连接入统一 Qt6 内核。v3.0.4 至 v3.0.7 逐步加入 OpenGL 2.0、3D 环绕、独立显卡测速和复古极速模式。',
+      '至 v3.0.9，加入后台校验与退出升级、已安装插件热更、AI 乐评胶囊和乐友广场原生歌单连播。',
+    ],
+  },
+  {
+    version: pcLegacyArchiveVersion, date: '2026-12-25', title: '三态彻底隔离、渲染稳定性修复与新品牌命名包',
     notes: [
       '温馨提示：近期集中推进了品牌焕新、多形态上线与实机反馈修复，版本更新比较频繁，给大家带来较多的更新提示敬请谅解！',
       '三态彻底互不影响：艺术悬浮提词、传统桌面歌词与灵动岛不仅显示配置独立，公共主轨选源、异步译文补取与窗口刷新也完全隔离；开启桌面歌词或灵动岛双语不再影响艺术提词正文与逐字时间轴。',
@@ -434,8 +463,7 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.1.0.zip', size: '197.1 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.1.0_Setup.exe', size: '32.9 MB' },
+  ...pcPackages,
   legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 

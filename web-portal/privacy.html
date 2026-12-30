@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>隐私政策 Privacy Policy — 无限歌词 WuxianLyric 网页听歌伴侣</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 12% 0,#30213c,transparent 36rem),#100f19;color:#faf6ff;font:16px/1.75 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(840px,92%);margin:auto;padding:clamp(32px,7vw,80px) 0;overflow-wrap:anywhere}
+header,footer{padding:0 6px}
+header p{color:#f5d497;font-weight:600;letter-spacing:.04em}
+h1{font-size:clamp(30px,6vw,48px);line-height:1.2;margin:16px 0}
+h1 span{display:inline-block;font-size:.66em;color:#dbc5ed}
+time,[lang=en]{color:#c1bbd1}
+section{margin:24px 0;padding:clamp(18px,4vw,32px);background:#1c1929;border:1px solid #393349;border-radius:18px}
+section:first-of-type{border-color:#48605d}
+h2{font-size:1.2rem;margin:0 0 12px;color:#a3e7d2}
+h2 span[lang=en]{display:inline-block;font-size:.9em;font-weight:500}
+p,dd{margin:6px 0}
+p[lang=en],dd[lang=en]{font-size:.94rem}
+dt{margin-top:16px;border-top:1px solid #383149;padding-top:16px}
+dl{margin:0}
+code{color:#f5d497;font-size:.94em}
+footer{display:flex;flex-wrap:wrap;gap:10px 26px}
+a{color:#e5c6ff;text-underline-offset:5px}
+a:hover,a:focus-visible{color:#fff}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p>无限歌词 WuxianLyric · 网页听歌伴侣 / Web Companion</p>
+<h1>隐私政策 <span lang="en">Privacy Policy</span></h1>
+<time datetime="2026-12-30">生效日期 / Effective date · 2026-12-30</time>
+</header>
+<section>
+<h2>仅在本机同步 <span lang="en">Local sync only</span></h2>
+<p>本政策适用于网页听歌伴侣浏览器扩展和油猴脚本。两者均不收集个人身份信息或浏览历史，不建立听歌记录，也不会将个人身份信息、浏览历史或听歌数据存储为长期记录或上传到任何远程服务器。</p>
+<p lang="en">This policy covers the browser extension and userscript. Neither collects personal information or browsing history, keeps a listening history, or uploads personal information, browsing history or listening data to any remote server.</p>
+<p>为同步歌词，伴侣仅将当前播放的歌名、歌手和播放进度等实时信息发送给同一台设备上的无限歌词桌面端。默认本机地址为 <code>http://127.0.0.1:14569</code> 或 <code>http://localhost:14569</code>，端口可调整。</p>
+<p lang="en">To keep lyrics in sync, the companion sends the current title, artist and playback position only to the WuxianLyric desktop app on the same device. The default loopback addresses are shown above. You can change the port.</p>
+<p>同步期间还可能传递专辑、曲目 ID、封面地址、时长、播放状态和倍速，以及用于区分播放来源的站点、当前页域名与路径、临时标签页标识。桌面端按设置向在线词源查询歌词，属于桌面端的独立功能。</p>
+<p lang="en">Local updates may also include album, track ID, artwork URL, duration, playback state and speed, site, page origin and path, and a temporary tab ID. The desktop app may separately query online lyric providers according to its settings.</p>
+</section>
+<section>
+<h2>何时同步 <span lang="en">When sync starts</span></h2>
+<p>支持的音乐网站和 B 站音频区会自动同步。B 站、YouTube 和抖音的视频页面默认关闭，点击「🎵 无限歌词」才会同步。其他网页需在扩展弹窗中点击「接管当前网页」。关闭开关或标签页即可停止同步。</p>
+<p lang="en">Supported music sites and Bilibili audio pages sync automatically. Videos on Bilibili, YouTube and Douyin stay off until you click the music button. On other sites, select “接管当前网页” (Connect this page) in the extension popup. Turn sync off or close the tab to stop.</p>
+</section>
+<section>
+<h2>扩展权限 <span lang="en">Extension permissions</span></h2>
+<dl>
+<dt><code>storage</code></dt>
+<dd>在本机保存端口设置，临时保留标签页连接标识及端口，便于后台恢复和断开连接。不会保存歌单或浏览历史。</dd>
+<dd lang="en">Stores the port setting locally and temporarily maps tab connections to IDs and ports for recovery and cleanup. No track lists or browsing history are saved.</dd>
+<dt><code>tabs</code></dt>
+<dd>识别当前标签页、传递开关和状态消息，在标签页关闭时通知桌面端停止同步。</dd>
+<dd lang="en">Identifies the current tab, relays controls and status, and ends local sync when the tab closes.</dd>
+<dt><code>activeTab</code></dt>
+<dd>用户主动点击扩展后，临时授权访问当前网页，以便接管未预设的网站。</dd>
+<dd lang="en">Grants temporary access to the current page when you invoke the extension on a site outside the preset list.</dd>
+<dt><code>scripting</code></dt>
+<dd>点击「接管当前网页」时，在当前标签页运行扩展自带的播放同步脚本。</dd>
+<dd lang="en">Runs the bundled sync script in the current tab when you choose to connect that page.</dd>
+<dt><code>host_permissions</code> · 127.0.0.1 / localhost</dt>
+<dd>仅用于连接本机桌面桥，查询连接状态、同步进度、接收播控指令及结束会话。</dd>
+<dd lang="en">Connects only to the local desktop bridge to check status, sync playback, receive playback commands and close sessions.</dd>
+</dl>
+</section>
+<footer>
+<a href="https://github.com/325pro/WuxianLyric">GPL-3.0 开源审计 / Review source</a>
+<a href="https://aiwuxian.cc/app/">官网 / Website</a>
+<a href="https://github.com/325pro/WuxianLyric/issues">问题反馈 / Report an issue</a>
+</footer>
+</main>
+</body>
+</html>

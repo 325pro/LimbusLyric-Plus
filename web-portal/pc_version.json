@@ -1,13 +1,18 @@
 {
-  "tag_name": "v2.1.1",
-  "version": "2.1.1",
-  "name": "无限歌词 WuxianLyric PC v2.1.1 正式版",
-  "html_url": "https://aiwuxian.cc/app/",
+  "tag_name": "v3.1.0",
+  "version": "3.1.0",
+  "prerelease": false,
+  "name": "无限歌词 WuxianLyric Windows v3.1.0 正式版（3.x 跨平台架构正式转正 · 老用户无痛升级）",
+  "html_url": "https://aiwuxian.cc/app/#/notice#latest-release",
   "beta_url": "https://aiwuxian.cc/app/#/beta",
   "github_url": "https://github.com/325pro/WuxianLyric/releases/latest",
-  "installer_url": "https://aiwuxian.cc/app/WuxianLyric_PC_v2.1.1_Setup.exe",
-  "installer_name": "WuxianLyric_PC_v2.1.1_Setup.exe",
-  "installer_sha256": "9aaf0a5e19d12c5e3ea5f62ef02c7cfda1a1e958ae859747e169189afb50fdb1",
-  "installer_size": 40945016,
-  "body": "正式版 v2.1.1（H96 扩展 1.20.1 / AI 音乐助手 1.5.1 · 三态彻底隔离与稳定性修复）：\n- 温馨提示：近期版本迭代与问题修复比较频繁，给大家带来较多的更新提示敬请谅解。\n- 三态彻底互不影响：艺术悬浮提词、传统桌面歌词与灵动岛不仅显示配置独立，公共主轨选源、异步译文补取与窗口刷新也完全隔离；开启桌面歌词或灵动岛双语不再影响艺术提词正文与逐字时间轴。\n- 艺术提词渲染与仅译文残留修复：修复冻结宿主 H95F5b 层绕过模式导致的双语重叠与错位并补齐同名入口幂等保护，修复倾斜折行反向与左缘跳行，切换「仅译文」时仅清理艺术窗口历史/退场行。\n- 译文精准配对防串译：后台补取译文新增正文 SHA-256 与规范化行/时间戳版本校验及真实词源记录，并在投递与缓存回放前二次核验，杜绝 Live/翻唱/手动改词串译；±120ms 时间戳兜底强制匹配规范化正文并核验曲目身份。\n- 发布包文件名统一焕新为纯英文 WuxianLyric_*，原有安装标识、配置目录与自动更新通道保持不变。"
+  "installer_url": "https://aiwuxian.cc/app/WuxianLyric_PC_v3.1.0_Setup.exe",
+  "installer_name": "WuxianLyric_PC_v3.1.0_Setup.exe",
+  "installer_sha256": "6eca09df504c977bcf7311c5414d0b9d3527a1492184ee7c7f67f69882ca890f",
+  "installer_size": 34482036,
+  "bundle_url": "https://aiwuxian.cc/app/WuxianLyric_PC_SPlayer_AI_v3.1.0.zip",
+  "bundle_name": "WuxianLyric_PC_SPlayer_AI_v3.1.0.zip",
+  "bundle_sha256": "bef04bc1577dd3acafcc1f085f78f20c7ba0781500be3f6c6191b4776fbd87df",
+  "bundle_size": 206654589,
+  "body": "Windows 3.x 正式转正 · v2 → v3 老用户升级公告\n\n感谢你一路使用无限歌词！经过多轮实机打磨，Windows v3.1.0 现已成为稳定正式版，与 Linux 共享 Qt6 / PySide6 跨平台内核。还在用 v2.1.1 或更早版本？先保留原安装和配置，按下面的步骤升级即可。v3.0.x 体验版也可直接更新到本版。\n\n从 v2.1.1 到 v3.1.0 的六大变化\n\n🌐 网页听歌伴侣支持 Chrome、Edge、Firefox 扩展和油猴脚本。首页有三步图文教程，音乐网站自动同步，视频按需开启。\n\n🎶 修复网易云、QQ 音乐和酷狗词源。国内优先直连，连接失败时回退代理。网易云和 QQ 音乐网页可按曲目 ID 直接获取歌词与已有的中文翻译。\n\n⚡ 通用 OpenGL 2.0 硬件加速会在后台实测显卡性能并自动优化。老电脑和小屏设备可用家电级「复古极速模式」降低负担。\n\n🎨 经典巴士支持 3D 纵深环绕和 16 层景深。艺术提词可设置每句最长显示时间，长间奏时上一句也能及时退场。\n\n✦ AI 乐评换上全圆角悬浮胶囊和原生双页签工作台。巴士乐友广场 v1.5.0 支持回看周月榜、用原生播放器整单连播。\n\n🔄 开启自动更新后，主程序在后台下载校验，退出时静默升级。已安装的社区插件可在空闲时自动更新。全局单实例可避免重复启动。\n\n升级前，请放心了解这四件事\n\n① 原位升级，保留习惯\n在客户端选择更新，或退出旧版后将独立安装包装到原目录，无需先卸载。新版会自动继承自定义字体、三种悬浮形态的布局与配色、播放器绑定、AI 乐评配置和本地歌词库。首次打开后，播放一首熟悉的歌，确认常用布局与词库。\n\n② 认准新图标\n主程序从 LimbusLyric.exe 自动更名为 WuxianLyric.exe，快捷方式和开机自启会自动迁移。若手动固定的旧任务栏图标打不开，取消固定旧图标，启动新版后重新固定一次即可。\n\n③ 老电脑也能轻松听歌\n低配显卡会自动降负。若仍有卡顿，在设置页打开「复古极速模式」即可。只用本地播放器的朋友无需安装网页伴侣。\n\n④ 给旧环境留一条退路\n官网「强兼与归档」保留 v2.1.1 经典归档包和 209 KB 纯 C 32 位 Win7 / XP 强兼复古版。需要回退时，请先备份当前配置和本地歌词，再退出新版并选择相应的归档包。\nhttps://aiwuxian.cc/app/#/beta\n\n完整升级指南\nhttps://aiwuxian.cc/app/#/notice#latest-release\n\n遇到问题，请通过软件内「提交反馈」或 https://aiwuxian.cc/app/#/feedback 告诉我们升级前的版本、Windows 版本和遇到的现象。请勿填写密码或 API 密钥。"
 }

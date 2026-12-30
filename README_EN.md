@@ -13,8 +13,8 @@
 
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
 [![Linux](https://img.shields.io/badge/Linux-v3.1.0%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.1.0%20Beta%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
-[![Android](https://img.shields.io/badge/Android-v1.7.1%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
+[![Windows](https://img.shields.io/badge/Windows-v3.1.0%20Stable%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Android](https://img.shields.io/badge/Android-v1.7.2%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
 
@@ -45,8 +45,8 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 | Platform | Latest Release | Download | Highlights |
 | :--- | :--- | :--- | :--- |
 | **Linux** | **v3.1.0** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` and `.rpm` packages without FUSE2, Web Companion, browser title cleanup for MPRIS2, and Retro Mode (`--retro`) |
-| **Windows** | **v2.1.1** (Stable)<br>**v3.1.0** (Optional Beta)<br>**Legacy x86** (209 KB) | [GitHub Releases (v2.1.1)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>[v3.1.0 Beta & Legacy x86](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle. The v3.1.0 beta adds Web Companion and an illustrated guide on the home screen. |
-| **Android** | **v1.7.1** (Native) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
+| **Windows** | **v3.1.0 Stable** | [Download](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [Upgrade guide](https://aiwuxian.cc/app/#/notice#latest-release) | Standalone installer or SPlayer-Next AI bundle. In-place upgrades preserve v2.1.1 settings and lyrics. [Archives](https://aiwuxian.cc/app/#/beta) include v2.1.1 and the 209 KB Win32 edition. |
+| **Android** | **v1.7.2** (Native) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
 
 ### ⚡ Linux One-Line Installer (SHA-256 Verified)
 
@@ -59,6 +59,11 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 ```
 
 ---
+
+## Recent releases
+
+- **Windows and Linux v3.1.0 Stable** now share the Qt6 core. Windows upgrades from v2.1.1 preserve custom fonts, overlay layouts and colors, player bindings, AI settings and local lyrics. This release adds Web Companion, a three-step illustrated guide and fixes for three Chinese lyric providers. [Windows v2.1.1 archive](https://aiwuxian.cc/app/#/beta)
+- **Android v1.7.2** adds native playlist playback and automatic updates for the installed community plugin.
 
 ## 💡 Key Features
 
@@ -96,10 +101,10 @@ WuxianLyric v3.x is written in **Python + PySide6 / Qt6** with a dedicated nativ
 
 | Directory | Description |
 | :--- | :--- |
-| `desktop/` | Cross-platform desktop core (Linux v3.1.0 Stable / Windows v3.1.0 Beta): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
+| `desktop/` | Cross-platform desktop core (Linux v3.1.0 Stable / Windows v3.1.0 Stable): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
 | `legacy-win32/` | Pure-C99 native 32-bit `PE32` edition (`WuxianLyric_Legacy_Win32_x86.exe`, 209 KB, ~3.3 MiB private RAM): zero external runtimes, Windows XP SP3 / Windows 7 32-bit / Wine / 512 MB appliance PCs, Win32 GDI bar & full-screen tilted Artistic Teleprompter (`--art`), SPlayer-Next + classic player title sync + local UTF-8/GBK `.lrc`. |
-| `android/` | Native Android app (v1.7.1): Kotlin + Jetpack Compose hardware-accelerated floating overlays, punch-hole Dynamic Island, hybrid lyric sources, in-app log-assisted feedback, and in-place self-updater. |
-| `pc-extension/` | Windows Stable v2.1.1 overlay suite, SPlayer-Next Super Mode bridge, AI bilingual `.ttml` assistant (`limbus-ai-assistant.js`), screenshot auto-hide, and Windows installer scripts. |
+| `android/` | Native Android app (v1.7.2): Kotlin + Jetpack Compose hardware-accelerated floating overlays, punch-hole Dynamic Island, hybrid lyric sources, in-app log-assisted feedback, and in-place self-updater. |
+| `pc-extension/` | Archived Windows v2.1.1 overlay suite, SPlayer-Next Super Mode bridge, AI bilingual `.ttml` assistant (`limbus-ai-assistant.js`), screenshot auto-hide, and Windows installer scripts. |
 | `web-portal-react/` | Official React release portal, live interactive 3-mode showcase, and community plaza frontend. |
 | `web-portal/` | Lightweight zero-dependency Python backend for log-assisted user feedback and community APIs. |
 | `android-community-plugin/` | Optional on-demand Android community frontend bundle (SHA-256 verified). |

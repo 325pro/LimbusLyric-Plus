@@ -2,14 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight, ArrowUpRight, BatteryCharging, Bell, BookOpen, Box, Check, CircleAlert, FileType2,
   Github, LoaderCircle, Megaphone, MessageSquare, Send,
-  FlaskConical, Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
+  Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
   Pickaxe, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
 import {
   allIssues, androidFallback, groupNumber, issues,
   linuxInstallBundleCmd, linuxInstallCmd, linuxInstallWgetCmd, linuxLog, linuxUninstallCmd, linuxVersion,
-  pcBetaPackages, pcBetaRelease, pcBetaVersion, pcLog, pcVersion, repo, submitFeedback,
+  pcBetaPackages, pcLegacyArchiveVersion, pcLegacyPackages, pcUpgradeHighlights, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release,
 } from './data'
 
@@ -17,41 +17,15 @@ export function Beta() {
   return (
     <>
       <section className="glass beta-cover">
-        <Logo beta />
+        <Logo />
         <div>
-          <span className="eyebrow"><FlaskConical />WuxianLyric v{pcBetaVersion} Experimental</span>
-          <h1>可选实验版本</h1>
-          <p>全新 Qt6 跨平台架构现已推出 Windows v{pcBetaVersion} 可选实验重构版，保留 Windows v{pcVersion} 稳定正式版通道，欢迎自由尝鲜体验！</p>
-        </div>
-      </section>
-      <div className="advisory">
-        <CircleAlert />
-        <p><strong>这是一次实验性质的全新跨平台架构尝试</strong>　Windows v{pcBetaVersion} 不会覆盖旧版 v{pcVersion} 正式版通道，随时可与稳定版区分使用。非常欢迎大家尝鲜体验、多点软件内或网站「提交反馈」帮助一起打磨，也欢迎顺便去 <a className="text-link" href="#/community">「巴士乐友广场」</a> 看看大家在听什么歌、聊聊新版本感受！</p>
-      </div>
-
-      <section className="glass card pc beta-hero-card">
-        <div className="beta-hero-head">
-          <h2><Monitor />Windows 电脑版 v{pcBetaVersion}（可选实验重构版）</h2>
-          <span className="pill"><FlaskConical />实验重构 · 不覆盖 v{pcVersion}</span>
-        </div>
-        <span className="release-tag">发布日期 {pcBetaRelease.date} · 全新 PySide6 / Qt6 架构 · 提供 SPlayer AI 整合包与独立安装包</span>
-        <ul className="feature-list">
-          {pcBetaRelease.notes.map((note, i) => (
-            <li key={i}><Check /><span>{note}</span></li>
-          ))}
-        </ul>
-        <div className="beta-downloads">
-          <PackageButton primary file={pcBetaPackages.bundle}>
-            SPlayer-Next AI 整合包 · ZIP
-          </PackageButton>
-          <PackageButton file={pcBetaPackages.setup}>
-            单提词器独立安装包 · EXE
-          </PackageButton>
-        </div>
-        <div className="actions beta-actions">
-          <Feedback className="btn solid">提交尝鲜反馈</Feedback>
-          <a className="btn secondary" href="#/community"><Sparkles />逛逛乐友广场</a>
-          <a className="text-link beta-back-link" href="#/#pc">日常稳妥使用？返回 Windows v{pcVersion} 正式版<ArrowRight /></a>
+          <span className="eyebrow"><Monitor />Windows · Archive</span>
+          <h1>特殊版本与历史归档</h1>
+          <p><strong>Windows v{pcVersion} 已正式转正为主线稳定版。</strong>日常使用和从 v2.x 升级，请优先选择正式版。旧系统或需要回退的用户可在下方选择适合的版本。</p>
+          <div className="actions">
+            <a className="btn solid" href="#/#pc">下载 Windows 正式版<ArrowRight /></a>
+            <a className="btn secondary" href="#/notice#latest-release"><BookOpen />老用户升级指南</a>
+          </div>
         </div>
       </section>
 
@@ -60,7 +34,7 @@ export function Beta() {
           <h2><Terminal />🕹️ 无限歌词 · 强兼复古版（纯 C 原生 32 位 x86 · 含艺术提词）</h2>
           <span className="pill">209 KB 单文件 · 艺术斜排 + 经典条</span>
         </div>
-        <span className="release-tag">v{pcBetaVersion} 升级版 · 新增全屏斜排艺术提词（--art） · 原生兼容 Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 带屏工控机</span>
+        <span className="release-tag">v{pcVersion} 升级版 · 新增全屏斜排艺术提词（--art） · 原生兼容 Windows 7 32 位 / Windows XP SP3 / Wine / 512 MB 带屏工控机</span>
         <ul className="feature-list">
           <li><Check /><span><strong>真 32 位原生 PE32（209 KB / 艺术模式私有内存仅 3.31 MiB）</strong>：纯 C99 + Win32 GDI 编写，仅依赖 9 个 Windows 系统自带 DLL，零 Python / Qt / .NET / Aero / 数学库依赖，老家 32 位 Win7 甚至 XP 也能双击秒开！</span></li>
           <li><Check /><span><strong>全新「🎨 艺术提词模式（--art）」+ 经典双渲染</strong>：托盘一键切换或命令行加 <code>--art</code>（配置 <code>art=1</code>）即可开启经典巴士风全屏斜排艺术字（3 层景深堆叠 + 免 Aero 色键全屏点击穿透 + 480×320 防裁切），也可随时切回色键纯字/深色实体歌词条，0 逐帧动画定时器超省资源。</span></li>
@@ -76,26 +50,17 @@ export function Beta() {
         </div>
       </section>
 
-      <div className="columns beta-cards">
-        <section className="glass card linux">
-          <h2><Terminal />Linux 电脑版 v{linuxVersion} 正式版</h2>
-          <span className="release-tag">v{linuxVersion} · 原生 DEB/RPM、一行全家桶与 X11/Wayland 适配</span>
-          <p>与 Windows v{pcBetaVersion} 实验版共享同一套 Qt6 跨平台架构：支持双击 .deb / .rpm 安装（免 FUSE2）、一行 --bundle 全家桶命令、离线 SPlayer-Next AI 整合包与通用 / 原生 Wayland 双版 AppImage。</p>
-          <div className="actions">
-            <a className="btn secondary" href="#/#linux">前往 Linux 下载区<ArrowRight /></a>
-            <a className="text-link" href="#/notice#linux-guide"><BookOpen />Linux 零基础安装说明<ArrowRight /></a>
-          </div>
-        </section>
-        <section className="glass card android">
-          <h2><Smartphone />稳定正式版通道</h2>
-          <span className="release-tag">Windows v{pcVersion} · Android v{androidFallback.version} · 正式版持续保留</span>
-          <p>日常追求稳妥的用户可继续使用 Windows v{pcVersion} 正式版与 Android v{androidFallback.version} 正式版（支持挖孔屏灵动岛、三形态独立双语与应用内自动匹配签名更新）。</p>
-          <div className="actions">
-            <a className="btn secondary" href="#/#pc">Windows v{pcVersion} 正式版<ArrowRight /></a>
-            <a className="btn secondary" href="#/#android">Android v{androidFallback.version} 正式版<ArrowRight /></a>
-          </div>
-        </section>
-      </div>
+      <section className="glass card pc beta-hero-card" id="legacy-pc">
+        <div className="beta-hero-head">
+          <h2><Monitor />Windows v{pcLegacyArchiveVersion} 历史经典归档</h2>
+          <span className="pill">旧 PyQt5 架构留档</span>
+        </div>
+        <p>适合需要保留旧版界面或在旧环境中回退的用户。回退前请先备份配置和本地歌词，并完全退出正在运行的新版。已有播放器可选独立安装包，需要配套播放器和 AI 助手可选整合包。</p>
+        <div className="actions">
+          <PackageButton file={pcLegacyPackages.setup}>v{pcLegacyArchiveVersion} 独立安装包 · EXE</PackageButton>
+          <PackageButton file={pcLegacyPackages.bundle}>v{pcLegacyArchiveVersion} SPlayer AI 整合包 · ZIP</PackageButton>
+        </div>
+      </section>
     </>
   )
 }
@@ -109,16 +74,6 @@ function Timeline({ platform, items }: { platform: Platform; items: Release[] })
   return (
     <article className={'glass card timeline ' + platform}>
       <h2><meta.Icon />{meta.title}</h2>
-      {platform === 'pc' && (
-        <div className="exp-banner">
-          <FlaskConical aria-hidden="true" />
-          <div>
-            <strong>Windows v{pcBetaVersion} 可选实验重构版已同步上线</strong>
-            <span>全新 Qt6 跨平台架构独立于 v{pcVersion} 稳定通道，支持通用 GPU 加速、经典巴士 3D 环绕、16 层景深与丝滑缓隐。</span>
-          </div>
-          <a className="text-link" href="#/beta">前往实验版本<ArrowRight /></a>
-        </div>
-      )}
       <ol>
         {items.map(({ version, date, title, notes }, index) => (
           <li key={version + '-' + index}>
@@ -193,24 +148,37 @@ export function Notice() {
   return (
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
-      <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} 重大版本更新 · 全平台网页听歌伴侣上线 &amp; 三大国内词源全面复活</h2>
-        <span className="release-tag">发布日期 2026-12-30 · Linux v{linuxVersion} 正式版与 Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 正式版继续保留 · 本次大更新已开启客户端更新公告）</span>
+      <section className="glass card pc release-notice" id="latest-release">
+        <h2><Megaphone />Windows v{pcVersion} 正式转正 · 老用户（v2.x → v3.x）详尽升级公告与过渡指南</h2>
+        <span className="release-tag">2026-12-30 · Windows v{pcVersion} / Linux v{linuxVersion} / Android v{androidFallback.version} 三端正式版</span>
         <div className="advisory">
-          <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是全新的 Qt6 跨平台架构：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版持续迭代，Linux 版则作为正式通道全量跟进；已安装社区插件的 PC 与 Android 用户支持无感静默热更，未安装继续保持 100% 零后台社区联网。</p>
+          <Sparkles />
+          <p><strong>感谢每一位帮我们打磨体验版的听众。</strong> 三端现在都已进入正式发布通道。Windows 与 Linux 共享 Qt6 / PySide6 内核，Android 延续原生体验。使用 v2.1.1 的朋友可以直接原位升级，v3.0.x 体验版用户也可通过检查更新进入同一正式版。</p>
         </div>
+        <h3>从 v2.1.1 到 v{pcVersion} 的六大变化</h3>
         <ul className="feature-list">
-          <li><Sparkles /><span>🌐 全新「网页听歌伴侣」（Chrome / Edge / Firefox 浏览器扩展 + 油猴脚本双形态）：独立本地桥接 <code>127.0.0.1:14569</code>，网易云、QQ 音乐、酷狗、酷我、汽水音乐、咪咕、千千、Spotify Web、YouTube Music、Apple Music、SoundCloud、Bandcamp 等主流网页音乐自动毫秒级同步，支持内网 NAS / 自建音乐站一键接管，B 站 / YouTube / 抖音视频默认待机防误触并支持按需开启与手书/二创指定歌名。</span></li>
-          <li><BookOpen /><span>📖 首页显眼伴侣入口 + 离线三步图文教程：打开软件首页「连接与词源」即可查看网页实时状态、阅读内置三步图文教程并一键导出浏览器扩展或油猴脚本。</span></li>
-          <li><Terminal /><span>🎶 彻底修复三大国内词源失效导致外语歌丢失中文翻译的重大问题：国内词源优先直连绕过海外代理 405 风控（海外自动兜底代理），QQ 音乐升级 <code>musicu.fcg</code>，酷狗升级 <code>song_search_v2</code>，网易云与 QQ 网页版支持按曲目 ID 免搜索秒取逐字双语歌词。</span></li>
-          <li><ShieldCheck /><span>🔐 统一清洗 Windows / Linux 浏览器会话标题与域名假歌手（修复 B 站「发现《歌名》」误拆歌手问题）；完整保留双通道无感静默更新、AI 乐评悬浮胶囊、巴士乐友广场 v1.5.0 与 209 KB 纯 C 32 位复古版。</span></li>
+          {pcUpgradeHighlights.map(note => <li key={note}><Check /><span>{note}</span></li>)}
         </ul>
+        <div className="guide-section">
+          <h3>老用户必读的四件事</h3>
+          <ol>
+            <li><strong>原位升级，保留配置。</strong> 在客户端检查更新，或完全退出旧版后运行独立安装包，选原安装目录，无需先卸载。自定义字体、艺术提词 / 桌面歌词 / 灵动岛的布局和配色、播放器绑定、AI 乐评配置及本地歌词库会自动迁移。首次启动后可播放一首熟悉的歌，确认显示和同步。</li>
+            <li><strong>主程序换了名字。</strong> <code>LimbusLyric.exe</code> → <code>WuxianLyric.exe</code>。快捷方式与开机自启自动迁移。若任务栏曾手动固定旧图标，请取消固定，打开新版后右键新图标，再选「固定到任务栏」。</li>
+            <li><strong>网页听歌伴侣三步上手。</strong> 只用本地播放器可以跳过这一步。
+              <ol>
+                <li>在首页「连接与词源」打开使用教程，导出并安装浏览器扩展或油猴脚本，任选一种即可。</li>
+                <li>选择「通用媒体会话」或「网页听歌伴侣」，在支持的音乐网站播放歌曲。自建音乐站可点扩展里的「接管当前网页」。</li>
+                <li>B 站、YouTube 和抖音视频默认待机，点右下角「🎵 无限歌词」开启。遇到二创视频，可在扩展弹窗指定原曲歌名。</li>
+              </ol>
+            </li>
+            <li><strong>老显卡先降负，需要时可回退。</strong> 程序会根据实测性能自动调节。若仍卡顿，在设置中开启「复古极速模式」。如需回退，先备份配置和本地歌词、退出新版，再到「强兼与归档」选择 v{pcLegacyArchiveVersion} 经典包，或为 32 位 Win7 / XP 选择 209 KB 纯 C 强兼复古版。</li>
+          </ol>
+        </div>
+        <p>如果升级后遇到问题，请在反馈中写明原版本、Windows 版本、播放器和具体表现，方便我们复现。请勿附上密码或 API 密钥。</p>
         <div className="actions">
-          <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>
-          <a href="#/notice#linux-legacy-hw" className="btn secondary"><BookOpen />Linux 老硬件排障</a>
-          <a href="#/beta" className="btn secondary"><FlaskConical />v{pcBetaVersion} 实验版 &amp; 32 位强兼版</a>
-          <a href="#/community" className="btn secondary"><Sparkles />去乐友广场看看</a>
+          <a href="#/#pc" className="btn solid">前往 Windows 下载<ArrowRight /></a>
+          <a href="#/changelog" className="btn secondary"><BookOpen />查看更新日志</a>
+          <a href="#/beta" className="btn secondary">32 位强兼与 v{pcLegacyArchiveVersion} 归档</a>
           <Feedback className="btn secondary">提交反馈</Feedback>
         </div>
       </section>
@@ -355,7 +323,7 @@ const feedbackPlatforms = [
   'Android 手机版',
   'Windows 电脑版（独立安装包）',
   'Windows 电脑版（SPlayer 整合包）',
-  `Windows 电脑版（v${pcBetaVersion} 实验版）`,
+  'Windows 电脑版（32 位强兼复古版 / v2.1.1 归档）',
   'Linux 电脑版（.deb / .rpm 安装包）',
   'Linux 电脑版（单提词器 AppImage）',
   'Linux 电脑版（SPlayer 整合包）',
@@ -446,7 +414,7 @@ export function FeedbackPage({ platform }: { platform: Platform }) {
                 </select>
               </label>
               <label>软件版本
-                <input name="version" maxLength={32} placeholder={`Linux v${linuxVersion} / Windows v${pcVersion} 或 v${pcBetaVersion} / Android v${androidFallback.version}`} />
+                <input name="version" maxLength={32} placeholder={`Linux v${linuxVersion} / Windows v${pcVersion} / Android v${androidFallback.version}`} />
               </label>
               <label><span>系统与播放器环境 <small>选填</small></span>
                 <input name="env" maxLength={80} placeholder={

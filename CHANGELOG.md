@@ -1,12 +1,14 @@
 # 更新日志 · Changelog
 
-本文档汇总 **无限歌词 WuxianLyric** 全平台（Linux 正式版 / Windows v3.x 可选实验版 / Windows v2.x 正式版 / Android 原生版）的核心版本演进记录。完整安装包与校验文件请前往 [GitHub Releases](https://github.com/325pro/WuxianLyric/releases) 或 [官方下载中心](https://aiwuxian.cc/app/)。
+本文档汇总 **无限歌词 WuxianLyric** 全平台（Linux 正式版 / Windows v3.x 正式版 / Windows v2.x 历史归档 / Android 原生版）的核心版本演进记录。完整安装包与校验文件请前往 [GitHub Releases](https://github.com/325pro/WuxianLyric/releases) 或 [官方下载中心](https://aiwuxian.cc/app/)。
 
 ---
 
-## 🐧 Linux 正式版 & 🧪 Windows 可选实验版（v3.x 跨平台 Qt6 架构）
+## 🐧 Linux 正式版 & 🪟 Windows 正式版（v3.x 跨平台 Qt6 架构）
 
-### v3.1.0 — 2026-12-30（重大版本更新 · 网页听歌伴侣 & 三大国内词源修复）
+### v3.1.0 — 2026-12-30（Windows 3.x 正式转正 · 网页听歌伴侣与三大国内词源修复）
+- **Windows v3.1.0 成为稳定主线**，与 Linux 共享 Qt6 / PySide6 内核。v2.1.1 与 v3.0.x 用户均可直接升级，原位保留字体、三态布局与配色、播放器绑定、AI 乐评配置和本地歌词库。
+- **老用户升级保障**。主程序从 `LimbusLyric.exe` 更名为 `WuxianLyric.exe`，快捷方式与开机自启自动迁移，手动固定的任务栏图标请重新固定。老电脑可开启复古极速模式。[升级指南](https://aiwuxian.cc/app/#/notice#latest-release) · [v2.1.1 及 32 位强兼版归档](https://aiwuxian.cc/app/#/beta)
 - **修复国内三大词源**因网易云走代理触发 405、QQ 音乐旧搜索接口返回 500、酷狗旧域名证书错误而失效，导致外语歌回落到无中文翻译词源的问题。国内词源优先直连，网络异常时回退到系统代理。网易云和 QQ 音乐网页支持按曲目 ID 直接取词。
 - **网页听歌伴侣**支持 Chrome、Edge、Firefox 扩展与油猴脚本。音乐网站自动同步，视频按需开启，手书和二创视频可手动指定原曲歌名。
 - **首页「连接与词源」**新增实时状态、离线图文教程和两个导出按钮。教程内可复制浏览器扩展页地址，桥接设置页也可直接打开教程。
@@ -74,7 +76,7 @@
 
 ---
 
-## 🪟 Windows 电脑端正式版（v2.x / v1.x）
+## 🪟 Windows 电脑端历史归档（v2.x / v1.x）
 
 ### v2.1.1 — 2026-12-25
 - **三态彻底隔离与防串译加固**：彻底隔离公共主轨选源与异步译文补取，修复冻结宿主层渲染重影与仅译文历史行残留；引入 SHA-256 正文与时间戳核验杜绝串译；安装包文件名统一焕新为 `WuxianLyric_*`。

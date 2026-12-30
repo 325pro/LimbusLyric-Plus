@@ -12,8 +12,8 @@
 
 [![Website](https://img.shields.io/badge/官方发布与在线预览-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
 [![Linux](https://img.shields.io/badge/Linux-v3.1.0%20正式版-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.1.0%20Beta%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
-[![Android](https://img.shields.io/badge/Android-v1.7.1%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
+[![Windows](https://img.shields.io/badge/Windows-v3.1.0%20正式版%20%7C%20x86%20强兼版-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Android](https://img.shields.io/badge/Android-v1.7.2%20原生版-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
 
@@ -43,9 +43,9 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 
 | 平台 | 当前版本 | 推荐获取方式 | 亮点与说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | **v2.1.1**（正式版）<br>**v3.1.0**（可选实验版）<br>**x86 强兼复古版**（209 KB） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>实验版 & 32 位强兼版：[aiwuxian.cc/app/#/beta](https://aiwuxian.cc/app/#/beta) | 提供独立安装包与 **SPlayer-Next AI 整合包**。v3.1.0 实验版新增网页听歌伴侣和首页图文教程，另附 209 KB 32 位艺术强兼版 |
+| **Windows** | **v3.1.0 正式版** | [官网下载](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [升级指南](https://aiwuxian.cc/app/#/notice#latest-release) | 独立安装包与 SPlayer-Next AI 整合包。内置 v2.1.1 原位无损迁移。[强兼与归档](https://aiwuxian.cc/app/#/beta) 提供 v2.1.1 与 209 KB 32 位强兼版。 |
 | **Linux** | **v3.1.0**（正式版） | [🐧 Linux 零基础安装说明](docs/LINUX_INSTALL_GUIDE.md)<br>[GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) | 原生 `.deb` / `.rpm` 双击安装（免 FUSE2）、网页听歌伴侣、MPRIS2 浏览器标题清洗与复古极速模式（`--retro`） |
-| **Android** | **v1.7.1**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
+| **Android** | **v1.7.2**（原生版） | [官网下载中心](https://aiwuxian.cc/app/) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2) | Kotlin + Jetpack Compose 原生硬件加速悬浮窗，支持挖孔屏灵动岛、3D 艺术提词、智能换行桌面歌词与应用内同签名自更新 |
 
 ### ⚡ Linux 一行懒人安装（全发行版通用 · 自动校验 SHA-256）
 
@@ -105,7 +105,8 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 ## 📋 近期版本亮点
 
-- **`v3.1.0`（2026-12-30 · Linux 正式版与 Windows 可选实验版）** 新增网页听歌伴侣。首页可查看连接状态、打开离线图文教程和导出伴侣。Windows 与 Linux 的浏览器会话会自动清洗网页标题，并过滤 B 站「发现」等无效歌手标签。
+- **`v3.1.0`（2026-12-30 · Windows 与 Linux 正式版）** Windows 3.x 正式成为稳定主线，与 Linux 共享 Qt6 内核。内置 v2.1.1 无损迁移，继承字体、三态布局与配色、播放器绑定、AI 配置和本地歌词库。新增网页听歌伴侣与首页三步图文教程，修复三大国内词源。[升级指南](https://aiwuxian.cc/app/#/notice#latest-release) · [v2.1.1 归档](https://aiwuxian.cc/app/#/beta)
+- **Android v1.7.2** 支持乐友广场原生歌单连播与已安装社区插件自动更新。
 - **`v3.0.7`（2026-12-29 · Linux 正式版 & Windows 可选实验版 + 32 位强兼艺术提词升级）**：新增后台独立子进程**真显卡离屏性能实测**与自动轻量化降负（托盘 + 首页横幅通知，支持一键 **「⚡ 仍强行启用 GPU」**）、3D 艺术提词阴影缓存减负 75%；修复 **Linux X11 灵动岛展开鼠标下移即收起** 与 **高分屏 OpenGL2 灵动岛逐字扫光提前截断**；32 位纯 C **「强兼复古版」**（`209 KB`，实机私有内存 `3.31 MiB`）重磅新增全屏斜排 **艺术提词模式（`--art` / 托盘一键切换）**！
 - **`v3.0.6`（2026-12-28 · Linux 正式版 & Windows 可选实验版 + 32 位强兼复古版）**：新增家电级 **「🕹️ 复古极速模式（`--retro`）」**（零显存纯 2D 直绘、每句 1 帧瞬切 0 FPS 休眠、4 MB 内存上限、480×320 小屏自适应、单帧提速高达 18.9×）与 Linux 显眼老硬件排障卡片；同步推出仅 **200 KB** 的纯 C 原生 32 位 **「强兼复古版」**（`legacy-win32/`，原生支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与带屏家电工控机）。
 - **`v3.0.5`（2026-12-28 · Linux 正式版 & Windows 可选实验版）**：彻底根治 Linux 老显卡（如 ATI RV515）及 Arch 等滚动发行版启动 `Could not initialize GLX -> Aborted` 闪退——移除启动期共享 OpenGL 上下文并改为独立子进程隔离探测（`--probe-gpu`）、X11 无合成器提前短路，并统一清理 AppImage 中会冲突宿主 Mesa/LLVM 的旧版 `libstdc++` / `libX11` / `libxcb-glx` / `libexpat` / `libzstd` 运行库。
@@ -120,10 +121,10 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 | 目录 | 说明 |
 | :--- | :--- |
-| `desktop/` | **跨平台桌面端统一核心（Linux v3.1.0 正式版 / Windows v3.1.0 实验版）**：Python + PySide6 / Qt6，含后台性能实测 OpenGL 2.0 GPU 加速与自动降负、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
+| `desktop/` | **跨平台桌面端统一核心（Linux v3.1.0 正式版 / Windows v3.1.0 正式版）**：Python + PySide6 / Qt6，含后台性能实测 OpenGL 2.0 GPU 加速与自动降负、家电级复古极速模式（`--retro`）、120Hz 三态悬浮引擎、经典巴士 3D 纵深环绕、MPRIS2 / GSMTC / SPlayer-Next 直连、原生 Wayland `zwlr_layer_shell_v1` C++ 桥接与全格式打包脚本。 |
 | `legacy-win32/` | **纯 C99 原生 32 位「强兼复古版」（`WuxianLyric_Legacy_Win32_x86.exe`，209 KB）**：零外部运行库、Win32 GDI 单文件 EXE，支持 Windows 7 32 位 / XP SP3 / Wine / 512MB 老机与工控屏，内置经典歌词条与全屏倾斜**艺术提词模式（`--art`）**、SPlayer-Next、千千静听/Winamp/网易云等标题搜词、本地 LRC 与「本机强兼体检」。 |
-| `android/` | **Android 原生版（v1.7.1）**：Kotlin + Jetpack Compose 硬件加速悬浮窗、三形态与独立双语、四大混合词源、自定义字体/底图、应用内带日志反馈与同签名原地更新。 |
-| `pc-extension/` | **Windows 正式版增强与插件（v2.1.1）**：三态同开悬浮引擎、托盘快捷控制、SPlayer-Next 毫秒级直连、AI 乐评与 `.ttml` 双语回传插件（`limbus-ai-assistant.js`）、截屏自动关词与 Inno Setup 打包脚本。 |
+| `android/` | **Android 原生版（v1.7.2）**：Kotlin + Jetpack Compose 硬件加速悬浮窗、三形态与独立双语、四大混合词源、自定义字体/底图、应用内带日志反馈与同签名原地更新。 |
+| `pc-extension/` | **Windows v2.1.1 历史架构与配套插件**：三态同开悬浮引擎、托盘快捷控制、SPlayer-Next 毫秒级直连、AI 乐评与 `.ttml` 双语回传插件（`limbus-ai-assistant.js`）、截屏自动关词与 Inno Setup 打包脚本。 |
 | `web-portal-react/` | **官方 React 发布、互动预览与乐友广场前端**：实时三态交互预览、全平台下载中心、免登录反馈页与「无限乐友广场」。 |
 | `web-portal/` | **轻量零依赖后端服务**：带脱敏日志收集的反馈排障后端（`limbus_feedback_server.py`）与社区广场 API。 |
 | `android-community-plugin/` | **Android 可选插件化「无限乐友广场」前端包**：按需下载、SHA-256 校验，默认零后台联网。 |

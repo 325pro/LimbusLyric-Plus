@@ -7,7 +7,7 @@ import Community from './Community'
 import { Beta, Changelog, FeedbackPage, Notice } from './Pages'
 
 const navigation = [
-  ['#/', '下载中心'], ['#/community', '乐友广场'], ['#/beta', '实验版本'], ['#/changelog', '更新日志'], ['#/notice', '公告'],
+  ['#/', '下载中心'], ['#/community', '乐友广场'], ['#/beta', '强兼与归档'], ['#/changelog', '更新日志'], ['#/notice', '公告'],
 ] as const
 const views = [...navigation, [feedbackRoute, '反馈建议']] as const
 const ua = navigator.userAgent

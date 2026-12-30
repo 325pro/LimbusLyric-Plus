@@ -3,6 +3,7 @@
   "name": "无限歌词网页听歌伴侣",
   "version": "1.0.0",
   "description": "将网页音乐与本机无限歌词同步。B 站、YouTube 和抖音视频按需联动，其他音乐网页可在弹窗中手动接管。",
+  "homepage_url": "https://aiwuxian.cc/app/",
   "permissions": [
     "storage",
     "tabs",
@@ -56,11 +57,15 @@
     { "resources": ["page_probe.js"], "matches": ["<all_urls>"] }
   ],
   "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
   }
