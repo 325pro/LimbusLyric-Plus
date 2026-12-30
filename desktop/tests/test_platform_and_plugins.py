@@ -2659,3 +2659,161 @@ class TestQtCompatPluginsAndUpdater:
             )
             is False
         )
+
+
+class TestCommunitySPlayerPlaybackFallback:
+    """Verify SPlayer connection-aware playback dispatch with automatic browser fallback."""
+
+    def test_build_listen_url_uses_safe_https_platform_links(self) -> None:
+        from wuxian_lyric.plugins.community_manager import build_listen_url
+
+        qq_url = build_listen_url("夜曲", "周杰伦", "QQ音乐")
+        assert qq_url.startswith("https://y.qq.com/n/ryqq/search?w=")
+        kg_url = build_listen_url("Lone Trail", "Monster Siren", "酷狗音乐")
+        assert kg_url.startswith("https://www.kugou.com/")
+        fb_url = build_listen_url("Hero", "Mili", "UnknownPlatform")
+        assert fb_url.startswith("https://music.163.com/#/search/m/?s=")
+
+    def test_play_track_or_open_browser_routes_by_splayer_connection(self, tmp_path: Path) -> None:
+        opened_urls: list[str] = []
+        splayer_calls: list[tuple[str, str, str]] = []
+        state = {"connected": False, "play_ok": True}
+
+        def fake_play(title: str, artist: str = "", platform: str = "") -> bool:
+            splayer_calls.append((title, artist, platform))
+            return state["play_ok"]
+
+        mgr = CommunityPluginManager(
+            plugin_dir=tmp_path / "community",
+            host_callbacks={
+                "is_splayer_connected": lambda: state["connected"],
+                "play_track_seamless": fake_play,
+                "open_external_url": lambda url: (opened_urls.append(url) or True),
+            },
+            qt_bundle_provider=lambda: {},
+        )
+        api = mgr._build_host_api()
+
+        # 1. SPlayer disconnected -> skip SPlayer MCP call completely, open browser directly
+        res_offline = api["play_track_or_open_browser"]("星海回响", "无限歌词", "QQ音乐")
+        assert res_offline["mode"] == "browser"
+        assert res_offline["ok"] is True
+        assert splayer_calls == []
+        assert len(opened_urls) == 1
+        assert opened_urls[0].startswith("https://y.qq.com/")
+
+        # 2. SPlayer connected & playback succeeds -> play via SPlayer, do NOT open browser
+        state["connected"] = True
+        state["play_ok"] = True
+        res_splayer = api["play_track_or_open_browser"]("夜曲", "周杰伦", "网易云音乐")
+        assert res_splayer == {"ok": True, "mode": "splayer", "url": ""}
+        assert splayer_calls == [("夜曲", "周杰伦", "网易云音乐")]
+        assert len(opened_urls) == 1
+
+        # 3. SPlayer connected but MCP play fails -> automatic browser fallback
+        state["play_ok"] = False
+        res_fallback = api["play_track_or_open_browser"]("孤星", "塞壬唱片", "网易云音乐")
+        assert res_fallback["mode"] == "browser"
+        assert res_fallback["ok"] is True
+        assert len(splayer_calls) == 2
+        assert len(opened_urls) == 2
+        assert opened_urls[1].startswith("https://music.163.com/")
+
+    def test_splayer_play_track_sends_dual_mcp_auth_headers(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from wuxian_lyric.core import splayer_bridge
+
+        captured_headers: list[dict[str, str]] = []
+
+        class _FakeResp:
+            def __init__(self, payload: dict[str, Any]) -> None:
+                self.content = json.dumps(payload).encode("utf-8")
+                self.headers = {"mcp-session-id": "sess-1"}
+
+        def fake_local(method: str, port: int, path: str, **kwargs: Any) -> _FakeResp:
+            captured_headers.append(dict(kwargs.get("headers") or {}))
+            pkt = kwargs.get("json") or {}
+            req_id = pkt.get("id")
+            rpc_method = pkt.get("method")
+            if rpc_method == "initialize":
+                return _FakeResp({"jsonrpc": "2.0", "id": req_id, "result": {"serverInfo": {}}})
+            if rpc_method == "notifications/initialized":
+                return _FakeResp({})
+            tool_name = (pkt.get("params") or {}).get("name")
+            if tool_name == "search_online_songs":
+                return _FakeResp({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"tracks": [{"title": "夜曲", "artist": "周杰伦", "duration": 226000}]},
+                })
+            return _FakeResp({"jsonrpc": "2.0", "id": req_id, "result": {"success": True}})
+
+        monkeypatch.setattr(splayer_bridge, "_local", fake_local)
+        ok = splayer_bridge.play_track("夜曲", "周杰伦", "网易云音乐", mcp_port=14559, access_key="secret-mcp-key")
+        assert ok is True
+        assert captured_headers
+        assert captured_headers[0].get("x-mcp-key") == "secret-mcp-key"
+        assert captured_headers[0].get("Authorization") == "Bearer secret-mcp-key"
+
+    def test_splayer_play_track_parses_sse_starting_with_id_prefix(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from wuxian_lyric.core import splayer_bridge
+
+        class _FakeSseResp:
+            def __init__(self, payload: dict[str, Any]) -> None:
+                body = f"id: evt-1\nevent: message\ndata: {json.dumps(payload)}\n\n"
+                self.content = body.encode("utf-8")
+                self.headers = {"mcp-session-id": "sess-sse"}
+
+        def fake_local(method: str, port: int, path: str, **kwargs: Any) -> _FakeSseResp:
+            pkt = kwargs.get("json") or {}
+            req_id = pkt.get("id")
+            rpc_method = pkt.get("method")
+            if rpc_method == "initialize":
+                return _FakeSseResp({"jsonrpc": "2.0", "id": req_id, "result": {"serverInfo": {}}})
+            if rpc_method == "notifications/initialized":
+                return _FakeSseResp({})
+            tool_name = (pkt.get("params") or {}).get("name")
+            if tool_name == "search_online_songs":
+                return _FakeSseResp({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"tracks": [{"title": "Lone Trail", "artist": "Monster Siren", "duration": 210000}]},
+                })
+            return _FakeSseResp({"jsonrpc": "2.0", "id": req_id, "result": {"success": True}})
+
+        monkeypatch.setattr(splayer_bridge, "_local", fake_local)
+        assert (
+            splayer_bridge.play_track(
+                "Lone Trail", "Monster Siren", "网易云音乐", mcp_port=14559, access_key="k"
+            )
+            is True
+        )
+
+    def test_splayer_mcp_discovery_and_reachability_without_http_bridge(self, tmp_path: Path) -> None:
+        import socket
+
+        from wuxian_lyric.core import splayer_bridge
+
+        cfg_file = tmp_path / "settings.json"
+        cfg_file.write_text(
+            json.dumps({"ai": {"mcp": {"enabled": True, "port": 14660, "access_key": "nested-key"}}}),
+            encoding="utf-8",
+        )
+        discovered = splayer_bridge.discover_splayer_mcp_config([cfg_file])
+        assert discovered == {"enabled": True, "port": 14660, "access_key": "nested-key"}
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        try:
+            bridge = splayer_bridge.SPlayerBridge(mcp_port=port)
+            assert bridge.is_online is False
+            # First probe must execute even when default ttl > 0 and monotonic clock is small
+            assert bridge.is_mcp_reachable() is True
+            assert bridge.is_mcp_reachable(ttl=0.0) is True
+        finally:
+            srv.close()
+        assert bridge.is_mcp_reachable(ttl=0.0) is False
+        assert splayer_bridge.is_mcp_reachable(mcp_port="invalid") is False  # type: ignore[arg-type]

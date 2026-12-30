@@ -934,6 +934,7 @@ class WuxianApplication(QObject):
             get_current_cover_bytes=self.current_cover_bytes,
             fetch_current_cover=self._community_fetch_cover,
             play_track_seamless=self._play_track_seamless,
+            is_splayer_connected=self.is_splayer_connected,
             get_active_player=self.active_player_name,
             get_theme_palette=lambda: self._effective_palette(),
             open_external_url=self.platform.system.open_external_url,
@@ -1083,11 +1084,28 @@ class WuxianApplication(QObject):
         raw = fetch_remote_cover_bytes(url, allow_localhost=False) if url else b""
         return {"cover_bytes": raw, "cover_url": url}
 
+    def is_splayer_connected(self) -> bool:
+        if not bool(self.config.get("splayer", "enabled", default=True)):
+            return False
+        bridge = self._current_splayer_bridge()
+        if bridge is None:
+            return False
+        if bridge.is_online:
+            return True
+        ai_status_fn = getattr(bridge, "ai_command_status", None)
+        if (
+            getattr(bridge, "_server", None) is not None
+            and callable(ai_status_fn)
+            and bool((ai_status_fn() or {}).get("online"))
+        ):
+            return True
+        probe = getattr(bridge, "is_mcp_reachable", None)
+        return bool(callable(probe) and probe())
+
     def _play_track_seamless(self, title: str, artist: str = "", platform: str = "") -> bool:
-        if bool(self.config.get("splayer", "enabled", default=True)):
-            if self.splayer_bridge.play_track(title, artist, platform):
-                return True
-        return False
+        if not self.is_splayer_connected():
+            return False
+        return bool(self.splayer_bridge.play_track(title, artist, platform))
 
     # ------------------------------------------------------------------
     # Background Media Polling & SPlayer Arbitration (~250ms)
