@@ -53,10 +53,10 @@ export const pcLegacyPackages = {
 
 export const linuxPackages = {
   deb: { url: '/app/WuxianLyric_v3.1.1_amd64.deb', size: '39.0 MB' },
-  rpm: { url: '/app/WuxianLyric-3.1.1-1.x86_64.rpm', size: '155.7 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.1.tar.gz', size: '332.0 MB' },
+  rpm: { url: '/app/WuxianLyric-3.1.1-1.x86_64.rpm', size: '153.8 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.1.tar.gz', size: '329.9 MB' },
   universal: { url: '/app/WuxianLyric-v3.1.1-x86_64.AppImage', size: '46.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.1.1-wayland-x86_64.AppImage', size: '182.1 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.1.1-wayland-x86_64.AppImage', size: '180.1 MB' },
 }
 
 export const pcUpgradeHighlights = [
