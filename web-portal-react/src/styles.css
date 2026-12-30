@@ -266,7 +266,23 @@ nav a[aria-current]::after {
 .hero-sublinks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px }
 .hero-sublinks .text-link { min-height: 36px; gap: 6px; padding: 2px 2px; white-space: nowrap; font-size: 14px }
 .hero-sublinks .community-link { color: #d8c2ff }
+.hero-sublinks .mc-link { color: var(--mint) }
 .hero-sublinks-sep { color: rgba(235,222,255,.28); user-select: none }
+.hero-star-nudge, .credits .actions .star-cta {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  background-color: #ffc6680d; border: 1px solid #ffd18238;
+  transition: color .18s, background-color .18s, border-color .18s, box-shadow .18s
+}
+.hero-star-nudge {
+  max-width: 100%; padding: 8px 14px; border-radius: 24px; color: #e4cbaa;
+  font-size: 13px; line-height: 1.6; box-shadow: inset 0 1px #fff0cc09, 0 4px 20px #ffb44708
+}
+.hero-star-nudge span { min-width: 0; text-wrap: balance; overflow-wrap: anywhere }
+.hero-star-nudge strong { color: #ffdb90; font-weight: 650 }
+.hero-star-nudge .lucide:first-child, .star-cta .lucide {
+  width: 16px; height: 16px; color: #ffd17c; fill: currentColor; filter: drop-shadow(0 0 5px #ffc36b47)
+}
+.hero-star-nudge .lucide:last-child { width: 15px; height: 15px; opacity: .8 }
 .showcase {
   position: relative; isolation: isolate; overflow: hidden; padding: 0 18px 18px;
   background: radial-gradient(ellipse at 50% 30%, #58305a88, #24163045 45%, transparent 70%),
@@ -594,6 +610,10 @@ thead th:last-child { color: var(--violet) }
 .community .btn { padding: 10px 13px; min-height: 42px; font-size: 14px; gap: 6px }
 .community .actions .lucide { width: 16px }
 .credits strong { font-weight: 550; color: #e5ddf4 }
+.credits .actions .star-cta {
+  min-height: 42px; padding: 10px 13px; border-radius: 13px; gap: 6px;
+  font-size: 14px; font-weight: 600; line-height: 1.45; color: #ffda96; border-color: #ffd18266
+}
 .donate { display: flex; gap: 22px; align-items: center }
 .donate img { width: 142px; max-height: 185px; object-fit: contain; border-radius: 13px; color: var(--muted) }
 .donate p { font-size: 14px }
@@ -699,6 +719,17 @@ thead th:last-child { color: var(--violet) }
   border-color: #8fe0b83d
 }
 .minecraft p { margin-top: 8px }
+.home-minecraft {
+  margin-top: calc(var(--space) + 6px); border-color: #8fe0b85c;
+  box-shadow: inset 0 1px #caffea0d, 0 10px 36px #01000629, 0 0 28px #8fe0b80c
+}
+.home-minecraft > div:first-child { flex: 1 1 440px; min-width: 0 }
+.home-minecraft h2 { display: block; text-wrap: balance; overflow-wrap: normal }
+.home-minecraft h2 .lucide { vertical-align: -.15em; margin-right: 9px }
+.home-minecraft h2 .pill {
+  vertical-align: middle; color: var(--mint); background: #8fe0b817; border-color: #8fe0b845;
+  letter-spacing: normal
+}
 .group-code { margin-left: auto }
 .group-code small { display: block; color: #add3c3 }
 .group-code strong {
@@ -726,6 +757,10 @@ thead th:last-child { color: var(--violet) }
 .close { position: absolute; right: 12px; top: 12px; display: grid; place-items: center; width: 44px; height: 44px }
 .guide-content .btn { width: 100%; margin-top: 10px }
 @media (hover:hover) {
+  .hero-star-nudge:hover, .credits .actions .star-cta:hover {
+    color: #ffe7ba; background-color: #ffc66819; border-color: #ffd18285;
+    box-shadow: 0 4px 22px #ffb44717, inset 0 1px #fff0cc12
+  }
   .btn.secondary:hover, .tool:hover, .text-link:hover, nav a:hover, .platform-jumps a:hover,
   summary:hover { color: #fff; border-color: rgba(var(--rgb),.45) }
   .btn.secondary:hover, .package:not(.primary):hover { background-color: rgba(var(--rgb),.12) }
@@ -792,6 +827,7 @@ thead th:last-child { color: var(--violet) }
   .hero-cta-row .btn { width: 100%; min-height: 48px; font-size: 15px; padding-inline: 12px }
   .hero-sublinks { justify-content: center; gap: 6px 18px; padding: 2px 0 }
   .hero-sublinks .text-link { min-height: 38px }
+  .hero-star-nudge { align-self: center; text-align: center; min-height: 42px }
   .stats { margin-top: 14px; font-size: 13px }
   .showcase { display: grid; grid-template-columns: .82fr 1.5fr; align-items: center; padding: 14px; border-radius: 22px }
   .constellation { margin: -14px 0 -14px -14px; height: 240px }
@@ -881,6 +917,15 @@ thead th:last-child { color: var(--violet) }
   .group-code { width: 100% }
   .group-code strong { font-size: 30px }
   .minecraft .btn { width: 100% }
+}
+@media (max-width: 520px) {
+  .hero-sublinks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px; gap: 2px }
+  .hero-sublinks-sep { display: none }
+  .hero-sublinks .text-link { font-size: 13px; gap: 4px; padding-inline: 0 }
+  .hero-star-nudge { padding: 8px 11px; gap: 6px; border-radius: 18px; font-size: 12.5px }
+}
+@media (max-width: 400px) {
+  .hero-sublinks .text-link { flex-direction: column; gap: 3px; min-height: 50px }
 }
 @media (max-width: 365px) {
   .brand { font-size: 15px }

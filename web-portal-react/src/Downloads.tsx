@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Check, ChevronDown, CircleHelp, Code2, CupSoda,
-  Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor,
-  CirclePlay, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
+  Download, ExternalLink, Flame, FlaskConical, Github, Heart, Layers3, Monitor, Pickaxe,
+  CirclePlay, ShieldCheck, Smartphone, Sparkles, Star, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton } from './components'
 import PreviewStage from './PreviewStage'
 import {
-  linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
+  groupNumber, linuxInstallBundleCmd, linuxInstallCmd, linuxPackages, linuxUninstallCmd, linuxVersion,
   official, pcBetaVersion, pcPackages, pcVersion,
   repo, type AndroidInfo, type Platform, type Stats,
 } from './data'
@@ -247,7 +247,14 @@ function Hero({ android, platform, stats }: Props) {
             <a href="#/#preview" className="text-link preview-link"><CirclePlay />看效果演示</a>
             <span className="hero-sublinks-sep" aria-hidden="true">·</span>
             <a href="#/community" className="text-link community-link"><Sparkles />逛逛乐友广场</a>
+            <span className="hero-sublinks-sep" aria-hidden="true">·</span>
+            <a href="#/#mc-group" className="text-link mc-link"><Pickaxe />MC 公益服群</a>
           </div>
+          <External href={repo} className="hero-star-nudge">
+            <Star />
+            <span>完全免费开源无广告，觉得好用欢迎去 GitHub 点颗 <strong>Star</strong> 支持持续维护</span>
+            <ArrowUpRight />
+          </External>
         </div>
       </div>
       <Showcase />
@@ -406,6 +413,19 @@ function DownloadChoices({ android, platform }: Omit<Props, 'stats'>) {
   )
 }
 
+function MinecraftBanner() {
+  return (
+    <section className="glass card minecraft home-minecraft" id="mc-group" aria-label="Minecraft 公益服务器与交流群">
+      <div>
+        <h2><Pickaxe />作者自建 Minecraft 公益服务器 · 同好交流群 <span className="pill">欢迎加入</span></h2>
+        <p>听歌之余想一起玩 MC 生存与建造，或交流提词器玩法、第一时间看更新动态？欢迎加入 QQ 群查看入服方式，纯净公益、免费畅玩！</p>
+      </div>
+      <div className="group-code"><small>QQ 交流与入服群</small><strong>{groupNumber}</strong></div>
+      <CopyButton value={groupNumber}>复制群号</CopyButton>
+    </section>
+  )
+}
+
 function Community() {
   return (
     <section className="columns community" aria-label="支持与开源">
@@ -430,8 +450,9 @@ function Community() {
         <h2><Heart />致谢与开源声明</h2>
         <p>项目按 GPL-3.0 开源，由 Google Gemini（Antigravity）与 OpenAI GPT / Codex 协同辅助开发。</p>
         <p>感谢 <strong>newnew114514/LimbusLyric</strong>（GPL-3.0）提供桌面版基础，以及 <strong>SPlayer-Dev/SPlayer-Next</strong>（AGPL-3.0）提供播放器与直连能力。</p>
+        <p>如果无限歌词帮到了你，去 GitHub 点一颗 Star 就是对免费开源项目最好的鼓励。</p>
         <div className="actions">
-          <External href={repo}><Github />本项目</External>
+          <External href={repo} className="star-cta"><Star />去 GitHub 点 Star</External>
           <External href="https://github.com/newnew114514/LimbusLyric">LimbusLyric<ExternalLink /></External>
           <External href="https://github.com/SPlayer-Dev/SPlayer-Next">SPlayer-Next<ExternalLink /></External>
         </div>
@@ -441,5 +462,13 @@ function Community() {
 }
 
 export default function Downloads(props: Props) {
-  return <><Hero {...props} /><PreviewStage /><DownloadChoices android={props.android} platform={props.platform} /><Community /></>
+  return (
+    <>
+      <Hero {...props} />
+      <PreviewStage />
+      <DownloadChoices android={props.android} platform={props.platform} />
+      <MinecraftBanner />
+      <Community />
+    </>
+  )
 }
