@@ -101,6 +101,15 @@ def detect_windows_media_backends() -> list[str]:
 
         if _WinRtManager is not None:
             backends.append("winrt")
+            try:
+                # Media.Control can import successfully even if the lazy enum is unavailable.
+                from winrt.windows.media import MediaPlaybackType  # type: ignore[import-not-found]  # noqa: F401
+            except Exception as exc:
+                print(
+                    f"==> [WARN] Cannot load winrt.windows.media.MediaPlaybackType ({exc}). "
+                    'Install with python -m pip install "winrt-Windows.Media>=2.0.0" before packaging.',
+                    file=sys.stderr,
+                )
     except Exception:
         pass
     return backends
@@ -481,6 +490,7 @@ def build_windows(
             "winrt.runtime",
             "winrt.windows.foundation",
             "winrt.windows.foundation.collections",
+            "winrt.windows.media",
             "winrt.windows.media.control",
             "winrt.windows.storage.streams",
         ):

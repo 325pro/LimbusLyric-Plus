@@ -150,12 +150,20 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card pc release-notice" id="latest-release">
-        <h2><Megaphone />Windows v{pcVersion} 正式转正 · 老用户（v2.x → v3.x）详尽升级公告与过渡指南</h2>
-        <span className="release-tag">2026-12-30 · Windows v{pcVersion} / Linux v{linuxVersion} / Android v{androidFallback.version} 三端正式版</span>
+        <h2><Megaphone />🙏 v{pcVersion} 紧急热修 · 向老用户诚挚致歉与配置自动找回公告</h2>
+        <span className="release-tag">2026-12-30 · Windows v{pcVersion} / Linux v{linuxVersion} / Android v{androidFallback.version}</span>
         <div className="advisory">
-          <Sparkles />
-          <p><strong>感谢每一位帮我们打磨体验版的听众。</strong> 三端现在都已进入正式发布通道。Windows 与 Linux 共享 Qt6 / PySide6 内核，Android 延续原生体验。使用 v2.1.1 的朋友可以直接原位升级，v3.0.x 体验版用户也可通过检查更新进入同一正式版。</p>
+          <CircleAlert />
+          <p><strong>向从 v2.x 升级的老用户郑重道歉。</strong> v3.1.0 转为正式版时，我们漏迁了部分旧配置，单个文件异常还可能导致整批迁移被跳过。Windows 安装包也漏了媒体组件，导致正在播放的音乐识别不到。让大家担心多年设置丢失，还花时间反复排查，对不起。</p>
         </div>
+        <p><strong>这次升级从未删除硬盘上的旧版原始数据。</strong> 包括 <code>lyric_config.json</code>、字体、壁纸、本地歌词、AI 乐评和乐友广场登录态。请保留原目录，无需卸载或清空配置。从 v2.1.1 直接升级和已经安装 v3.1.0 的用户，首次启动新版都会自动补迁可读取的旧配置。</p>
+        <ul className="feature-list">
+          <li><Check /><span><strong>自动找回设置。</strong> 逐文件恢复壁纸、主题与自定义四色、艺术字颜色及显示区域、桌面条和灵动岛位置、单曲与全局偏移、常用开关、SPlayer 连接和词源顺序。此前被跳过的字体、预设与三形态开关也会补迁。单个文件损坏不再影响其他文件。</span></li>
+          <li><Check /><span><strong>恢复 Windows 网易云、QQ 音乐、酷狗和 Spotify 检测。</strong> 补齐 <code>winrt.windows.media</code>，修复 GSMTC 会话被静默丢弃的问题。网易云时间轴持续为零时，暂停会保留进度，恢复后从原处继续。</span></li>
+          <li><Check /><span><strong>修复旧整合包启动入口。</strong> 原位安装会自动修正旧 SPlayer 整合包的脚本路径，仍可使用「1-一键初始化并启动.bat」。Microsoft Store 的 MSIX 版由商店更新，不再下载或执行外部 EXE。</span></li>
+        </ul>
+        <h3><Sparkles /> v2.x → v3.x 升级与过渡指南</h3>
+        <p>Windows 与 Linux 共享 Qt6 / PySide6 内核，Android 延续原生体验。v3.0.x 体验版用户也可通过检查更新进入同一正式版。</p>
         <h3>从 v2.1.1 到 v{pcVersion} 的六大变化</h3>
         <ul className="feature-list">
           <li>

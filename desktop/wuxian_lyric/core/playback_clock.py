@@ -260,9 +260,14 @@ class PlaybackClockEngine:
         elif changed or self._pause_since is None:
             self._pause_since = stamp
         anchor = raw_pos
-        if not changed and not self.seek_detected and previous.is_playing and snapshot.is_playing:
-            # Ignore a small negative quantization error from a coarser player clock.
-            anchor = max(predicted, anchor)
+        if not changed and not self.seek_detected:
+            if raw_pos == prev_raw == 0 and snapshot.track.duration_ms == 0:
+                # With no timeline, the previous sample's playing state determines
+                # elapsed time up to this edge, including the instant of pausing.
+                anchor = max(predicted, 0)
+            elif previous.is_playing and snapshot.is_playing:
+                # Ignore a small negative quantization error from a coarser player clock.
+                anchor = max(predicted, anchor)
         self._last_raw_pos_ms = raw_pos
         self._snapshot = snapshot
         self._anchor = replace(snapshot, sampled_monotonic=stamp, position_ms=anchor)

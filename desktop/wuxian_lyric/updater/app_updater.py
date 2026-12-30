@@ -27,6 +27,7 @@ from ..logging_util import get_logger
 from ..network import request_with_proxy_fallback
 from ..version import (
     APP_VERSION,
+    MICROSOFT_STORE_PRODUCT_ID,
     OFFICIAL_SITE_URL,
     is_newer_version,
     parse_version_key,
@@ -60,6 +61,28 @@ _DEFAULT_WAYLAND_MIN_GLIBC = "2.38"
 # Windows CreateProcess flags (safe constants even on Linux)
 _WIN_CREATE_NO_WINDOW = 0x08000000
 _WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+
+def is_windows_store_msix() -> bool:
+    """A size probe reports ERROR_INSUFFICIENT_BUFFER only for a packaged process."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        length = ctypes.c_uint32()
+        result = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+        return result == 122 or (result == 0 and length.value > 0)
+    except Exception:
+        return False
+
+
+def open_store_update() -> tuple[bool, str]:
+    try:
+        os.startfile(f"ms-windows-store://pdp/?productid={MICROSOFT_STORE_PRODUCT_ID}")
+    except (AttributeError, OSError):
+        return False, "无法打开 Microsoft Store，请在商店的库中检查更新。"
+    return True, "已打开 Microsoft Store，请在商店中更新无限歌词。"
 
 
 class UpdateError(RuntimeError):
@@ -611,6 +634,8 @@ class AppUpdater:
         cancel_check: Callable[[], bool] | None = None,
     ) -> Path:
         """Download update artifact with progress reporting and mandatory SHA-256 verification."""
+        if is_windows_store_msix():
+            raise UpdateError("Microsoft Store 版仅可通过商店更新。")
         url = _validate_https_url(candidate.download_url, self.allowed_hosts)
         expected_sha = str(candidate.sha256 or "").strip().lower()
         if not _SHA256_RE.fullmatch(expected_sha):
@@ -705,7 +730,7 @@ class AppUpdater:
     # ------------------------------------------------------------------
     def can_silent_install(self, install_dir: str | None = None) -> bool:
         if sys.platform == "win32":
-            return bool(_detect_writable_windows_install_dir(install_dir))
+            return not is_windows_store_msix() and bool(_detect_writable_windows_install_dir(install_dir))
         if sys.platform.startswith("linux"):
             return not _is_linux_system_package_install() and bool(os.environ.get("APPIMAGE", "").strip())
         return False
@@ -720,6 +745,8 @@ class AppUpdater:
         open_url_cb: Callable[[str], bool] | None = None,
     ) -> tuple[bool, str]:
         """Apply a verified update artifact on Linux (AppImage atomic replace) or Windows."""
+        if is_windows_store_msix():
+            return open_store_update() if launch_after else (False, "商店版由 Microsoft Store 自动更新。")
         artifact = Path(downloaded_path)
         if not artifact.is_file() or artifact.is_symlink():
             raise UpdateError("待安装的更新文件不存在或无效")
@@ -969,6 +996,8 @@ class AppUpdater:
         install_dir: str | None = None,
         launch_after: bool = True,
     ) -> tuple[bool, str]:
+        if is_windows_store_msix():
+            return open_store_update() if launch_after else (False, "商店版由 Microsoft Store 自动更新。")
         if installer_path.suffix.lower() != ".exe":
             raise UpdateError("Windows 自动更新仅支持 .exe 官方安装程序")
 

@@ -156,6 +156,32 @@ begin
   end;
 end;
 
+function ReplaceBundleFile(Source, Target: String; Flags: Cardinal): Boolean;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+procedure RepairLegacyBootstrap(AppDir: String);
+var
+  ScriptPath, TempPath, Content: String;
+  Original: AnsiString;
+begin
+  if CompareText(ExtractFileName(AppDir), 'LimbusLyric') <> 0 then Exit;
+  ScriptPath := AddBackslash(ExtractFileDir(AppDir)) + 'tools\_bootstrap_and_launch.ps1';
+  if not FileExists(ScriptPath) then Exit;
+  if not LoadStringFromFile(ScriptPath, Original) then Exit;
+  Content := Utf8Decode(Original);
+  if Utf8Encode(Content) <> Original then Exit;
+  if StringChangeEx(Content, 'LimbusLyric\LimbusLyric.exe', 'LimbusLyric\WuxianLyric.exe', True) = 0 then Exit;
+  TempPath := ScriptPath + '.v311.tmp';
+  if FileExists(TempPath) then Exit;
+  try
+    if SaveStringToFile(TempPath, Utf8Encode(Content), False) then
+      if not ReplaceBundleFile(TempPath, ScriptPath, 1) then
+        Log('Could not replace legacy launcher; original retained.');
+  finally
+    if FileExists(TempPath) then DeleteFile(TempPath);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   OldRunVal: String;
@@ -165,6 +191,11 @@ begin
   if CurStep = ssPostInstall then
   begin
     AppDir := ExpandConstant('{app}');
+    try
+      RepairLegacyBootstrap(AppDir);
+    except
+      Log('Legacy launcher repair skipped: ' + GetExceptionMessage);
+    end;
     ForceDirectories(ExpandConstant('{localappdata}\LimbusLyric'));
     SaveStringToFile(ExpandConstant('{localappdata}\LimbusLyric\last_install_dir.txt'), Utf8Encode(AppDir), False);
 

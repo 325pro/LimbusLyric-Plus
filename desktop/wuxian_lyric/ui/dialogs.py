@@ -53,6 +53,7 @@ from ..platform.base import SystemIntegration
 from ..version import (
     APP_NAME,
     APP_VERSION,
+    EDGE_ADDON_STORE_URL,
     FEEDBACK_API_URL,
     FEEDBACK_PAGE_URL,
     RELEASE_ANNOUNCEMENT,
@@ -749,11 +750,13 @@ class WebCompanionTutorialDialog(QDialog):
         self,
         *,
         palette: ThemePalette | None = None,
+        system: SystemIntegration | None = None,
         on_export_extension: Callable[[], None] | None = None,
         on_export_userscript: Callable[[], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._system = system
         self._palette = _apply_dialog_chrome(self, palette, f"网页听歌伴侣 · {APP_NAME}")
         self.resize(800, 650)
         self.setMinimumSize(600, 460)
@@ -773,10 +776,17 @@ class WebCompanionTutorialDialog(QDialog):
         header.addWidget(badge)
         root.addLayout(header)
 
+        store_btn = QPushButton("🌐 打开 Microsoft Edge 扩展商店一键安装")
+        store_btn.setProperty("primary", True)
+        store_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        store_btn.clicked.connect(lambda: _open_url(EDGE_ADDON_STORE_URL, self._system))
+        root.addWidget(store_btn)
+
         steps = (
             (
                 "第 1 步 · 装伴侣，扩展和油猴脚本二选一",
-                "<b>推荐浏览器扩展。</b>用下方按钮导出，在 Chrome 打开 chrome://extensions，"
+                "<b>Edge 用户</b>点击上方商店按钮，确认添加即可，无需解压或开启开发者模式。<br>"
+                "<b>手动安装</b>可用下方按钮导出，在 Chrome 打开 chrome://extensions，"
                 "或在 Edge 打开 edge://extensions。开启「开发者模式」，点击「加载已解压的扩展程序」，"
                 "选中 <b>WuxianLyric-WebExtension</b> 文件夹并保留它。<br>"
                 "<b>Firefox</b> 用户将导出目录里的 manifest.firefox.json 复制并覆盖为 manifest.json，"

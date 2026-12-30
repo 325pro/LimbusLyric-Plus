@@ -571,6 +571,27 @@ class TestLinuxMpris:
 
         wt = wm_mod.WindowsMediaTracker()
 
+        class MissingMediaType:
+            playback_status = 4
+            title = "Cloud Music"
+
+            @property
+            def playback_type(self):
+                raise ModuleNotFoundError("No module named 'winrt.windows.media'")
+
+        class LazySession(_FakeGsmtcSession):
+            def get_playback_info(self):
+                return MissingMediaType()
+
+            async def try_get_media_properties_async(self):
+                return MissingMediaType()
+
+        lazy = LazySession("cloudmusic.exe", status=4)
+        assert wm_mod._safe_playback_type(lazy.get_playback_info()) == 0
+        asyncio.run(wt._refresh_once(_FakeManager([lazy], current=lazy)))
+        assert wt._latest_snapshot is not None and wt._latest_snapshot.track.title == "Cloud Music"
+        assert asyncio.run(wt._session_passes_full_filter(lazy, "generic_music"))
+
         # P1-03: Stopped (3) and Closed (0) excluded from active candidates!
         s_stopped = _FakeGsmtcSession("cloudmusic.exe", status=3, title="Stopped Track")
         s_closed = _FakeGsmtcSession("spotify.exe", status=0, title="Closed Track")
@@ -2016,6 +2037,36 @@ class TestQtCompatPluginsAndUpdater:
             assert adapted["rose"] != adapted["bg"]
             assert _rel_lum(adapted["rose"]) > _rel_lum(adapted["field"]) + 0.25
             assert _rel_lum(adapted["rose"]) > _rel_lum(adapted["bg"]) + 0.25
+
+    def test_msix_probe_and_store_only_update(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import ctypes
+        from wuxian_lyric.updater import app_updater as module
+
+        api = MagicMock()
+        probe = api.kernel32.GetCurrentPackageFullName
+        monkeypatch.setattr(ctypes, "windll", api, raising=False)
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert not module.is_windows_store_msix()
+        probe.assert_not_called()
+        monkeypatch.setattr(sys, "platform", "win32")
+        probe.side_effect = [15700, OSError("unavailable"), 122]
+        assert not module.is_windows_store_msix()
+        assert not module.is_windows_store_msix()
+        assert module.is_windows_store_msix()
+        probe.side_effect = None
+        probe.return_value = 122
+        launch = MagicMock()
+        monkeypatch.setattr(os, "startfile", launch, raising=False)
+        updater = AppUpdater(updates_dir=tmp_path)
+        candidate = UpdateCandidate("9.0.0", "New", "", "https://aiwuxian.cc/app/setup.exe", "a" * 64, 10, "")
+        monkeypatch.setattr(updater, "_request_verified_get", lambda *a, **kw: pytest.fail("external download"))
+        assert not updater.can_silent_install()
+        with pytest.raises(UpdateError, match="Microsoft Store"):
+            updater.download_update(candidate)
+        assert not updater.apply_update(tmp_path / "setup.exe", launch_after=False)[0]
+        launch.assert_not_called()
+        assert updater.apply_update(tmp_path / "setup.exe")[0]
+        launch.assert_called_once_with("ms-windows-store://pdp/?productid=9NK65FKTB0SJ")
 
     def test_windows_update_channels(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "platform", "win32")

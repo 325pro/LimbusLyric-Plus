@@ -79,6 +79,7 @@ from .ui import (
     should_show_linux_welcome,
 )
 from .updater import AppUpdater, UpdateCandidate, UpdateError
+from .updater.app_updater import is_windows_store_msix, open_store_update
 from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION, is_newer_version
 
 _COVER_CACHE_CAPACITY = 24
@@ -2978,6 +2979,7 @@ class WuxianApplication(QObject):
     def open_web_companion_tutorial(self) -> None:
         dialog = WebCompanionTutorialDialog(
             palette=self._active_palette,
+            system=self.platform.system,
             on_export_extension=self._on_export_web_extension,
             on_export_userscript=self._on_export_web_userscript,
             parent=self.main_window,
@@ -3367,7 +3369,7 @@ class WuxianApplication(QObject):
         candidate = self._latest_update_candidate
         if (self._closed or self._update_install_busy or self._update_check_busy or self._auto_staging_version
                 or not candidate or not candidate.has_verified_download or not self._silent_updates_enabled()
-                or self._staged_artifact(candidate) is not None):
+                or is_windows_store_msix() or self._staged_artifact(candidate) is not None):
             return
         self._auto_staging_version = candidate.version
         self._refresh_update_banner()
@@ -3413,6 +3415,10 @@ class WuxianApplication(QObject):
 
     def download_and_apply_app_update(self) -> None:
         if self._closed or self._update_install_busy or self._applied_update_on_exit or self._update_check_busy:
+            return
+        if is_windows_store_msix():
+            _, message = open_store_update()
+            self.main_window.statusBar().showMessage(message, 8000)
             return
         candidate = self._latest_update_candidate
         if candidate is None:

@@ -139,6 +139,14 @@ def _status_to_int(status: Any) -> int:
             return 0
 
 
+def _safe_playback_type(obj: Any) -> int:
+    """WinRT may lazily import Windows.Media when reading this optional enum."""
+    try:
+        return _status_to_int(getattr(obj, "playback_type", 0))
+    except Exception:
+        return 0
+
+
 class WindowsMediaTracker(MediaTracker):
     """Background asyncio helper polling Windows GSMTC sessions cleanly off the UI thread."""
 
@@ -149,6 +157,7 @@ class WindowsMediaTracker(MediaTracker):
         self._players: list[str] = []
         self._last_active_aumid: str = ""
         self._last_accepted_app_id: str = ""
+        self._next_session_warning = 0.0
         self._selected_player: str = "generic_music"
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -232,6 +241,7 @@ class WindowsMediaTracker(MediaTracker):
         candidates: list[tuple[str, PlaybackSnapshot, bool, bool]] = []
 
         for session in sessions:
+            aumid = ""
             try:
                 aumid = str(getattr(session, "source_app_user_model_id", "") or "")
                 friendly, source_platform, is_browser = map_windows_aumid(aumid)
@@ -248,7 +258,7 @@ class WindowsMediaTracker(MediaTracker):
                 if status_int not in _GSMTC_ACTIVE_STATUSES:
                     continue
                 is_playing = status_int == _GSMTC_STATUS_PLAYING
-                info_pb_type = _status_to_int(getattr(playback_info, "playback_type", 0))
+                info_pb_type = _safe_playback_type(playback_info)
 
                 rate_raw = getattr(playback_info, "playback_rate", None)
                 try:
@@ -264,7 +274,7 @@ class WindowsMediaTracker(MediaTracker):
 
                 # Windows GSMTC MediaPlaybackType: 0=Unknown, 1=Music, 2=Video, 3=Image.
                 # Reject if EITHER media_props or playback_info explicitly reports Video/Image.
-                props_pb_type = _status_to_int(getattr(media_props, "playback_type", 0))
+                props_pb_type = _safe_playback_type(media_props)
                 is_video_playback = (props_pb_type in (2, 3)) or (info_pb_type in (2, 3))
 
                 if not session_matches_player_filter(
@@ -288,7 +298,8 @@ class WindowsMediaTracker(MediaTracker):
                 duration_ms = _timespan_to_ms(getattr(timeline, "end_time", None))
 
                 # Compensate GSMTC frozen timeline timestamp while actively playing.
-                if is_playing and timeline is not None:
+                # A missing timeline is interpolated by PlaybackClockEngine alone.
+                if is_playing and timeline is not None and (pos_ms > 0 or duration_ms > 0):
                     last_updated = getattr(timeline, "last_updated_time", None)
                     if isinstance(last_updated, datetime.datetime) and last_updated.year >= 2000:
                         now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -321,7 +332,11 @@ class WindowsMediaTracker(MediaTracker):
                     source_backend="gsmtc",
                 )
                 candidates.append((aumid, snap, is_browser, aumid == current_aumid))
-            except Exception:
+            except Exception as exc:
+                now = time.monotonic()
+                if now >= self._next_session_warning:
+                    self._next_session_warning = now + 30.0
+                    get_logger().warning("GSMTC session refresh failed (%s): %s", aumid or "unknown", exc)
                 continue
 
         chosen: PlaybackSnapshot | None = None
@@ -375,11 +390,11 @@ class WindowsMediaTracker(MediaTracker):
             status_int = _status_to_int(getattr(pb_info, "playback_status", 0)) if pb_info is not None else 0
             if status_int not in _GSMTC_ACTIVE_STATUSES:
                 return False
-            info_pb_type = _status_to_int(getattr(pb_info, "playback_type", 0)) if pb_info is not None else 0
+            info_pb_type = _safe_playback_type(pb_info)
             media_props = await session.try_get_media_properties_async()
             if media_props is None:
                 return False
-            props_pb_type = _status_to_int(getattr(media_props, "playback_type", 0))
+            props_pb_type = _safe_playback_type(media_props)
             is_video_playback = (props_pb_type in (2, 3)) or (info_pb_type in (2, 3))
             return session_matches_player_filter(
                 selected_player,

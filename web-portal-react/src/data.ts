@@ -5,10 +5,10 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const edgeAddonUrl = 'https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk'
 export const groupNumber = '1092800713'
-export const pcVersion = '3.1.0'
+export const pcVersion = '3.1.1'
 export const pcLegacyArchiveVersion = '2.1.1'
-export const pcBetaVersion = '3.1.0'
-export const linuxVersion = '3.1.0'
+export const pcBetaVersion = '3.1.1'
+export const linuxVersion = '3.1.1'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -42,8 +42,8 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v3.1.0.zip', size: '197.1 MB' },
-  setup: { url: '/app/WuxianLyric_PC_v3.1.0_Setup.exe', size: '32.9 MB' },
+  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v3.1.1.zip', size: '197.0 MB' },
+  setup: { url: '/app/WuxianLyric_PC_v3.1.1_Setup.exe', size: '32.9 MB' },
 }
 
 export const pcLegacyPackages = {
@@ -52,11 +52,11 @@ export const pcLegacyPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.1.0_amd64.deb', size: '39.0 MB' },
-  rpm: { url: '/app/WuxianLyric-3.1.0-1.x86_64.rpm', size: '155.7 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.0.tar.gz', size: '332.0 MB' },
-  universal: { url: '/app/WuxianLyric-v3.1.0-x86_64.AppImage', size: '46.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.1.0-wayland-x86_64.AppImage', size: '182.1 MB' },
+  deb: { url: '/app/WuxianLyric_v3.1.1_amd64.deb', size: '39.0 MB' },
+  rpm: { url: '/app/WuxianLyric-3.1.1-1.x86_64.rpm', size: '155.7 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.1.tar.gz', size: '332.0 MB' },
+  universal: { url: '/app/WuxianLyric-v3.1.1-x86_64.AppImage', size: '46.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.1.1-wayland-x86_64.AppImage', size: '182.1 MB' },
 }
 
 export const pcUpgradeHighlights = [
@@ -68,21 +68,31 @@ export const pcUpgradeHighlights = [
   '🔄 开启自动更新后，主程序在后台下载校验，退出时静默升级。已安装的社区插件可在空闲时自动更新。全局单实例可避免重复启动。',
 ]
 
-export const pcBetaRelease: Release = {
-  version: pcBetaVersion,
+const pcHotfix: Release = {
+  version: pcVersion,
   date: '2026-12-30',
-  title: '重大版本更新 · 全平台网页听歌伴侣双形态上线 + 三大国内词源复活 + 首页三步图文教程',
+  title: '紧急热修 · 向老用户致歉，自动找回配置并恢复播放器检测',
   notes: [
-    '全新「🌐 网页听歌伴侣」（Chrome / Edge / Firefox 浏览器扩展 + 油猴脚本双形态）：独立本地回环桥接 `127.0.0.1:14569`，网易云、QQ 音乐、酷狗、酷我、汽水音乐、咪咕、千千、Spotify Web、YouTube Music、Apple Music、SoundCloud、Bandcamp 等主流网页音乐自动毫秒级同步，支持内网 NAS / 自建音乐库一键接管，B 站 / YouTube / 抖音视频默认防误触待机、按需点亮且支持手书/二创手动指定原曲歌名。',
-    '软件首页「连接与词源」新增显眼网页伴侣实时状态、离线三步图文教程弹窗（自带本地插图与一键复制 `edge://extensions` / `chrome://extensions`）及一键导出扩展/油猴脚本按钮。',
-    '彻底修复三大国内词源失效导致外语歌回落纯英文无翻译的问题：国内词源优先直连绕过海外代理 `405` 风控（海外自动回退代理），QQ 音乐升级 `u.y.qq.com musicu.fcg`，酷狗升级 `songsearch.kugou.com`，网易云/QQ 网页版支持按曲目 ID 免搜索秒取逐字双语歌词。',
-    'Windows 与 Linux 浏览器会话统一清洗站点后缀、噪音标签与域名假歌手，修复 B 站「发现《歌名》」误拆歌手问题；完整保留 v3.0.9 双通道静默更新、AI 乐评悬浮胶囊、巴士乐友广场 v1.5.0 与 209 KB 纯 C 32 位复古版。',
+    '我们为 v3.1.0 的配置漏迁和 Windows 播放器识别故障郑重道歉。旧版原文件未被删除，从 v2.1.1 或 v3.1.0 升级后，首次启动会逐文件补迁可读取的配置。',
+    '补回壁纸与主题四色、艺术提词配色和显示区域、桌面条与灵动岛坐标、单曲与全局偏移、通用开关、SPlayer 桥接和词源顺序。单个文件损坏不再中断其他文件的迁移。',
+    '补齐 winrt.windows.media，恢复网易云、QQ 音乐、酷狗、Spotify 等 Windows 系统媒体会话的检测。网易云时间轴持续为零时，暂停和恢复不再重置进度。',
+    '原位安装时修正旧 SPlayer 整合包启动脚本。Microsoft Store 的 MSIX 版通过商店更新，网页听歌伴侣可从 Edge 官方扩展商店直接安装。',
   ],
 }
 
+export const pcBetaRelease = pcHotfix
+
 export const linuxLog: Release[] = [
   {
-    version: linuxVersion,
+    version: linuxVersion, date: '2026-12-30', title: '桌面端紧急热修 · 升级致歉与配置补迁',
+    notes: [
+      '我们为 v3.1.0 升级时的配置遗漏向老用户致歉。共享内核会逐个读取配置目录中的旧版文件，补迁可用的壁纸、配色、布局和歌词偏移，保留原文件。',
+      '修复播放器持续上报零位置、零时长时暂停再恢复导致进度归零的问题。网页听歌伴侣教程新增 Edge 官方商店直装入口。',
+      '同步更新 DEB、RPM、两种 AppImage 和 SPlayer AI 整合包的下载入口，以及 Arch 打包与一键安装脚本。',
+    ],
+  },
+  {
+    version: '3.1.0',
     date: '2026-12-30',
     title: '重大版本更新 · 全平台网页听歌伴侣双形态上线 + 三大国内词源复活 + 首页三步图文教程',
     notes: [
@@ -207,8 +217,9 @@ export const linuxLog: Release[] = [
 ]
 
 export const pcLog: Release[] = [
+  pcHotfix,
   {
-    version: pcVersion, date: '2026-12-30', title: 'Windows 3.x 正式转正 · 从 v2.1.1 原位升级到 Qt6 正式版',
+    version: '3.1.0', date: '2026-12-30', title: 'Windows 3.x 正式转正 · 从 v2.1.1 原位升级到 Qt6 正式版',
     notes: [
       'Windows 与 Linux 共享 PySide6 / Qt6 内核。v2.1.1 原位无损迁移字体、三态布局与配色、播放器绑定、AI 配置和本地歌词库。主程序更名为 WuxianLyric.exe，快捷方式和开机自启自动迁移，手动固定的任务栏图标请重新固定。',
       ...pcUpgradeHighlights,

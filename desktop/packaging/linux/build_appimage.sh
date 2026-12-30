@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# WuxianLyric (无限歌词) v3.0.0 — Reproducible Linux AppImage Builder
+# WuxianLyric (无限歌词) v3.1.1 — Reproducible Linux AppImage Builder
 # Target baseline: Ubuntu 22.04 LTS (glibc 2.35) for broad cross-distro support.
 #
 # Steps:
@@ -48,7 +48,7 @@ VERSION="${APP_VERSION:-$("${PYTHON_BIN}" -c "
 import pathlib, re
 text = pathlib.Path('${DESKTOP_DIR}/wuxian_lyric/version.py').read_text(encoding='utf-8')
 m = re.search(r'^APP_VERSION\s*=\s*[\"\x27]([^\"\x27]+)[\"\x27]', text, re.M)
-print(m.group(1) if m else '3.0.0')
+print(m.group(1) if m else '3.1.1')
 ")}"
 
 BUILD_ROOT="${BUILD_ROOT:-${DESKTOP_DIR}/build/linux_appimage}"

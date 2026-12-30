@@ -204,6 +204,103 @@ class TestConfigManager:
         assert area.anchor == DisplayAreaAnchor.TOP
         assert area.percent == 20
 
+    def test_v311_repairs_full_v310_snapshot_once(self, tmp_path: Path) -> None:
+        path = tmp_path / "wuxian_v3_settings.json"
+        data = default_settings()
+        data["general"].pop("legacy_v2_full_parity_migrated")
+        for key in data["general"]:
+            if key.startswith("legacy_v2_"):
+                data["general"][key] = True
+        path.write_text(json.dumps(data), encoding="utf-8")
+        wallpaper = tmp_path / "backgrounds" / "panel_background.jpg"
+        wallpaper.parent.mkdir()
+        wallpaper.touch()
+        settings = {
+            "background_enabled": True, "background_path": "missing.jpg",
+            "background_strength": 65, "background_blur": 27,
+            "h87_frontend_theme": "custom",
+            "ext_custom_palette": {"bg": "#123456", "surface": "#234567", "accent": "#abcdef", "text": "#fedcba"},
+            "text_color": "#ff0000", "outline_color": "#112233", "glow_color": "#00ffff",
+            "shadow_color": "#334455", "h95f5_region_left": 12, "h95f5_region_bottom": 75,
+            "h95f5_region_safe": 8, "startup_minimized": True, "close_to_tray": False, "delay": -300,
+            "sync_doctor_corrections": {"old": {"song": "Song", "artist": "Singer", "manual_adjust_ms": 125}},
+        }
+        (tmp_path / "lyric_config.json").write_text(json.dumps({"settings": settings}), encoding="utf-8")
+        ext = {
+            "overlay_mode": {"bar_x": -200, "bar_y": 50, "island_offset_x": -12, "island_offset_y": 28},
+            "screenshot_auto_hide": {"enabled": False}, "show_vocalizations": {"enabled": False},
+            "splayer_direct": {"enabled": False, "host": "localhost", "port": 15000, "bridge_port": 15001},
+        }
+        (tmp_path / "ext_settings.json").write_text(json.dumps(ext), encoding="utf-8")
+        (tmp_path / "mixed_priority.json").write_text('{"priority":["酷狗音乐","QQ音乐"]}', encoding="utf-8")
+        cm = ConfigManager(path)
+        assert cm.get("general", "legacy_v2_full_parity_migrated") is True
+        assert cm.get("theme", "wallpaper_path") == str(wallpaper)
+        assert cm.get("theme", "wallpaper_opacity") == 0.65
+        assert cm.get("theme", "wallpaper_blur") == 27
+        assert cm.get("theme", "preset_id") == "custom"
+        assert cm.get("theme", "custom_colors") == {
+            "bg_primary": "#123456", "bg_surface": "#234567", "accent": "#abcdef", "text_primary": "#fedcba"}
+        art = cm.get("overlays", "teleprompter")
+        assert art["text_color"] == "#ff0000" and art["stroke_color"] == "#112233"
+        assert art["shadow_color"] == "#334455" and art["glow_color"] == "#00ffff"
+        assert art["region_safe_pct"] == 8
+        area = cm.get_display_area()
+        assert area.anchor == DisplayAreaAnchor.CUSTOM and area.left == .12 and area.bottom == .75
+        assert cm.get("overlays", "desktop_bar", "x") == -200
+        assert cm.get("overlays", "desktop_bar", "y") == 50
+        assert cm.get("overlays", "dynamic_island", "x_offset") == -12
+        assert cm.get("overlays", "dynamic_island", "top_margin") == 28
+        assert cm.get("general", "start_minimized") and not cm.get("general", "close_to_tray")
+        assert not cm.get("general", "screenshot_auto_hide") and not cm.get("lyrics", "show_vocalizations")
+        assert cm.get("lyrics", "global_offset_ms") == -300
+        assert cm.get_track_offset_ms(TrackInfo(title="Song", artist="Singer").identity_key) == 125
+        assert cm.get("lyrics", "provider_order") == ["kugou", "qq", "netease", "lrclib"]
+        assert cm.get("splayer", "api_port") == 15000 and cm.get("splayer", "bridge_port") == 15001
+        assert cm.get("splayer", "host") == "localhost" and not cm.get("splayer", "enabled")
+        cm.set("lyrics", "global_offset_ms", 0)
+        again = ConfigManager(path)
+        assert not again.migrate_legacy_v2_full_parity_if_present()
+        assert again.get("lyrics", "global_offset_ms") == 0
+
+    @pytest.mark.parametrize("broken", ["named_fonts", "lyric_config", "ext_settings"])
+    def test_v311_isolates_broken_legacy_files(self, tmp_path: Path, broken: str) -> None:
+        files = {
+            "named_fonts": [{"name": "Custom", "family": "Example"}],
+            "lyric_config": {"settings": {"player": "QQ音乐", "delay": 123, "h12_font_weight": 70}},
+            "ext_settings": {"overlay_mode": {"enabled_modes": ["bar"]}, "mixed_source": {"enabled": False}},
+        }
+        for name, value in files.items():
+            (tmp_path / f"{name}.json").write_text("{" if name == broken else json.dumps(value), encoding="utf-8")
+        cm = ConfigManager(tmp_path / "settings.json")
+        assert cm.get("general", "legacy_v2_migrated")
+        if broken != "named_fonts":
+            assert cm.get("font_library", "presets", "Custom", "font_family") == "Example"
+        if broken != "lyric_config":
+            assert cm.get("lyrics", "global_offset_ms") == 123
+            assert cm.get("overlays", "teleprompter", "font_weight") == 70
+            assert cm.get("general", "selected_player") == "qq"
+        if broken != "ext_settings":
+            assert cm.get("overlays", "desktop_bar", "enabled")
+            assert cm.get("lyrics", "provider_mode") == "single"
+
+    def test_v311_preserves_v3_choices(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        key = TrackInfo(title="Song").identity_key
+        saved = {"theme": {"preset_id": "amber_vinyl", "wallpaper_opacity": 0.8},
+                 "general": {"start_minimized": False}, "overlays": {"desktop_bar": {"x": 12}},
+                 "lyrics": {"global_offset_ms": 280, "track_offsets_ms": {key: -10}}}
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        st = {"startup_minimized": True, "h87_frontend_theme": "rose", "background_strength": 42,
+              "delay": 700, "sync_doctor_corrections": [{"song": "Song", "manual_adjust_ms": 100}]}
+        (tmp_path / "lyric_config.json").write_text(json.dumps({"settings": st}), encoding="utf-8")
+        (tmp_path / "ext_settings.json").write_text('{"overlay_mode":{"bar_x":8,"bar_y":9}}', encoding="utf-8")
+        cm = ConfigManager(path)
+        assert cm.get("theme", "preset_id") == "amber_vinyl" and cm.get("theme", "wallpaper_opacity") == .8
+        assert cm.get("general", "start_minimized") is False
+        assert cm.get("overlays", "desktop_bar", "x") == 12 and cm.get("overlays", "desktop_bar", "y") is None
+        assert cm.get("lyrics", "global_offset_ms") == 280 and cm.get_track_offset_ms(key) == -10
+
     def test_migrate_legacy_v2_if_present_and_idempotency(self, tmp_path: Path) -> None:
         # 1. Clean fresh directory without legacy files -> no-op, does not write settings.json
         fresh_dir = tmp_path / "fresh_install"
@@ -1412,6 +1509,24 @@ class TestLocalLyricsAndClock:
         written_next = writeback_splayer_lyrics(track, "[00:01.00]SPlayer online lyric\n", directory=export_dir)
         assert written_next != written
         assert written.read_text(encoding="utf-8") == "[00:01.00]User edited managed file\n"
+
+    def test_zero_timeline_keeps_progress_across_pause_and_resume(self) -> None:
+        engine = PlaybackClockEngine()
+
+        def sample(stamp: float, playing: bool, title: str = "Song") -> int:
+            snapshot = PlaybackSnapshot(
+                track=TrackInfo(title=title, duration_ms=0), position_ms=0,
+                sampled_monotonic=stamp, is_playing=playing, source_backend="gsmtc",
+            )
+            return engine.update(snapshot, now=stamp)
+
+        assert sample(100, True) == 0
+        assert sample(103, True) == 3000
+        assert sample(105, False) == 5000
+        assert sample(110, False) == 5000
+        assert sample(115, True) == 5000
+        assert sample(117, True) == 7000
+        assert sample(118, True, "Next") == 0
 
     def test_playback_clock_interpolation_seek_min_stay_pause_hide_and_isolation(self) -> None:
         now_box = [100.0]

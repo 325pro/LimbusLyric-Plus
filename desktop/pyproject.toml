@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wuxian-lyric"
-version = "3.1.0"
+version = "3.1.1"
 description = "无限歌词 WuxianLyric — 跨平台（Linux + Windows）三形态全屏艺术字 / 经典桌面歌词 / 灵动岛歌词提词器"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
@@ -26,6 +26,7 @@ windows = [
     "winrt-runtime>=2.0.0; sys_platform == 'win32'",
     "winrt-Windows.Foundation>=2.0.0; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections>=2.0.0; sys_platform == 'win32'",
+    "winrt-Windows.Media>=2.0.0; sys_platform == 'win32'",
     "winrt-Windows.Media.Control>=2.0.0; sys_platform == 'win32'",
     "winrt-Windows.Storage.Streams>=2.0.0; sys_platform == 'win32'",
 ]

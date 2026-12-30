@@ -4,6 +4,22 @@
 
 ---
 
+## [3.1.1] - 2026-12-30
+
+### 向从 v2.x 升级的老用户致歉
+
+Windows v3.1.0 转为正式版时，我们漏迁了部分设置，又在打包时遗漏了系统媒体组件。熟悉的桌面布局像是被重置了，播放器也检测不到。让大家为数据安全担心、反复排查，我们郑重道歉。
+
+**这次升级从未删除旧版原始数据。** 请保留 `%LOCALAPPDATA%\LimbusLyric` 中的 `lyric_config.json`、字体、壁纸、本地歌词、AI 乐评和乐友广场登录态。无论从 v2.1.1 直接升级，还是已经使用 v3.1.0，新版首次启动都会自动补迁可读取的旧配置，无需先卸载。
+
+- **配置补迁**。逐个读取旧配置，兼容两种字体列表格式。单个文件损坏不再让其他文件一起被跳过。补回壁纸、主题与自定义四色、艺术提词配色和显示区域、桌面条与灵动岛坐标、单曲和全局偏移、通用开关、SPlayer 桥接与词源顺序。保留 v3 已有的非默认设置。
+- **Windows 媒体检测**。补齐 `winrt.windows.media`，读取可选播放类型失败时仍保留有效的音乐会话，恢复网易云、QQ 音乐、酷狗和 Spotify 等播放器识别。
+- **播放进度**。网易云等播放器持续上报零位置和零时长时，暂停定格、恢复续计，切歌仍从头开始。
+- **旧整合包**。Windows 原位安装时修正旧 SPlayer 启动脚本中的程序路径，保留原有一键启动入口。
+- **商店支持**。网页听歌伴侣可从 [Microsoft Edge 官方扩展商店](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk) 直接安装。Microsoft Store 的 MSIX 版通过商店更新，不再下载或执行外部 EXE。
+
+如仍有设置缺失，请保留原文件并[提交反馈](https://aiwuxian.cc/app/#/feedback)。[查看完整升级指南](https://aiwuxian.cc/app/#/notice#latest-release)
+
 ## 🐧 Linux 正式版 & 🪟 Windows 正式版（v3.x 跨平台 Qt6 架构）
 
 ### v3.1.0 — 2026-12-30（Windows 3.x 正式转正 · 网页听歌伴侣与三大国内词源修复）

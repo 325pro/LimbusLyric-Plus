@@ -12,8 +12,8 @@
 > *"Built to give everyone a free, better listening experience."*
 
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.1.0%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
-[![Windows](https://img.shields.io/badge/Windows-v3.1.0%20Stable%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Linux](https://img.shields.io/badge/Linux-v3.1.1%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1)
+[![Windows](https://img.shields.io/badge/Windows-v3.1.1%20Stable%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1)
 [![Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-Install-087F8C?style=flat-square)](https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk)
 [![Android](https://img.shields.io/badge/Android-v1.7.2%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
@@ -45,8 +45,8 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 
 | Platform | Latest Release | Download | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Linux** | **v3.1.0** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` and `.rpm` packages without FUSE2, Web Companion, browser title cleanup for MPRIS2, and Retro Mode (`--retro`) |
-| **Windows** | **v3.1.0 Stable** | [Download](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [Upgrade guide](https://aiwuxian.cc/app/#/notice#latest-release) | Standalone installer or SPlayer-Next AI bundle. In-place upgrades preserve v2.1.1 settings and lyrics. [Archives](https://aiwuxian.cc/app/#/beta) include v2.1.1 and the 209 KB Win32 edition. |
+| **Linux** | **v3.1.1** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` and `.rpm` packages without FUSE2, Web Companion, browser title cleanup for MPRIS2, and Retro Mode (`--retro`) |
+| **Windows** | **v3.1.1 Stable** | [Download](https://aiwuxian.cc/app/#/#pc) · [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.1) · [Upgrade guide](https://aiwuxian.cc/app/#/notice#latest-release) | Standalone installer or SPlayer-Next AI bundle. In-place upgrades preserve v2.1.1 settings and lyrics. [Archives](https://aiwuxian.cc/app/#/beta) include v2.1.1 and the 209 KB Win32 edition. |
 | **Android** | **v1.7.2** (Native) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.2) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
 
 ### ⚡ Linux One-Line Installer (SHA-256 Verified)
@@ -63,6 +63,7 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 
 ## Recent releases
 
+- **Windows and Linux v3.1.1 hotfix (2026-12-30)** — We apologize to everyone upgrading from v2.x. We missed settings during migration and left a media dependency out of the Windows package. The upgrade did not delete your original files. Whether you are coming from v2.1.1 or already on v3.1.0, the first launch recovers readable settings file by file, including wallpaper, colors, positions and lyric offsets. This release restores Windows detection for NetEase Cloud Music, QQ Music, Kugou and Spotify, keeps progress across pauses on zero timelines and repairs the old SPlayer launcher. [Recovery guide](https://aiwuxian.cc/app/#/notice#latest-release)
 - **Windows and Linux v3.1.0 Stable** now share the Qt6 core. Windows upgrades from v2.1.1 preserve custom fonts, overlay layouts and colors, player bindings, AI settings and local lyrics. This release adds Web Companion, a three-step illustrated guide and fixes for three Chinese lyric providers. [Windows v2.1.1 archive](https://aiwuxian.cc/app/#/beta)
 - **Android v1.7.2** adds native playlist playback and automatic updates for the installed community plugin.
 
@@ -104,7 +105,7 @@ WuxianLyric v3.x is written in **Python + PySide6 / Qt6** with a dedicated nativ
 
 | Directory | Description |
 | :--- | :--- |
-| `desktop/` | Cross-platform desktop core (Linux v3.1.0 Stable / Windows v3.1.0 Stable): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
+| `desktop/` | Cross-platform desktop core (Linux v3.1.1 Stable / Windows v3.1.1 Stable): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
 | `legacy-win32/` | Pure-C99 native 32-bit `PE32` edition (`WuxianLyric_Legacy_Win32_x86.exe`, 209 KB, ~3.3 MiB private RAM): zero external runtimes, Windows XP SP3 / Windows 7 32-bit / Wine / 512 MB appliance PCs, Win32 GDI bar & full-screen tilted Artistic Teleprompter (`--art`), SPlayer-Next + classic player title sync + local UTF-8/GBK `.lrc`. |
 | `android/` | Native Android app (v1.7.2): Kotlin + Jetpack Compose hardware-accelerated floating overlays, punch-hole Dynamic Island, hybrid lyric sources, in-app log-assisted feedback, and in-place self-updater. |
 | `pc-extension/` | Archived Windows v2.1.1 overlay suite, SPlayer-Next Super Mode bridge, AI bilingual `.ttml` assistant (`limbus-ai-assistant.js`), screenshot auto-hide, and Windows installer scripts. |

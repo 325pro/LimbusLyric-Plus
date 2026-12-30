@@ -9,8 +9,10 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.1.0"
-CORE_ENGINE_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
+CORE_ENGINE_VERSION = "3.1.1"
+EDGE_ADDON_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk"
+MICROSOFT_STORE_PRODUCT_ID = "9NK65FKTB0SJ"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -69,29 +71,34 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 RELEASE_ANNOUNCEMENT = {
     "popup_enabled": True,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} 重大版本更新 · 网页听歌伴侣 + 词源全面修复",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 全平台网页听歌伴侣上线 & 三大国内词源复活",
-    "subtitle": "全新双形态浏览器伴侣（Chrome/Edge/Firefox 扩展 + 油猴脚本）支持主流与自建网页音乐毫秒同步；同步根治代理/旧接口导致的国内词源中文翻译丢失问题。",
+    "badge": f"v{APP_VERSION} · 配置自动找回与升级修复",
+    "title": f"v{APP_VERSION} · 向从 v2.x 升级的老用户诚挚致歉",
+    "subtitle": "升级后看到熟悉的壁纸、配色和位置都变了，难免会担心多年的设置丢了。"
+                "是我们在 v3.1.0 中漏迁了部分配置，让大家受惊了。对不起。",
     "highlights": [
         (
-            "🌐 浏览器扩展与油猴脚本",
-            "支持 Chrome、Edge、Firefox 扩展和油猴脚本。主流音乐网站自动联动，"
-            "自建音乐库可通过扩展接管当前网页。B 站、YouTube 和抖音视频按需开启。",
+            "旧文件仍在，找回设置无需重装",
+            "这次迁移没有删除硬盘上的旧数据。v3.1.1 启动时会从原目录自动补迁可读取的配置。"
+            "即使其中一个文件损坏，其他正常文件也能继续导入。",
         ),
         (
-            "📖 首页直接看教程、查连接、导出伴侣",
-            "首页显示网页连接状态和站点。离线图文教程内可直接导出文件、复制浏览器扩展页地址。"
-            "遇到手书或二创视频，还可以指定原曲歌名和歌手。",
+            "熟悉的外观和同步设置",
+            "本次补迁包括壁纸、主题与自定义配色、艺术字颜色与显示区域、桌面条和灵动岛坐标、"
+            "单曲与全局偏移。若仍有遗漏，请保留旧文件，通过「提交反馈」告诉我们缺少哪一项。",
         ),
         (
-            "🎵 Windows 与 Linux 统一清洗网页标题",
-            "网页伴侣和系统浏览器会话会过滤站点后缀、画质标签和无效歌手信息，"
-            "修复 B 站「发现《歌名》」被误识别为歌手「发现」的问题。",
+            "修复 Windows 网易云、QQ 音乐、酷狗等桌面播放器检测不到的问题",
+            "补齐 winrt.windows.media 依赖，修复读取播放类型失败时 GSMTC 会话被静默丢弃的问题。"
+            "网易云桌面版上报全零时间轴时，暂停会保留当前进度，恢复后继续同步，不再跳回 00:00。",
         ),
         (
-            "🎶 修复三大国内词源失效导致的外语歌中文翻译缺失",
-            "修复网易云走代理时的 405、QQ 音乐旧搜索接口的 500 和酷狗旧域名证书错误。"
-            "国内词源优先直连，连接失败时回退到系统代理。网易云和 QQ 音乐网页支持按曲目 ID 直接取词。",
+            "旧整合包也能从原入口启动",
+            "Windows 原位安装时会修复旧 SPlayer 整合包的启动路径，仍可使用「1-一键初始化并启动.bat」。",
+        ),
+        (
+            "Edge 扩展与 Microsoft Store 更新",
+            "网页听歌伴侣已上架 Microsoft Edge 官方扩展商店，点首页使用教程即可免解压安装。"
+            "Microsoft Store 的 MSIX 版现在通过商店更新，无需另装 EXE。",
         ),
     ],
 }
