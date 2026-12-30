@@ -194,17 +194,17 @@ export function Notice() {
     <>
       <PageTitle title="公告与权限" tag="Notice">查看最新版本更新公告、Linux 零基础安装指南、Android 权限用途和社区消息。</PageTitle>
       <section className="glass card linux release-notice" id="latest-release">
-        <h2><Megaphone />v{linuxVersion} &amp; 乐友广场 v1.5.0 上线 · 无感静默自动更新 + 原生整单连播 + AI 胶囊精修</h2>
-        <span className="release-tag">发布日期 2026-12-29 · Linux v{linuxVersion} 正式版、Windows v{pcBetaVersion} 可选实验版、Android v{androidFallback.version} 正式版与巴士乐友广场 v1.5.0 全端同步上线（Windows v{pcVersion} 正式版继续保留）</span>
+        <h2><Megaphone />v{linuxVersion} 重大版本更新 · 全平台网页听歌伴侣上线 &amp; 三大国内词源全面复活</h2>
+        <span className="release-tag">发布日期 2026-12-30 · Linux v{linuxVersion} 正式版与 Windows v{pcBetaVersion} 可选实验版同步上线（Windows v{pcVersion} 正式版继续保留 · 本次大更新已开启客户端更新公告）</span>
         <div className="advisory">
           <CircleAlert />
-          <p><strong>实验性质架构说明</strong>　v3.x 是一次实验性质的全新 Qt6 跨平台架构尝试：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版供大家尝鲜，Linux 版则作为正式通道持续迭代；已安装社区插件的 PC 与 Android 用户现已支持启动静默热更，未安装继续保持 100% 零后台社区联网。</p>
+          <p><strong>实验性质架构说明</strong>　v3.x 是全新的 Qt6 跨平台架构：Windows 原 v{pcVersion} 正式版继续保留且绝不被覆盖，v{pcBetaVersion} 作为可选实验版持续迭代，Linux 版则作为正式通道全量跟进；已安装社区插件的 PC 与 Android 用户支持无感静默热更，未安装继续保持 100% 零后台社区联网。</p>
         </div>
         <ul className="feature-list">
-          <li><Terminal /><span>⚡ Windows v3.x 更新修复 + 无感静默自动升级：双通道自动检测最新 v3.x，主页新增非阻塞更新横幅，默认支持后台下载、双重 SHA-256 校验与退出时静默原位升级（同步静默热更已安装的乐友广场插件）；常规修 Bug 与小更新不再弹出更新公告打扰。</span></li>
-          <li><Sparkles /><span>✦ AI 乐评悬浮胶囊圆润重绘 + Win11 右键纯黑菜单修复：全圆角抗锯齿玻璃胶囊与柔和双层阴影，彻底修复 Windows 11 右键弹出纯黑色块的问题。</span></li>
-          <li><MessageSquare /><span>🎵 巴士乐友广场 v1.5.0 重做 + Android v{androidFallback.version} 同步发布：彻底移除 30 秒试听条，上线周/月热榜自动归档与历史期次切换；PC 端修复 SPlayer-Next 双鉴权后台整单入队，QQ 音乐双端多首协议一步开播，网易云双端直达服务端自动归档云歌单！</span></li>
-          <li><ShieldCheck /><span>🔐 完整保留 v3.0.8 游戏严格置顶守卫、艺术提词最长显示、AI 乐评与双语工作台、后台真显卡测速自优化与 209 KB 纯 C 32 位强兼艺术提词版。</span></li>
+          <li><Sparkles /><span>🌐 全新「网页听歌伴侣」（Chrome / Edge / Firefox 浏览器扩展 + 油猴脚本双形态）：独立本地桥接 <code>127.0.0.1:14569</code>，网易云、QQ 音乐、酷狗、酷我、汽水音乐、咪咕、千千、Spotify Web、YouTube Music、Apple Music、SoundCloud、Bandcamp 等主流网页音乐自动毫秒级同步，支持内网 NAS / 自建音乐站一键接管，B 站 / YouTube / 抖音视频默认待机防误触并支持按需开启与手书/二创指定歌名。</span></li>
+          <li><BookOpen /><span>📖 首页显眼伴侣入口 + 离线三步图文教程：打开软件首页「连接与词源」即可查看网页实时状态、阅读内置三步图文教程并一键导出浏览器扩展或油猴脚本。</span></li>
+          <li><Terminal /><span>🎶 彻底修复三大国内词源失效导致外语歌丢失中文翻译的重大问题：国内词源优先直连绕过海外代理 405 风控（海外自动兜底代理），QQ 音乐升级 <code>musicu.fcg</code>，酷狗升级 <code>song_search_v2</code>，网易云与 QQ 网页版支持按曲目 ID 免搜索秒取逐字双语歌词。</span></li>
+          <li><ShieldCheck /><span>🔐 统一清洗 Windows / Linux 浏览器会话标题与域名假歌手（修复 B 站「发现《歌名》」误拆歌手问题）；完整保留双通道无感静默更新、AI 乐评悬浮胶囊、巴士乐友广场 v1.5.0 与 209 KB 纯 C 32 位复古版。</span></li>
         </ul>
         <div className="actions">
           <a href="#/#linux" className="btn solid">前往 Linux 下载<ArrowRight /></a>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>无限歌词 · 网页听歌伴侣</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; width:338px; padding:18px; color:#f9eef5; color-scheme:dark;
+      background:radial-gradient(ellipse at 5% 0,#482738,transparent 72%),#18121d;
+      font:13px/1.6 system-ui,"Microsoft YaHei",sans-serif }
+    header,.row,form { display:flex; align-items:center; gap:10px }
+    header img { width:38px; height:38px }
+    h1,p { margin:0 }
+    h1 { font-size:16px; letter-spacing:.06em }
+    small,label { color:#cdbbc9; font-size:12px }
+    #status { margin-left:auto; border:1px solid #ffc58042; padding:3px 9px; border-radius:16px;
+      font-size:12px; color:#ffd399; background:#ffc5800d }
+    #status.online { color:#aff0cf; border-color:#aff0cf4a; background:#aff0cf0d }
+    section { background:#ffffff07; border:1px solid #ffe5f21c; border-radius:16px; margin:16px 0; padding:14px }
+    #song { margin:5px 0 1px; font-size:16px; overflow-wrap:anywhere }
+    #source,#artist { color:#e2c5d7; overflow-wrap:anywhere }
+    .row { margin-top:13px; padding-top:12px; border-top:1px solid #ffe5f21c; justify-content:space-between }
+    button,input { font:inherit; border:1px solid #ffe5f22b; border-radius:9px; padding:6px 11px }
+    button { cursor:pointer; background:#ffd69b; color:#3c2330; font-weight:600 }
+    button[aria-pressed="true"] { color:#aff0cf; background:#8ee6bc14; border-color:#8ee6bc47 }
+    button:hover { filter:brightness(1.08) }
+    button:disabled { opacity:.5; cursor:default }
+    input { width:100px; margin-left:auto; background:#100b14; font-variant-numeric:tabular-nums }
+    :focus-visible { outline:2px solid #ffdb95; outline-offset:2px }
+    #toggle { flex:none }
+    #site { overflow-wrap:anywhere }
+    #hint { display:block; margin-top:10px }
+    #override { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-bottom:15px }
+    #override label { grid-column:1/-1; color:#ffda98 }
+    #override input { min-width:0; width:100% }
+    #reset { background:transparent; color:#ffe4ce }
+    #lock { margin-top:10px; padding:9px 12px; border:1px solid #ffbf7166; border-radius:10px;
+      background:#ffb75818; color:#ffd28d; font-weight:600 }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/icon128.png" alt="">
+    <div><h1>无限歌词</h1><small>网页听歌伴侣</small></div>
+    <span id="status" role="status">连接中</span>
+  </header>
+  <section>
+    <small id="source">桌面端当前曲目</small>
+    <h2 id="song">等一首歌</h2>
+    <p id="artist"></p>
+    <div class="row">
+      <span id="site">当前标签页</span>
+      <button type="button" id="toggle" aria-pressed="false" disabled>检测中</button>
+    </div>
+  </section>
+  <form id="override">
+    <label for="title">当前页改搜歌名（手书/二创专用）</label>
+    <input id="title" placeholder="歌名" maxlength="512" autocomplete="off" required>
+    <button id="apply" type="submit" disabled>应用</button>
+    <input id="singer" placeholder="歌手（可选）" aria-label="歌手（可选）" maxlength="256" autocomplete="off">
+    <button id="reset" type="button" disabled>恢复自动</button>
+  </form>
+  <form id="settings">
+    <label for="port">本地桥接端口</label>
+    <input id="port" type="number" min="1024" max="65535" value="14569" required>
+    <button type="submit">保存</button>
+  </form>
+  <p id="lock" role="alert" hidden>桌面端当前锁定了其他播放器，请在无限歌词首页切到「通用媒体会话」或「网页听歌伴侣」。</p>
+  <small id="hint" role="status">请与桌面端「网页听歌伴侣」端口保持一致。</small>
+  <script src="popup.js"></script>
+</body>
+</html>

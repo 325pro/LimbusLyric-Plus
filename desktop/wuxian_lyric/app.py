@@ -28,7 +28,10 @@ from .core import (
     LyricProviderEngine,
     PlaybackClockEngine,
     SPlayerBridge,
+    WebCompanionBridge,
     export_splayer_plugins,
+    export_web_extension,
+    export_web_userscript,
     fetch_fallback_cover_url,
     find_local_lyrics,
     load_local_lyrics,
@@ -67,6 +70,7 @@ from .ui import (
     LyricEditorDialog,
     MainWindow,
     ReleaseAnnouncementDialog,
+    WebCompanionTutorialDialog,
     build_octagram_pixmap,
     list_theme_presets,
     load_registered_custom_fonts,
@@ -525,6 +529,10 @@ class WuxianApplication(QObject):
             pause_hide_seconds=float(self.config.get("general", "pause_hide_seconds", default=45)),
         )
         self.splayer_bridge: SPlayerBridge = self._create_splayer_bridge()
+        self._web_lifecycle_lock = threading.Lock()
+        self._web_bridge_config = self._web_bridge_settings()
+        self.web_bridge = self._create_web_bridge()
+        self._web_bridge_status_cache = self.web_bridge.status()
         self._sync_media_player_filter()
 
         # Overlay manager
@@ -666,6 +674,7 @@ class WuxianApplication(QObject):
             )
         else:
             self._start_splayer_bridge_if_enabled()
+            self._sync_web_bridge_config(starting=True)
 
         # Start media arbitration thread
         self._stop_event.clear()
@@ -733,6 +742,13 @@ class WuxianApplication(QObject):
         if self._media_thread is not None and self._media_thread.is_alive():
             self._media_thread.join(timeout=1.5)
         self._media_thread = None
+
+        try:
+            with self._web_lifecycle_lock:
+                self.web_bridge.shutdown(blocking=True, join_timeout=1.5)
+                self._web_bridge_status_cache = self.web_bridge.status()
+        except Exception as exc:
+            self.logger.warning("Web companion shutdown failed: %s", exc)
 
         try:
             if hasattr(self.splayer_bridge, "shutdown"):
@@ -877,6 +893,10 @@ class WuxianApplication(QObject):
 
         mw.splayer_reconnect_requested.connect(self._trigger_splayer_reconnect)
         mw.splayer_export_plugins_requested.connect(self._on_export_splayer_plugins)
+        mw.web_bridge_export_userscript_requested.connect(self._on_export_web_userscript)
+        mw.web_bridge_export_extension_requested.connect(self._on_export_web_extension)
+        mw.web_bridge_cfg_changed.connect(self._sync_web_bridge_config)
+        mw.web_bridge_tutorial_requested.connect(self.open_web_companion_tutorial)
         mw.splayer_sync_plugins_requested.connect(self._on_sync_splayer_plugins)
 
         mw.app_update_check_requested.connect(lambda: self.check_app_updates(silent_if_latest=False))
@@ -920,6 +940,42 @@ class WuxianApplication(QObject):
             add_entry_button=lambda _cb: self._ui_queue.put(("community_status", {})),
             remove_entry_button=lambda: self._ui_queue.put(("community_status", {})),
         )
+
+    def _web_bridge_settings(self) -> tuple[bool, int]:
+        return (
+            bool(self.config.get("web_bridge", "enabled", default=True)),
+            int(self.config.get("web_bridge", "port", default=14569)),
+        )
+
+    def _create_web_bridge(self) -> WebCompanionBridge:
+        bridge = WebCompanionBridge(port=self._web_bridge_config[1])
+        selected, _ = self._live_player_mode_pair()
+        bridge.set_lock_state(selected not in ("web_bridge", "generic_music", "generic_all"), selected)
+        return bridge
+
+    def _sync_web_bridge_config(self, *, starting: bool = False) -> None:
+        # Also pick up programmatic config changes when no settings UI is open.
+        if not starting and self._web_bridge_settings() == self._web_bridge_config:
+            return
+        with self._web_lifecycle_lock:
+            if self._closed or self.demo_mode:
+                return
+            settings = self._web_bridge_settings()
+            if settings != self._web_bridge_config:
+                self.web_bridge.shutdown()
+                with self._state_lock:
+                    self._web_bridge_config = settings
+                    self.web_bridge = self._create_web_bridge()
+                    self._web_bridge_status_cache = self.web_bridge.status()
+            elif not starting:
+                return
+            if settings[0]:
+                try:
+                    self.web_bridge.start()
+                except OSError as exc:
+                    self.logger.warning("Web companion port %s unavailable: %s", settings[1], exc)
+                with self._state_lock:
+                    self._web_bridge_status_cache = self.web_bridge.status()
 
     def _create_splayer_bridge(self) -> SPlayerBridge:
         auto_save_lyric = bool(
@@ -988,6 +1044,10 @@ class WuxianApplication(QObject):
         strict_splayer = sel_low == "splayer"
         strict_specific_sys = sel_low in ("netease", "qq", "kugou", "spotify") or sel_low.startswith("custom:")
         with self._state_lock:
+            if sel_low == "web_bridge":
+                if self._current_snapshot is not None and self._current_snapshot.source_backend == "web_bridge":
+                    return self._current_snapshot.track.player_name
+                return self._web_bridge_status_cache.get("player_name", "")
             if self._current_snapshot is not None and self._current_snapshot.track.player_name:
                 return self._current_snapshot.track.player_name
             if strict_splayer:
@@ -1039,6 +1099,7 @@ class WuxianApplication(QObject):
                 if self.demo_mode:
                     self._poll_demo_tick(now)
                 else:
+                    self._sync_web_bridge_config()
                     self._poll_live_media(now, poll_players=(now - last_players_poll >= _PLAYER_LIST_REFRESH_SEC))
                     if now - last_players_poll >= _PLAYER_LIST_REFRESH_SEC:
                         last_players_poll = now
@@ -1092,6 +1153,7 @@ class WuxianApplication(QObject):
         need_resume_lyric = False
         need_resume_cover = False
         with self._state_lock:
+            self.web_bridge.set_lock_state(sel not in ("web_bridge", "generic_music", "generic_all"), sel)
             if sel != self._last_applied_player_filter or mp != self._last_applied_mode_pref:
                 filter_changed = sel != self._last_applied_player_filter
                 self._last_applied_player_filter = sel
@@ -1152,6 +1214,10 @@ class WuxianApplication(QObject):
         )
         sel = str(norm["selected_player"]).lower()
         mp = str(norm["mode_preference"])
+        if snap.source_backend == "web_bridge":
+            return sel == "web_bridge" or (sel in ("generic_music", "generic_all") and mp != "super")
+        if sel == "web_bridge":
+            return False
         is_splayer = bool(snap.super_mode or snap.source_backend == "splayer")
         if sel == "splayer":
             return is_splayer
@@ -1211,7 +1277,14 @@ class WuxianApplication(QObject):
     def _poll_live_media(self, now: float, *, poll_players: bool) -> None:
         selected_player, mode_pref, sel_gen = self._sync_player_selection_state()
         sel_low = selected_player.lower()
-        splayer_enabled = bool(self.config.get("splayer", "enabled", default=True))
+        strict_web = sel_low == "web_bridge"
+        splayer_enabled = not strict_web and bool(self.config.get("splayer", "enabled", default=True))
+        web_bridge = self.web_bridge
+        allow_web = bool(self.config.get("web_bridge", "enabled", default=True)) and (
+            strict_web or (sel_low in ("generic_music", "generic_all") and mode_pref != "super")
+        )
+        web_snap = web_bridge.poll_snapshot() if allow_web else None
+        web_status = web_bridge.status()
 
         strict_splayer = sel_low == "splayer"
         strict_specific_sys = sel_low in ("netease", "qq", "kugou", "spotify") or sel_low.startswith("custom:")
@@ -1249,7 +1322,7 @@ class WuxianApplication(QObject):
         skip_sys_for_splayer_switch = bool(splayer_eligible and splayer_track_switching)
 
         sys_snap: PlaybackSnapshot | None = None
-        if not strict_splayer and not skip_sys_for_splayer_switch:
+        if not strict_web and not strict_splayer and not skip_sys_for_splayer_switch:
             if strict_specific_sys or mode_pref == "normal" or (
                 mode_pref != "super" and (splayer_snap is None or not splayer_snap.is_playing)
             ):
@@ -1277,11 +1350,15 @@ class WuxianApplication(QObject):
 
         if poll_players:
             players: list[str] = []
-            if not strict_splayer:
+            if not strict_splayer and not strict_web:
                 try:
                     players = list(self.platform.media_tracker.list_players() or [])
                 except Exception:
                     players = []
+            if allow_web:
+                for name in web_bridge.list_players():
+                    if name not in players:
+                        players.append(name)
             if (
                 (strict_splayer or (not strict_specific_sys and mode_pref != "normal"))
                 and splayer_status.get("connected")
@@ -1291,20 +1368,16 @@ class WuxianApplication(QObject):
             with self._state_lock:
                 if sel_gen != self._player_selection_gen or self._live_player_mode_pair() != (selected_player, mode_pref):
                     return
+                if web_bridge is not self.web_bridge:
+                    return
                 self._active_players = players
 
-        # Strict player arbitration
-        chosen: PlaybackSnapshot | None = None
-        if strict_splayer:
-            chosen = splayer_snap
-        elif strict_specific_sys or mode_pref == "normal":
-            chosen = sys_snap
-        elif splayer_snap is not None and (
-            mode_pref == "super" or splayer_snap.is_playing or sys_snap is None or not sys_snap.is_playing
-        ):
-            chosen = splayer_snap
-        else:
-            chosen = sys_snap
+        # Only eligible sources were polled. max keeps the first match on ties:
+        # playing before paused, then SPlayer > web companion > system media.
+        chosen = max(
+            (snap for snap in (splayer_snap, web_snap, sys_snap) if snap and snap.track.is_valid),
+            key=lambda snap: snap.is_playing, default=None,
+        )
 
         has_valid_chosen = chosen is not None and chosen.track.is_valid
         if not has_valid_chosen:
@@ -1313,6 +1386,9 @@ class WuxianApplication(QObject):
                 # P1-04: Discard stale in-flight poll results if player/mode selection changed mid-poll!
                 if sel_gen != self._player_selection_gen or self._live_player_mode_pair() != (selected_player, mode_pref):
                     return
+                if web_bridge is not self.web_bridge:
+                    return
+                self._web_bridge_status_cache = web_status
                 self._splayer_status_cache = splayer_status
                 if splayer_track_switching and (strict_splayer or splayer_eligible):
                     # P2-01: Freeze old track during SPlayer track-switch gap without advancing
@@ -1323,8 +1399,11 @@ class WuxianApplication(QObject):
                 if self._current_snapshot is not None or self._current_track_key:
                     mismatched_active = (
                         self._current_snapshot is not None
-                        and not self._snapshot_matches_selected_player(
-                            self._current_snapshot, selected_player, mode_preference=mode_pref
+                        and (
+                            self._current_snapshot.source_backend == "web_bridge"
+                            or not self._snapshot_matches_selected_player(
+                                self._current_snapshot, selected_player, mode_preference=mode_pref
+                            )
                         )
                     )
                     if mismatched_active:
@@ -1375,6 +1454,9 @@ class WuxianApplication(QObject):
             # P1-04: Discard stale in-flight poll results if player/mode selection changed mid-poll!
             if sel_gen != self._player_selection_gen or self._live_player_mode_pair() != (selected_player, mode_pref):
                 return
+            if web_bridge is not self.web_bridge:
+                return
+            self._web_bridge_status_cache = web_status
             was_empty = self._current_snapshot is None or not self._current_track_key
             self._splayer_status_cache = splayer_status
             self._splayer_switch_freezing = False
@@ -1839,6 +1921,9 @@ class WuxianApplication(QObject):
             self._last_splayer_ui_mono = now
             sp_enabled = bool(self.config.get("splayer", "enabled", default=True))
             self.main_window.update_splayer_status(splayer_status, enabled=sp_enabled)
+            with self._state_lock:
+                web_status = dict(self._web_bridge_status_cache)
+            self.main_window.update_web_bridge_status(web_status)
 
     def _get_config_snapshot(self) -> dict[str, Any]:
         """P2-06: revision-cached config snapshot avoiding 60fps deep-copy overhead."""
@@ -2725,6 +2810,9 @@ class WuxianApplication(QObject):
             try:
                 sel, mode_pref = self._live_player_mode_pair()
                 sel_low = sel.lower()
+                if sel_low == "web_bridge" or (snap is not None and snap.source_backend == "web_bridge"):
+                    self.web_bridge.send_command(command)
+                    return
                 allow_splayer = sel_low == "splayer" or (
                     sel_low in ("generic_music", "generic_all") and mode_pref != "normal"
                 )
@@ -2887,6 +2975,15 @@ class WuxianApplication(QObject):
         )
         dlg.exec()
 
+    def open_web_companion_tutorial(self) -> None:
+        dialog = WebCompanionTutorialDialog(
+            palette=self._active_palette,
+            on_export_extension=self._on_export_web_extension,
+            on_export_userscript=self._on_export_web_userscript,
+            parent=self.main_window,
+        )
+        dialog.exec()
+
     def open_tutorial_dialog(self) -> None:
         dlg = BeginnerTutorialDialog(
             system=self.platform.system,
@@ -2969,6 +3066,52 @@ class WuxianApplication(QObject):
     # ------------------------------------------------------------------
     # SPlayer Plugin Export / Sync
     # ------------------------------------------------------------------
+
+    def _on_export_web_userscript(self) -> None:
+        parent = QApplication.activeModalWidget() or self.main_window
+        filename, _ = QFileDialog.getSaveFileName(
+            parent, "导出网页听歌伴侣油猴脚本",
+            str(Path.home() / "wuxian-web-bridge.user.js"), "油猴脚本 (*.user.js)",
+        )
+        if not filename:
+            return
+        try:
+            target = Path(filename)
+            if not filename.lower().endswith(".user.js"):
+                target = target.with_name(target.name.removesuffix(".js") + ".user.js")
+                if target.exists() and QMessageBox.question(
+                    parent, "覆盖脚本", f"文件已存在，是否覆盖？\n{target}",
+                ) != QMessageBox.StandardButton.Yes:
+                    return
+            path = export_web_userscript(target)
+            QMessageBox.information(
+                parent, "导出成功",
+                f"已导出到 {path}\n\n请使用 Tampermonkey、Violentmonkey 或 ScriptCat 导入脚本，然后刷新音乐页。",
+            )
+        except Exception as exc:
+            QMessageBox.warning(parent, "导出失败", f"无法导出油猴脚本：{exc}")
+
+    def _on_export_web_extension(self) -> None:
+        parent = QApplication.activeModalWidget() or self.main_window
+        directory = QFileDialog.getExistingDirectory(parent, "选择浏览器扩展导出目录", str(Path.home()))
+        if not directory:
+            return
+        try:
+            target = Path(directory)
+            if target.name != "WuxianLyric-WebExtension":
+                target /= "WuxianLyric-WebExtension"
+            if target.is_dir() and any(target.iterdir()) and QMessageBox.question(
+                parent, "更新扩展目录", f"目录已存在，是否覆盖同名扩展文件？\n{target}",
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            path = export_web_extension(target)
+            QMessageBox.information(
+                parent, "导出成功",
+                f"已导出到 {path}\n\n打开 chrome://extensions 或 edge://extensions，开启「开发者模式」，"
+                "点击「加载已解压的扩展程序」，选择 WuxianLyric-WebExtension 文件夹。加载后请保留该目录并刷新音乐页。",
+            )
+        except Exception as exc:
+            QMessageBox.warning(parent, "导出失败", f"无法导出浏览器扩展：{exc}")
 
     def _on_export_splayer_plugins(self) -> None:
         dest = QFileDialog.getExistingDirectory(

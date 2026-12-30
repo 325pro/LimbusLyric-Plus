@@ -2085,10 +2085,11 @@ class TestQtCompatPluginsAndUpdater:
 
     def test_announcement_requires_explicit_opt_in(self) -> None:
         from wuxian_lyric.ui.dialogs import should_show_announcement
+        from wuxian_lyric.version import RELEASE_ANNOUNCEMENT
 
         config = MagicMock()
         config.get.side_effect = lambda *args, default=None: default
-        assert not should_show_announcement(config)
+        assert should_show_announcement(config) is bool(RELEASE_ANNOUNCEMENT.get("popup_enabled"))
         assert not should_show_announcement(config, announcement={})
         assert not should_show_announcement(config, announcement={"popup_enabled": False})
         assert should_show_announcement(config, announcement={"popup_enabled": True})

@@ -1,0 +1,67 @@
+{
+  "manifest_version": 3,
+  "name": "无限歌词网页听歌伴侣",
+  "version": "1.0.0",
+  "description": "将网页音乐与本机无限歌词同步。B 站、YouTube 和抖音视频按需联动，其他音乐网页可在弹窗中手动接管。",
+  "permissions": [
+    "storage",
+    "tabs",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://music.163.com/*",
+        "*://y.qq.com/*",
+        "*://kugou.com/*",
+        "*://www.kugou.com/*",
+        "*://kuwo.cn/*",
+        "*://www.kuwo.cn/*",
+        "*://open.spotify.com/*",
+        "*://music.youtube.com/*",
+        "*://music.apple.com/*",
+        "*://soundcloud.com/*",
+        "*://www.soundcloud.com/*",
+        "*://bilibili.com/*",
+        "*://www.bilibili.com/*",
+        "*://youtube.com/*",
+        "*://www.youtube.com/*",
+        "*://music.douyin.com/*",
+        "*://qishui.douyin.com/*",
+        "*://music.migu.cn/*",
+        "*://music.91q.com/*",
+        "*://*.bandcamp.com/*",
+        "*://deezer.com/*",
+        "*://www.deezer.com/*",
+        "*://listen.tidal.com/*",
+        "*://douyin.com/*",
+        "*://www.douyin.com/*"
+      ],
+      "all_frames": false,
+      "run_at": "document_start",
+      "js": [
+        "content.js"
+      ]
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["page_probe.js"], "matches": ["<all_urls>"] }
+  ],
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icons/icon128.png"
+    }
+  }
+}

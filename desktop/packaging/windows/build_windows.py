@@ -25,6 +25,17 @@ REQUIRED_SPLAYER_PLUGINS: tuple[str, ...] = (
     "limbus-lyric-bridge.js",
     "limbus-ai-assistant.js",
 )
+REQUIRED_WEB_COMPANION: tuple[str, ...] = (
+    "wuxian-web-bridge.user.js",
+    "browser-extension/manifest.json",
+    "browser-extension/content.js",
+    "browser-extension/page_probe.js",
+    "browser-extension/background.js",
+    "browser-extension/popup.html",
+    "browser-extension/popup.js",
+    "browser-extension/icons/icon128.png",
+    "README.txt",
+)
 REQUIRED_ARTWORK_ASSETS: tuple[str, ...] = (
     "default_cover.jpg",
     "app_logo_256.png",
@@ -37,6 +48,19 @@ def read_app_version() -> str:
     text = VERSION_FILE.read_text(encoding="utf-8")
     match = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
     return match.group(1) if match else "3.0.0"
+
+
+def _missing_web_companion(root: Path) -> list[str]:
+    return [name for name in REQUIRED_WEB_COMPANION
+            if not (root / name).is_file() or not (root / name).stat().st_size]
+
+
+def resolve_web_companion_dir() -> Path:
+    root = DESKTOP_DIR / "web_companion"
+    missing = _missing_web_companion(root)
+    if missing:
+        raise FileNotFoundError(f"Missing required files in {root}: {', '.join(missing)}")
+    return root
 
 
 def resolve_splayer_plugins() -> list[Path]:
@@ -155,6 +179,25 @@ def zip_directory(source_dir: Path, zip_path: Path) -> None:
             if file_path.is_file():
                 rel = file_path.relative_to(source_dir.parent).as_posix()
                 zf.write(file_path, arcname=rel)
+
+
+def verify_onedir_web_companion(bundle_dir: Path) -> None:
+    for root in (bundle_dir / "_internal" / "web_companion", bundle_dir / "web_companion"):
+        missing = _missing_web_companion(root)
+        if not missing:
+            return
+        if root.is_dir():
+            raise RuntimeError(f"Incomplete web_companion in {root}: {', '.join(missing)}")
+    raise RuntimeError(f"Frozen bundle is missing web_companion in {bundle_dir}")
+
+
+def verify_zip_web_companion(zip_path: Path) -> None:
+    with zipfile.ZipFile(zip_path) as archive:
+        names = {entry.filename for entry in archive.infolist() if entry.file_size > 0}
+    missing = [name for name in REQUIRED_WEB_COMPANION
+               if not any(f"/{path}".endswith(f"/web_companion/{name}") for path in names)]
+    if missing:
+        raise RuntimeError(f"Portable ZIP {zip_path.name} is missing web_companion files: {', '.join(missing)}")
 
 
 def verify_onedir_splayer_plugins(bundle_dir: Path) -> None:
@@ -338,6 +381,7 @@ def build_windows(
 
     # 1. P1-11 + Artwork: Assert SPlayer JS plugins & original artwork assets exist BEFORE freezing.
     splayer_plugins = resolve_splayer_plugins()
+    web_companion_dir = resolve_web_companion_dir()
     print("==> Verified SPlayer JS sources:")
     for js_file in splayer_plugins:
         print(f"    - {js_file}")
@@ -446,6 +490,7 @@ def build_windows(
     # Bundle SPlayer JS bridge & AI assistant into splayer_plugin/ inside frozen bundle.
     for js_file in splayer_plugins:
         cmd.extend(["--add-data", f"{js_file}{sep}splayer_plugin"])
+    cmd.extend(["--add-data", f"{web_companion_dir}{sep}web_companion"])
 
     # Bundle original Octagram artwork (default_cover.jpg, app_logo_256.png, xiaofen.ico)
     # into wuxian_lyric/assets/ so get_asset_path() resolves them identically in frozen builds.
@@ -477,6 +522,7 @@ def build_windows(
 
     # Post-freeze verification for onedir bundle
     verify_onedir_splayer_plugins(artifact)
+    verify_onedir_web_companion(artifact)
     verify_onedir_artwork_assets(artifact)
 
     zip_out: Path | None = None
@@ -488,6 +534,7 @@ def build_windows(
             zip_out.unlink()
         zip_directory(artifact, zip_out)
         verify_zip_splayer_plugins(zip_out)
+        verify_zip_web_companion(zip_out)
         sha_file, _ = write_sha256_file(zip_out)
         print(f"==> Portable zip: {zip_out}")
         print(f"==> SHA256      : {sha_file.read_text(encoding='utf-8').strip()}")

@@ -14,6 +14,7 @@ import time
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from ..core.web_bridge import clean_web_track_metadata
 from ..logging_util import get_logger
 from ..models import PlaybackSnapshot, TrackInfo
 from .base import (
@@ -234,7 +235,8 @@ def parse_mpris_metadata(
     album = str(meta.get("xesam:album") or "").strip()
     duration_ms = _us_to_ms(meta.get("mpris:length"))
     cover_url, cover_local_path = _parse_art_url(meta.get("mpris:artUrl"))
-    local_audio_path = _parse_local_audio_path(meta.get("xesam:url"))
+    raw_url = str(meta.get("xesam:url") or "").strip()
+    local_audio_path = _parse_local_audio_path(raw_url)
     track_id = _parse_track_id(meta.get("mpris:trackid"))
 
     status_raw = str(unwrapped_top.get("PlaybackStatus") or "").strip()
@@ -249,7 +251,9 @@ def parse_mpris_metadata(
     except (TypeError, ValueError):
         playback_rate = 1.0
 
-    friendly_name, source_platform, _ = map_mpris_player(bus_name, identity=identity)
+    friendly_name, source_platform, is_browser = map_mpris_player(bus_name, identity=identity)
+    if is_browser:
+        title, artist, album = clean_web_track_metadata(title, artist, album, page_url=raw_url)
     track = TrackInfo(
         title=title,
         artist=artist,

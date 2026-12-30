@@ -103,7 +103,7 @@ def default_settings() -> dict[str, Any]:
             "retro_mode": False,
             "max_render_fps": 0,
             "mode_preference": "auto",  # auto / normal / super
-            "selected_player": "generic_music",  # splayer / netease / qq / kugou / spotify / generic_music / generic_all / custom:<pattern>
+            "selected_player": "generic_music",  # splayer / web_bridge / netease / qq / kugou / spotify / generic_music / generic_all / custom:<pattern>
             "pause_hide_enabled": True,
             "pause_hide_seconds": 45,  # 0..300 (0 = instant hide)
             "screenshot_auto_hide": True,
@@ -294,6 +294,7 @@ def default_settings() -> dict[str, Any]:
             "intro_display_mode": "full",  # full / title_artist / title_credits / title / body
             "instrumental_card_hold_sec": 8,  # 3..60
         },
+        "web_bridge": {"enabled": True, "port": 14569},
         "splayer": {
             "enabled": True,
             "host": "127.0.0.1",
@@ -358,7 +359,7 @@ def _normalize_selected_player_value(value: Any) -> str:
     if not raw:
         return "generic_music"
     low = raw.lower()
-    if low in ("splayer", "netease", "qq", "kugou", "spotify", "generic_music", "generic_all"):
+    if low in ("splayer", "web_bridge", "netease", "qq", "kugou", "spotify", "generic_music", "generic_all"):
         return low
     if low.startswith("custom:"):
         pattern = raw[7:].strip()
@@ -402,7 +403,7 @@ def normalize_player_and_mode_settings(
         mode_pref = "auto"
 
     is_specific_non_splayer = (
-        sel in ("netease", "qq", "kugou", "spotify") or sel.startswith("custom:")
+        sel in ("web_bridge", "netease", "qq", "kugou", "spotify") or sel.startswith("custom:")
     )
     is_generic = sel in ("generic_music", "generic_all")
 
@@ -1458,6 +1459,11 @@ class ConfigManager:
     def _sanitize_in_place(self, *, player_mode_changed_key: str = "") -> None:
         gen = self._data["general"]
         normalize_player_and_mode_settings(self._data, changed_key=player_mode_changed_key)
+        web = self._data.get("web_bridge")
+        if not isinstance(web, dict):
+            web = self._data["web_bridge"] = {}
+        web["enabled"] = bool(web.get("enabled", True))
+        web["port"] = self._clamp_int(web.get("port"), 1024, 65535, 14569)
         if gen.get("gpu_acceleration") not in ("auto", "gpu", "cpu"):
             gen["gpu_acceleration"] = "auto"
         gen["retro_mode"] = bool(gen.get("retro_mode", False))

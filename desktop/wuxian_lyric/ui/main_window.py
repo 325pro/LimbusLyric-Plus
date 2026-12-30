@@ -154,8 +154,9 @@ PLAYER_CONNECTION_CHOICES: tuple[tuple[str, str], ...] = (
     ("qq", "QQ音乐"),
     ("kugou", "酷狗音乐"),
     ("spotify", "Spotify"),
-    ("generic_music", "通用媒体会话（仅音乐 · 屏蔽视频/浏览器）"),
+    ("generic_music", "通用媒体会话（仅音乐 · 支持网页伴侣）"),
     ("generic_all", "通用媒体会话（含浏览器网页 · 仍屏蔽视频）"),
+    ("web_bridge", "网页听歌伴侣（浏览器脚本/扩展直连）"),
 )
 
 HOME_LYRIC_SOURCE_CHOICES: tuple[tuple[str, str], ...] = (
@@ -168,7 +169,7 @@ HOME_LYRIC_SOURCE_CHOICES: tuple[tuple[str, str], ...] = (
 MODE_PREFERENCE_CHOICES: tuple[tuple[str, str], ...] = (
     ("auto", "自动识别（有 SPlayer 自动升级超级模式）"),
     ("super", "强制超级模式（仅直连 SPlayer-Next）"),
-    ("normal", "普通模式（仅使用系统媒体会话）"),
+    ("normal", "普通模式（系统媒体会话 / 网页听歌伴侣）"),
 )
 
 PROVIDER_LABELS: dict[str, str] = {
@@ -390,7 +391,7 @@ def _normalize_player_and_mode_pair(
         return out_sel, out_pref
 
     sel_low = sel.lower()
-    is_specific_non_splayer = sel_low in ("netease", "qq", "kugou", "spotify") or sel_low.startswith("custom:")
+    is_specific_non_splayer = sel_low in ("web_bridge", "netease", "qq", "kugou", "spotify") or sel_low.startswith("custom:")
     if changed_key in ("mode_preference", "super_mode_preference"):
         if pref == "super":
             sel = "splayer"
@@ -826,6 +827,10 @@ class MainWindow(QMainWindow):
     splayer_reconnect_requested = Signal()
     splayer_export_plugins_requested = Signal()
     splayer_sync_plugins_requested = Signal()
+    web_bridge_export_userscript_requested = Signal()
+    web_bridge_export_extension_requested = Signal()
+    web_bridge_cfg_changed = Signal()
+    web_bridge_tutorial_requested = Signal()
 
     # App updater signals
     app_update_check_requested = Signal()
@@ -1391,7 +1396,6 @@ class MainWindow(QMainWindow):
 
         info_col.addLayout(ctrl_row)
         h_lay.addLayout(info_col, 1)
-        lay.addWidget(hero)
 
         # 2.5. Strict Player Connection & Lyric Source Card (legacy v2.1.1 parity)
         conn_src_card = _make_card(parent=page)
@@ -1410,7 +1414,7 @@ class MainWindow(QMainWindow):
         for pid, plabel in PLAYER_CONNECTION_CHOICES:
             self._home_player_combo.addItem(plabel, pid)
         self._home_player_combo.setToolTip(
-            "仅同步你选中的播放器；选「通用媒体会话（仅音乐）」会自动屏蔽视频和浏览器，看视频绝不会蹦歌词"
+            "通用模式可接收网页伴侣直连。仅音乐模式会过滤普通浏览器会话，B 站与 YouTube 需在网页中手动开启。"
         )
         self._home_player_combo.currentIndexChanged.connect(self._on_home_player_changed)
         p_row.addWidget(p_lbl)
@@ -1459,7 +1463,31 @@ class MainWindow(QMainWindow):
         l_row.addWidget(self._home_refetch_lyric_btn)
         cs_lay.addLayout(l_row)
 
+        web_row = QHBoxLayout()
+        web_row.setSpacing(8)
+        web_row.addWidget(_make_section_label("🌐 网页听歌伴侣"))
+        self._home_web_status_pill = QLabel("等待网页 · 14569")
+        self._home_web_status_pill.setTextFormat(Qt.TextFormat.PlainText)
+        self._home_web_status_pill.setProperty("status", "warn")
+        self._home_web_status_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._home_web_status_pill.setFixedHeight(26)
+        web_row.addWidget(self._home_web_status_pill)
+        web_row.addStretch(1)
+        for text, role, signal in (
+            ("📖 使用教程", "primary", self.web_bridge_tutorial_requested),
+            ("📦 导出扩展", "tonal", self.web_bridge_export_extension_requested),
+            ("📜 油猴脚本", "tonal", self.web_bridge_export_userscript_requested),
+        ):
+            button = QPushButton(text)
+            button.setProperty(role, True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, action=signal: action.emit())
+            web_row.addWidget(button)
+        cs_lay.addLayout(web_row)
+
+        # Keep the connection controls above the larger now-playing artwork.
         lay.addWidget(conn_src_card)
+        lay.addWidget(hero)
 
         # 3. Quick 3-Mode Simultaneous Toggle Strip
         strip_card = _make_card(parent=page)
@@ -3062,9 +3090,65 @@ class MainWindow(QMainWindow):
         pl_lay.addLayout(ai_row)
 
         lay.addWidget(plug_card)
+        lay.addWidget(self._build_web_bridge_card(page))
         lay.addStretch(1)
 
         return _wrap_scroll_page(page, self)
+
+    def _build_web_bridge_card(self, page: QWidget) -> QWidget:
+        card = _make_card(parent=page)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        header = QHBoxLayout()
+        title = _make_section_label("网页听歌伴侣（Chrome / Edge 扩展 · 油猴脚本）")
+        title.setWordWrap(True)
+        header.addWidget(title, 1)
+        self._web_bridge_status_badge = QLabel("等待连接")
+        self._web_bridge_status_badge.setProperty("status", "warn")
+        header.addWidget(self._web_bridge_status_badge)
+        layout.addLayout(header)
+
+        self._web_bridge_detail_lbl = QLabel()
+        self._web_bridge_detail_lbl.setProperty("muted", True)
+        self._web_bridge_detail_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._web_bridge_detail_lbl.setWordWrap(True)
+        layout.addWidget(self._web_bridge_detail_lbl)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        self._web_bridge_enable_cb = QCheckBox("启用网页听歌本地桥接")
+        self._web_bridge_enable_cb.toggled.connect(self._on_web_bridge_cfg_changed)
+        controls.addWidget(self._web_bridge_enable_cb)
+        controls.addWidget(QLabel("本地端口："))
+        self._web_bridge_port_spin = QSpinBox()
+        self._web_bridge_port_spin.setRange(1024, 65535)
+        self._web_bridge_port_spin.setKeyboardTracking(False)
+        self._web_bridge_port_spin.valueChanged.connect(self._on_web_bridge_cfg_changed)
+        controls.addWidget(self._web_bridge_port_spin)
+        controls.addStretch(1)
+        layout.addLayout(controls)
+
+        guide = QLabel("脚本与扩展任选其一，安装后刷新音乐页。B 站与 YouTube 视频需点击页面右下角的「🎵 无限歌词」开启。")
+        guide.setProperty("muted", True)
+        guide.setWordWrap(True)
+        layout.addWidget(guide)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        for label, role, signal in (
+            ("导出油猴脚本 (.user.js)", "primary", self.web_bridge_export_userscript_requested),
+            ("导出浏览器扩展目录", "tonal", self.web_bridge_export_extension_requested),
+            ("📖 查看图文教程", "tonal", self.web_bridge_tutorial_requested),
+        ):
+            button = QPushButton(label)
+            button.setProperty(role, True)
+            button.setMinimumHeight(38)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, export=signal: export.emit())
+            actions.addWidget(button, 1)
+        layout.addLayout(actions)
+        return card
 
     # ------------------------------------------------------------------
     # Tab 5: 「设置」 (STRICT ORDER: Index 0 = Community Plugin Card!)
@@ -4072,6 +4156,10 @@ QPushButton#WarmFeedbackButton:pressed {
             self._splayer_api_port_spin.setValue(int(splayer.get("api_port", 14558)))
             self._splayer_bridge_port_spin.setValue(int(splayer.get("bridge_port", 14568)))
             self._splayer_writeback_cb.setChecked(bool(splayer.get("auto_writeback_lyrics", False)))
+            web = snap.get("web_bridge", {}) or {}
+            self._web_bridge_enable_cb.setChecked(bool(web.get("enabled", True)))
+            self._web_bridge_port_spin.setValue(int(web.get("port", 14569)))
+            self.update_web_bridge_status(getattr(self, "_last_web_status", {}))
 
             ai_cfg = snap.get("ai_workbench", {}) or {}
             self.set_ai_badge_checked(bool(ai_cfg.get("desktop_badge", True)))
@@ -4345,10 +4433,50 @@ QPushButton#WarmFeedbackButton:pressed {
         if track_switched:
             self._update_diy_summary()
 
+    def update_web_bridge_status(self, status: dict) -> None:
+        self._last_web_status = dict(status)
+        port = self._web_bridge_port_spin.value()
+        if not self._web_bridge_enable_cb.isChecked():
+            label, tone = "已停用", ""
+            home = "已关闭"
+            detail = "本地桥接已关闭，网页伴侣暂不接收播放信息。"
+        elif not status:
+            label, tone = "等待连接", "warn"
+            home = f"等待网页 · {port}"
+            detail = f"正在检查网页桥接端口 {port}。"
+        elif not status.get("listening") or status.get("port", port) != port:
+            label, tone = "未监听", "warn"
+            home = f"未监听 · {port}"
+            detail = f"尚未监听 127.0.0.1:{port}。请检查端口是否占用，或更换端口后同步修改浏览器设置。"
+        elif not status.get("connected"):
+            label, tone = "等待网页连接", "warn"
+            home = f"等待网页 · {port}"
+            detail = f"正在监听 127.0.0.1:{port}，请在安装伴侣的浏览器中播放音乐。"
+        else:
+            label, tone = "已连接", "ok"
+            site = status.get("player_name") or status.get("site") or "网页"
+            song = " — ".join(str(s) for s in (status.get("title"), status.get("artist")) if s)
+            state = "播放中" if status.get("is_playing") else "已暂停"
+            detail = f"{site} · {state} · {song[:120]} · {status.get('active_tabs', 1)} 个标签页"
+            home = f"已连接 · {site}"
+            if status.get("blocked_by_lock"):
+                label, tone = "已连接 · 播放器已锁定", "warn"
+                home = "已连接 · 请切换播放器"
+                detail += "。请在首页选择「通用媒体会话」或「网页听歌伴侣」。"
+        pill = self._home_web_status_pill
+        compact = pill.fontMetrics().elidedText(" ".join(home.split()), Qt.TextElideMode.ElideRight, 194)
+        if pill.text() != compact or pill.property("status") != tone:
+            _set_status_badge(pill, compact, tone)
+        pill.setToolTip(detail)
+        if self._web_bridge_status_badge.text() != label:
+            _set_status_badge(self._web_bridge_status_badge, label, tone)
+        if self._web_bridge_detail_lbl.text() != detail:
+            self._web_bridge_detail_lbl.setText(detail)
+
     def update_splayer_status(self, status: dict[str, Any] | None, *, enabled: bool = True) -> None:
         if not enabled:
             _set_status_badge(self._splayer_status_badge, "已停用", "")
-            self._splayer_detail_lbl.setText("SPlayer 超级模式桥接已关闭，当前仅使用系统媒体识别（普通模式）。")
+            self._splayer_detail_lbl.setText("SPlayer 超级模式桥接已关闭。普通模式可使用系统媒体识别或网页听歌伴侣。")
             return
         if not status or not status.get("connected"):
             api_p = int(self._config.get("splayer", "api_port", default=14558))
@@ -5552,11 +5680,12 @@ QPushButton#WarmFeedbackButton:pressed {
         sel = str(selected_player or "generic_music").strip().lower()
         hint_map: dict[str, tuple[str, str]] = {
             "splayer": ("仅跟 SPlayer-Next", "ok"),
+            "web_bridge": ("网页伴侣直连 · 毫秒级同步", "ok"),
             "netease": ("严格锁定 · 屏蔽视频", "ok"),
             "qq": ("严格锁定 · 屏蔽视频", "ok"),
             "kugou": ("严格锁定 · 屏蔽视频", "ok"),
             "spotify": ("严格锁定 · 屏蔽视频", "ok"),
-            "generic_music": ("仅音乐 · 屏蔽视频/浏览器", "ok"),
+            "generic_music": ("仅音乐 · 支持网页伴侣", "ok"),
             "generic_all": ("含网页音乐 · 仍屏蔽视频", "warn"),
         }
         if sel in hint_map:
@@ -5727,6 +5856,16 @@ QPushButton#WarmFeedbackButton:pressed {
         self.lyric_config_changed.emit()
 
     # ---- Tab 4: SPlayer ----
+
+    def _on_web_bridge_cfg_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        self._config.update_section("web_bridge", {
+            "enabled": self._web_bridge_enable_cb.isChecked(),
+            "port": self._web_bridge_port_spin.value(),
+        })
+        self.web_bridge_cfg_changed.emit()
+        self.update_web_bridge_status({})
 
     def _on_splayer_cfg_changed(self, *_args: Any) -> None:
         if self._syncing:

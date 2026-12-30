@@ -277,6 +277,7 @@ PYI_ARGS=(
     --hidden-import wuxian_lyric.plugins.qt_compat
     --add-data "${SPLAYER_PLUGIN_DIR}/limbus-lyric-bridge.js:splayer_plugin"
     --add-data "${SPLAYER_PLUGIN_DIR}/limbus-ai-assistant.js:splayer_plugin"
+    --add-data "${DESKTOP_DIR}/web_companion:web_companion"
     --add-data "${ASSETS_DIR}/default_cover.jpg:wuxian_lyric/assets"
     --add-data "${ASSETS_DIR}/app_logo_256.png:wuxian_lyric/assets"
     --add-data "${ASSETS_DIR}/xiaofen.ico:wuxian_lyric/assets"

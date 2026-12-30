@@ -12,8 +12,8 @@
 > *"Built to give everyone a free, better listening experience."*
 
 [![Website & Live Demo](https://img.shields.io/badge/Website%20%26%20Interactive%20Demo-aiwuxian.cc%2Fapp-e3a7b3?style=flat-square&logo=googlechrome&logoColor=white)](https://aiwuxian.cc/app/)
-[![Linux](https://img.shields.io/badge/Linux-v3.0.8%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.8)
-[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.0.8%20Beta%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.8)
+[![Linux](https://img.shields.io/badge/Linux-v3.1.0%20Stable-8fe0b8?style=flat-square&logo=linux&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
+[![Windows](https://img.shields.io/badge/Windows-v2.1.1%20%7C%20v3.1.0%20Beta%20%7C%20Win32%20x86-7fd4ff?style=flat-square&logo=windows&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0)
 [![Android](https://img.shields.io/badge/Android-v1.7.1%20Native-c5a6ff?style=flat-square&logo=android&logoColor=white)](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1)
 [![License](https://img.shields.io/github/license/325pro/WuxianLyric?style=flat-square&color=f4cf8e)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/325pro/WuxianLyric?style=flat-square&color=yellow)](https://github.com/325pro/WuxianLyric/stargazers)
@@ -44,8 +44,8 @@ https://github.com/user-attachments/assets/00698058-d6c8-4fb4-9311-aee026a018fe
 
 | Platform | Latest Release | Download | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Linux** | **v3.0.8** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.0.8) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` & `.rpm` (no FUSE2 needed), Teleprompter max single-line stay duration, Community Plaza v1.4.0 (Discussion Channel + Auto-Playlist Playback), Retro Mode (`--retro`) |
-| **Windows** | **v2.1.1** (Stable)<br>**v3.0.8** (Optional Beta)<br>**Legacy x86** (209 KB) | [GitHub Releases (v2.1.1)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>[v3.0.8 Beta & Legacy x86](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle; v3.0.8 adds strict Windows topmost guard over borderless games, Teleprompter max stay duration, universal GPU banner fix & Community v1.4.0 |
+| **Linux** | **v3.1.0** (Stable) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/v3.1.0) · [Install Guide (CN)](docs/LINUX_INSTALL_GUIDE.md) | Native `.deb` and `.rpm` packages without FUSE2, Web Companion, browser title cleanup for MPRIS2, and Retro Mode (`--retro`) |
+| **Windows** | **v2.1.1** (Stable)<br>**v3.1.0** (Optional Beta)<br>**Legacy x86** (209 KB) | [GitHub Releases (v2.1.1)](https://github.com/325pro/WuxianLyric/releases/tag/v2.1.1)<br>[v3.1.0 Beta & Legacy x86](https://aiwuxian.cc/app/#/beta) | Standalone installer or SPlayer-Next AI bundle. The v3.1.0 beta adds Web Companion and an illustrated guide on the home screen. |
 | **Android** | **v1.7.1** (Native) | [GitHub Releases](https://github.com/325pro/WuxianLyric/releases/tag/android-v1.7.1) | Built from scratch with Kotlin + Jetpack Compose; hardware-accelerated overlays, punch-hole Dynamic Island, `MediaSession` sync |
 
 ### ⚡ Linux One-Line Installer (SHA-256 Verified)
@@ -61,6 +61,10 @@ f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" ht
 ---
 
 ## 💡 Key Features
+
+- **🌐 Web Companion for Chrome, Edge, Firefox and userscript managers**
+  - Open the illustrated guide on the desktop home screen and export either the browser extension or the userscript. Select a generic media session or Web Companion as your player, then refresh the music page.
+  - On Bilibili, YouTube or Douyin, use the button in the lower right to enable lyrics for the current video. Enter the original song title for fan edits, or use the extension popup to connect a self-hosted music library.
 
 - **🎭 Three Simultaneous Overlay Modes — Independent Bilingual Controls**
   - **3D Perspective Artistic Lyrics**: Inspired by dramatic boss-battle lyric staging (*Limbus Company* aesthetic), featuring wide-angle 3D perspective, soft shadows, up to **16 depth-of-field layers** (with automatic LOD), and **center-zone 3D orbital framing** so lyrics surround your workspace without blocking it.
@@ -92,7 +96,7 @@ WuxianLyric v3.x is written in **Python + PySide6 / Qt6** with a dedicated nativ
 
 | Directory | Description |
 | :--- | :--- |
-| `desktop/` | Cross-platform desktop core (Linux v3.0.8 Stable / Windows v3.0.8 Beta): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
+| `desktop/` | Cross-platform desktop core (Linux v3.1.0 Stable / Windows v3.1.0 Beta): PySide6/Qt6, strict Windows topmost guard, Teleprompter max line display duration, background-benchmarked OpenGL 2.0 GPU renderer, appliance-grade Retro Mode (`--retro`), 120Hz 3-mode overlays, C++ Wayland `layer-shell` bridge. |
 | `legacy-win32/` | Pure-C99 native 32-bit `PE32` edition (`WuxianLyric_Legacy_Win32_x86.exe`, 209 KB, ~3.3 MiB private RAM): zero external runtimes, Windows XP SP3 / Windows 7 32-bit / Wine / 512 MB appliance PCs, Win32 GDI bar & full-screen tilted Artistic Teleprompter (`--art`), SPlayer-Next + classic player title sync + local UTF-8/GBK `.lrc`. |
 | `android/` | Native Android app (v1.7.1): Kotlin + Jetpack Compose hardware-accelerated floating overlays, punch-hole Dynamic Island, hybrid lyric sources, in-app log-assisted feedback, and in-place self-updater. |
 | `pc-extension/` | Windows Stable v2.1.1 overlay suite, SPlayer-Next Super Mode bridge, AI bilingual `.ttml` assistant (`limbus-ai-assistant.js`), screenshot auto-hide, and Windows installer scripts. |

@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.0.9"
-CORE_ENGINE_VERSION = "3.0.9"
+APP_VERSION = "3.1.0"
+CORE_ENGINE_VERSION = "3.1.0"
 AI_PLUGIN_VERSION = "1.5.1"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
@@ -67,23 +67,31 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 
 RELEASE_ANNOUNCEMENT = {
-    "popup_enabled": False,
+    "popup_enabled": True,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} 丝滑无感更新 + AI 胶囊视觉修复 + 乐友广场 v1.5.0 原生整单连播",
-    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 双通道无感静默更新、AI 胶囊精修与社区 v1.5.0",
-    "subtitle": "重做乐友广场全端归档歌单与原生播放器整单无感连播，修复 Windows v3.x 更新通道并新增后台预下载退出自动静默更新，同时彻底打磨 AI 乐评胶囊圆角与右键菜单。",
+    "badge": f"v{APP_VERSION} 重大版本更新 · 网页听歌伴侣 + 词源全面修复",
+    "title": f"无限歌词 WuxianLyric v{APP_VERSION} · 全平台网页听歌伴侣上线 & 三大国内词源复活",
+    "subtitle": "全新双形态浏览器伴侣（Chrome/Edge/Firefox 扩展 + 油猴脚本）支持主流与自建网页音乐毫秒同步；同步根治代理/旧接口导致的国内词源中文翻译丢失问题。",
     "highlights": [
         (
-            "🎵 巴士乐友广场 v1.5.0（全端无感原生整单连播 + 往期周/月榜自动归档）",
-            "彻底移除 30 秒试听条，支持随时切换往期冻结周榜与月榜歌单；SPlayer-Next 修复双鉴权整单入队，QQ 音乐双端多首协议一步直达开播，网易云支持服务端自动云歌单整单直达，全曲库无损并自动联动提词器。",
+            "🌐 浏览器扩展与油猴脚本",
+            "支持 Chrome、Edge、Firefox 扩展和油猴脚本。主流音乐网站自动联动，"
+            "自建音乐库可通过扩展接管当前网页。B 站、YouTube 和抖音视频按需开启。",
         ),
         (
-            "⚡ Windows v3.x 更新通道修复 + 后台预下载与退出静默升级",
-            "修复 Windows v3.x 此前检查更新无法识别新版的问题，新增主页非阻塞更新横幅与「后台自动下载并在退出时静默更新」开关（已安装社区插件同步无感热更，未安装继续保持 100% 零后台社区联网），常规修复更新不再自动弹出更新公告。",
+            "📖 首页直接看教程、查连接、导出伴侣",
+            "首页显示网页连接状态和站点。离线图文教程内可直接导出文件、复制浏览器扩展页地址。"
+            "遇到手书或二创视频，还可以指定原曲歌名和歌手。",
         ),
         (
-            "✦ AI 乐评桌面悬浮胶囊圆润重构与右键纯黑菜单修复",
-            "改用抗锯齿自绘全圆角胶囊与玻璃高光描边，彻底修复 Windows 11 下右键胶囊弹出菜单显示为纯黑方块的问题，主题配色同步更清晰。",
+            "🎵 Windows 与 Linux 统一清洗网页标题",
+            "网页伴侣和系统浏览器会话会过滤站点后缀、画质标签和无效歌手信息，"
+            "修复 B 站「发现《歌名》」被误识别为歌手「发现」的问题。",
+        ),
+        (
+            "🎶 修复三大国内词源失效导致的外语歌中文翻译缺失",
+            "修复网易云走代理时的 405、QQ 音乐旧搜索接口的 500 和酷狗旧域名证书错误。"
+            "国内词源优先直连，连接失败时回退到系统代理。网易云和 QQ 音乐网页支持按曲目 ID 直接取词。",
         ),
     ],
 }

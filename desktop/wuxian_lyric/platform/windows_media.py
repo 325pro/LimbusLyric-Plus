@@ -11,6 +11,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from ..core.web_bridge import clean_web_track_metadata
 from ..logging_util import get_logger
 from ..models import PlaybackSnapshot, TrackInfo
 from .base import (
@@ -299,6 +300,8 @@ class WindowsMediaTracker(MediaTracker):
                             if duration_ms > 0:
                                 pos_ms = min(pos_ms, duration_ms)
 
+                if is_browser or is_br_app:
+                    title, artist, album = clean_web_track_metadata(title, artist, album)
                 track = TrackInfo(
                     title=title,
                     artist=artist,

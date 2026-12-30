@@ -5,8 +5,8 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const groupNumber = '1092800713'
 export const pcVersion = '2.1.1'
-export const pcBetaVersion = '3.0.9'
-export const linuxVersion = '3.0.9'
+export const pcBetaVersion = '3.1.0'
+export const linuxVersion = '3.1.0'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -45,28 +45,39 @@ export const pcPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.0.9_amd64.deb', size: '38.9 MB' },
-  rpm: { url: '/app/WuxianLyric-3.0.9-1.x86_64.rpm', size: '153.7 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.0.9.tar.gz', size: '329.8 MB' },
-  universal: { url: '/app/WuxianLyric-v3.0.9-x86_64.AppImage', size: '46.6 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.0.9-wayland-x86_64.AppImage', size: '180.0 MB' },
+  deb: { url: '/app/WuxianLyric_v3.1.0_amd64.deb', size: '39.0 MB' },
+  rpm: { url: '/app/WuxianLyric-3.1.0-1.x86_64.rpm', size: '155.7 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.0.tar.gz', size: '332.0 MB' },
+  universal: { url: '/app/WuxianLyric-v3.1.0-x86_64.AppImage', size: '46.7 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.1.0-wayland-x86_64.AppImage', size: '182.1 MB' },
 }
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
-  date: '2026-12-29',
-  title: '双通道无感静默更新 + AI 胶囊全圆角与右键修复 + 巴士乐友广场 v1.5.0 原生整单连播',
+  date: '2026-12-30',
+  title: '重大版本更新 · 全平台网页听歌伴侣双形态上线 + 三大国内词源复活 + 首页三步图文教程',
   notes: [
-    '修复 Windows v3.x 检查更新通道并实现双轨无感升级：自动比对 `beta/pc_beta_version.json` 与 `pc_version.json` 取最高版本；主页新增非阻塞更新横幅，默认开启「后台自动下载并在退出时静默原位升级」（同步静默热更已安装的社区插件，未安装用户继续 100% 零后台社区联网）；常规修 Bug 与小更新不再弹窗打扰。',
-    'AI 乐评桌面悬浮胶囊（`✦ AI 乐评`）重构为抗锯齿全圆角玻璃胶囊与柔和双层阴影，彻底修复 Windows 11 下右键菜单弹出纯黑色块的缺陷。',
-    '巴士乐友广场重做升级至 **v1.5.0**：彻底移除 30 秒试听条，新增周/月热榜全自动归档与历史期次切换；修复 SPlayer-Next MCP 双鉴权实现后台整单入队连播，QQ 音乐支持多首协议一步自动开播，网易云支持直达服务端自动归档云歌单。',
-    '完整保留 v3.0.8 游戏严格置顶守卫、艺术提词「最长显示」、AI 乐评与双语工作台、后台真显卡测速自优化与 209 KB 纯 C 32 位强兼复古版。',
+    '全新「🌐 网页听歌伴侣」（Chrome / Edge / Firefox 浏览器扩展 + 油猴脚本双形态）：独立本地回环桥接 `127.0.0.1:14569`，网易云、QQ 音乐、酷狗、酷我、汽水音乐、咪咕、千千、Spotify Web、YouTube Music、Apple Music、SoundCloud、Bandcamp 等主流网页音乐自动毫秒级同步，支持内网 NAS / 自建音乐库一键接管，B 站 / YouTube / 抖音视频默认防误触待机、按需点亮且支持手书/二创手动指定原曲歌名。',
+    '软件首页「连接与词源」新增显眼网页伴侣实时状态、离线三步图文教程弹窗（自带本地插图与一键复制 `edge://extensions` / `chrome://extensions`）及一键导出扩展/油猴脚本按钮。',
+    '彻底修复三大国内词源失效导致外语歌回落纯英文无翻译的问题：国内词源优先直连绕过海外代理 `405` 风控（海外自动回退代理），QQ 音乐升级 `u.y.qq.com musicu.fcg`，酷狗升级 `songsearch.kugou.com`，网易云/QQ 网页版支持按曲目 ID 免搜索秒取逐字双语歌词。',
+    'Windows 与 Linux 浏览器会话统一清洗站点后缀、噪音标签与域名假歌手，修复 B 站「发现《歌名》」误拆歌手问题；完整保留 v3.0.9 双通道静默更新、AI 乐评悬浮胶囊、巴士乐友广场 v1.5.0 与 209 KB 纯 C 32 位复古版。',
   ],
 }
 
 export const linuxLog: Release[] = [
   {
     version: linuxVersion,
+    date: '2026-12-30',
+    title: '重大版本更新 · 全平台网页听歌伴侣双形态上线 + 三大国内词源复活 + 首页三步图文教程',
+    notes: [
+      '全新「🌐 网页听歌伴侣」（Chrome / Edge / Firefox 浏览器扩展 + 油猴脚本双形态）：独立本地桥接 `127.0.0.1:14569`，主流网页音乐站开箱自动毫秒同步，内网 NAS / 自建音乐站支持扩展弹窗一键接管，B 站 / YouTube / 抖音视频按需点亮防误触并支持手书/二创手动指定原曲歌名。',
+      '软件首页「连接与词源」新增显眼网页伴侣入口与离线三步图文教程弹窗，支持直接导出扩展目录（自动生成 Chromium 与 Firefox 两份清单）或油猴脚本。',
+      '彻底修复三大国内词源失效导致外语歌回落纯英文无中文翻译的问题：国内词源优先直连（网络异常自动兜底代理），QQ 音乐升级 `u.y.qq.com musicu.fcg`，酷狗升级 `songsearch.kugou.com`，网易云/QQ 网页版支持直传曲目 ID 免搜索秒取逐字双语歌词。',
+      'Windows 与 Linux 系统浏览器会话统一清洗网页后缀与无效歌手，修复 B 站「发现《歌名》」误拆歌手问题；全部 5 种 Linux 安装包与一行懒人脚本同步升级至 v3.1.0。',
+    ],
+  },
+  {
+    version: '3.0.9',
     date: '2026-12-29',
     title: '无感静默更新与插件热更 + AI 胶囊全圆角重绘 + 巴士乐友广场 v1.5.0 原生整单连播',
     notes: [
@@ -423,8 +434,8 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.0.9.zip', size: '196.9 MB' },
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.0.9_Setup.exe', size: '32.8 MB' },
+  bundle: { url: '/app/beta/WuxianLyric_PC_SPlayer_AI_v3.1.0.zip', size: '197.1 MB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.1.0_Setup.exe', size: '32.9 MB' },
   legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 

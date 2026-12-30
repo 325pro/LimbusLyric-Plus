@@ -1352,12 +1352,12 @@ class TestDialogsLifecycle:
             assert cm.get("release_announcement", "last_seen_version") == APP_VERSION
             assert should_show_announcement(cm, APP_VERSION, announcement=announcement) is False
             # Newer version will still show when not suppressed
-            assert should_show_announcement(cm, "3.1.0", announcement=announcement) is True
+            assert should_show_announcement(cm, "9.9.9", announcement=announcement) is True
 
             # Opt-out checkbox suppresses future versions too
             dlg._suppress_cb.setChecked(True)
             assert cm.get("release_announcement", "suppress") is True
-            assert should_show_announcement(cm, "3.1.0", announcement=announcement) is False
+            assert should_show_announcement(cm, "9.9.9", announcement=announcement) is False
 
             dlg._on_community_clicked()
             assert comm_clicks == [True]

@@ -9,7 +9,7 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from typing import Iterable
+from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
 import requests
@@ -26,13 +26,33 @@ _ERRORS = (requests.RequestException, OSError, ValueError, OverflowError, KeyErr
 _log = logging.getLogger(__name__)
 
 
-def _get(url: str, **params):
-    headers = {}
-    if url.startswith(_NET):
-        headers["Referer"] = "https://music.163.com/"
-    elif url.startswith(_QQ):
-        headers["Referer"] = "https://y.qq.com/"
-    response = network.request_with_proxy_fallback("GET", url, params=params, headers=headers, timeout=(3, 6))
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+def _request_json(method: str, url: str, **kwargs):
+    """Only domestic lyric services prefer a direct connection. Keep TLS defaults on both paths."""
+    host = urlsplit(url).hostname or ""
+    referer = ""
+    if host == "music.163.com":
+        referer = "https://music.163.com/"
+    elif host == "y.qq.com" or host.endswith(".y.qq.com"):
+        referer = "https://y.qq.com/"
+    elif host == "kugou.com" or host.endswith(".kugou.com"):
+        referer = "https://www.kugou.com/"
+
+    options = dict(timeout=(3, 6), **kwargs)
+    if referer:
+        options["headers"] = {"User-Agent": _BROWSER_UA, "Referer": referer,
+                              "Accept": "application/json, text/plain, */*"}
+        try:
+            response = network.request_with_proxy_fallback(
+                method, url, proxies={"http": "", "https": "", "all": ""}, **options,
+            )
+        except (requests.RequestException, OSError):
+            response = network.request_with_proxy_fallback(method, url, **options)
+    else:
+        response = network.request_with_proxy_fallback(method, url, **options)
     response.raise_for_status()
     try:
         return response.json()
@@ -42,6 +62,18 @@ def _get(url: str, **params):
         if not match:
             raise
         return json.loads(match[1])
+
+
+def _get(url: str, *, preferred: Callable[[], dict | None] | None = None, **params):
+    """One provider lookup. Try the optional modern endpoint before the legacy GET."""
+    if preferred is not None:
+        try:
+            result = preferred()
+            if result:
+                return result
+        except _ERRORS:
+            _log.debug("Preferred search unavailable for %s", urlsplit(url).hostname)
+    return _request_json("GET", url, params=params)
 
 
 def _decode(data: str) -> str:
@@ -109,18 +141,51 @@ class _Candidate:
     album: str = ""
 
 
+def _netease_cloud_search(params: dict) -> dict | None:
+    response = _request_json("POST", _NET + "/cloudsearch/pc", data=params)
+    songs = (response.get("result") or {}).get("songs")
+    if response.get("code") in (200, "200") and isinstance(songs, list) and songs:
+        return response
+    return None
+
+
+def _qq_desktop_search(query: str) -> dict | None:
+    response = _request_json("POST", "https://u.y.qq.com/cgi-bin/musicu.fcg", json={
+        "comm": {"ct": 11, "cv": "1003006"},
+        "req_1": {
+            "module": "music.search.SearchCgiService",
+            "method": "DoSearchForQQMusicDesktop",
+            "param": {"num_per_page": 12, "page_num": 1, "query": query, "search_type": 0},
+        },
+    })
+    result = response.get("req_1") or response.get("req") or response
+    if any(part.get("code", 0) not in (0, "0", 200, "200") for part in (response, result)):
+        return None
+    data = result.get("data") or {}
+    body = data.get("body") or data
+    songs = (body.get("song") or {}).get("list")
+    # Normalize the envelope only. Keep nested album details for cover lookup.
+    return {"data": body} if isinstance(songs, list) and songs else None
+
+
+def _kugou_text(value: str) -> str:
+    return re.sub(r"</?em\b[^>]*>", "", html.unescape(value or ""), flags=re.I).strip()
+
+
 def _search(source: str, track: TrackInfo) -> list[_Candidate]:
     query = f"{track.title} {track.artist}".strip()
     if source == "netease":
-        data = _get(_NET + "/search/get/web", s=query, type=1, offset=0, limit=12)
+        params = dict(s=query, type=1, offset=0, limit=12)
+        data = _get(_NET + "/search/get/web", preferred=lambda: _netease_cloud_search(params), **params)
         rows = (data.get("result") or {}).get("songs") or []
     elif source == "qq":
-        data = _get(_QQ + "/soso/fcgi-bin/client_search_cp", w=query, format="json", n=12, p=1)
+        data = _get(_QQ + "/soso/fcgi-bin/client_search_cp", preferred=lambda: _qq_desktop_search(query),
+                    w=query, format="json", n=12, p=1)
         rows = data.get("data", {}).get("song", {}).get("list") or []
     elif source == "kugou":
-        data = _get("https://mobilecdn.kugou.com/api/v3/search/song", keyword=query,
-                    page=1, pagesize=12, format="json")
-        rows = data.get("data", {}).get("info") or []
+        data = _get("https://songsearch.kugou.com/song_search_v2", keyword=query, page=1, pagesize=12)
+        results = data.get("data") or {}
+        rows = results.get("lists") or results.get("info") or []
     else:
         rows = _get("https://lrclib.net/api/search", q=query)
     ranked = []
@@ -133,12 +198,23 @@ def _search(source: str, track: TrackInfo) -> list[_Candidate]:
                                        int(item.get("duration") or item.get("dt") or 0),
                                        (item.get("album") or item.get("al") or {}).get("name", ""))
             elif source == "qq":
-                candidate = _Candidate(item, item.get("songname") or item["name"], _names(item.get("singer")),
-                                       int(item.get("interval") or 0) * 1000, item.get("albumname", ""))
+                title = item.get("name") or item.get("title") or item.get("songname")
+                mid = item.get("mid") or item.get("songmid")
+                if not title or not mid:
+                    continue
+                album = (item.get("album") or {}).get("name") or item.get("albumname", "")
+                candidate = _Candidate(dict(item, songmid=mid), title, _names(item.get("singer")),
+                                       int(item.get("interval") or 0) * 1000, album)
             elif source == "kugou":
-                candidate = _Candidate(item, item.get("songname") or item["filename"].split(" - ")[-1],
-                                       item.get("singername", ""), int(item.get("duration") or 0) * 1000,
-                                       item.get("album_name", ""))
+                file_hash = item.get("FileHash") or item.get("hash")
+                if not file_hash:
+                    continue
+                title = item.get("SongName") or item.get("songname") or item["filename"].split(" - ")[-1]
+                artist = item.get("SingerName") or item.get("singername")
+                duration = item.get("Duration") or item.get("duration") or 0
+                album = item.get("AlbumName") or item.get("album_name")
+                candidate = _Candidate(dict(item, hash=file_hash), _kugou_text(title), _kugou_text(artist),
+                                       round(float(duration) * 1000), _kugou_text(album))
             else:
                 candidate = _Candidate(item, item.get("trackName") or item["name"], item.get("artistName", ""),
                                        round(float(item.get("duration") or 0) * 1000), item.get("albumName", ""))
@@ -154,18 +230,20 @@ def _payload(source, item, track, prefer_wbw):
     row = item.data
     if source == "netease":
         params = dict(os="pc", id=row["id"], lv=-1, tv=-1, yv=-1, ytv=-1)
-        if prefer_wbw:
+        endpoints = ("/song/lyric/v1", "/song/lyric") if prefer_wbw else ("/song/lyric",)
+        for endpoint in endpoints:
             try:
-                payload = _get(_NET + "/song/lyric/v1", **params)
-                if (payload.get("yrc") or {}).get("lyric"):
-                    yield payload["yrc"]["lyric"], (payload.get("ytlrc") or payload.get("tlyric") or {}).get("lyric", ""), False, (payload.get("lrc") or {}).get("lyric", "")
+                data = _get(_NET + endpoint, **params)
+                lrc = (data.get("lrc") or {}).get("lyric") or ""
+                trans = (data.get("tlyric") or {}).get("lyric") or ""
+                yrc = (data.get("yrc") or {}).get("lyric")
+                if prefer_wbw and yrc:
+                    timed_trans = (data.get("ytlrc") or {}).get("lyric") or ""
+                    yield yrc, timed_trans.strip() or trans, False, lrc
+                if lrc or (data.get("nolyric") and endpoint == endpoints[-1]):
+                    yield lrc, trans, bool(data.get("nolyric"))
             except _ERRORS:
-                pass
-        data = _get(_NET + "/song/lyric", **params)
-        if prefer_wbw and (data.get("yrc") or {}).get("lyric"):
-            yield data["yrc"]["lyric"], (data.get("ytlrc") or data.get("tlyric") or {}).get("lyric", ""), False, (data.get("lrc") or {}).get("lyric", "")
-        yield ((data.get("lrc") or {}).get("lyric", ""), (data.get("tlyric") or {}).get("lyric", ""),
-               bool(data.get("nolyric")))
+                _log.debug("NetEase lyric endpoint %s unavailable", endpoint)
     elif source == "qq":
         data = _get(_QQ + "/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
                     songmid=row.get("songmid") or row["mid"], format="json", nobase64=0)
@@ -187,33 +265,64 @@ def _payload(source, item, track, prefer_wbw):
         yield row.get("syncedLyrics") or "", "", bool(row.get("instrumental"))
 
 
-def _fetch(source: str, track: TrackInfo, prefer_wbw: bool, show: bool) -> ParsedLyric | None:
-    for candidate in _search(source, track)[:3]:
-        try:
-            for main, trans, instrumental, *reference in _payload(source, candidate, track, prefer_wbw):
-                parsed = parse_lyric(main or "", provider=source, track_key=track.identity_key,
-                                     show_vocalizations=show)
-                if not parsed.lines:
-                    if instrumental or parsed.is_instrumental:
-                        return replace(parsed, is_instrumental=True)
-                    continue
-                if trans:
-                    translations = parse_lrc(trans, bilingual=False).lines
-                    if reference and reference[0]:
-                        # Bind a plain translation to its original from the same provider response.
-                        # The karaoke version may be slightly retimed or have different wording.
-                        originals = parse_lrc(reference[0], bilingual=False).lines
-                        by_start = {}
-                        for row in originals:
-                            by_start.setdefault(row.start_ms, []).append(row)
-                        translations = [replace(by_start[row.start_ms][0], translation=row.text)
-                                        if len(by_start.get(row.start_ms, ())) == 1 else row
-                                        for row in translations]
-                    parsed = merge_translation_strict(parsed, translations, parsed.body_sha256, track.identity_key)
-                return parsed
-        except _ERRORS:
-            _log.debug("Skipping unavailable %s candidate", source)
+def _direct_candidate(source: str, track: TrackInfo) -> _Candidate | None:
+    if source != track.source_platform or not track.track_id:
+        return None
+    track_id = str(track.track_id)
+    if source == "netease" and re.fullmatch(r"[0-9]+", track_id):
+        row = {"id": track_id}
+    elif source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", track_id):
+        row = {"songmid": track_id}
+    else:
+        return None
+    return _Candidate(row, track.title, track.artist, track.duration_ms, track.album)
+
+
+def _fetch_candidate(source: str, candidate: _Candidate, track: TrackInfo,
+                     prefer_wbw: bool, show: bool) -> ParsedLyric | None:
+    try:
+        for main, trans, instrumental, *reference in _payload(source, candidate, track, prefer_wbw):
+            parsed = parse_lyric(main or "", provider=source, track_key=track.identity_key,
+                                 show_vocalizations=show)
+            if not parsed.lines:
+                if instrumental or parsed.is_instrumental:
+                    return replace(parsed, is_instrumental=True)
+                continue
+            if trans:
+                translations = parse_lrc(trans, bilingual=False).lines
+                if reference and reference[0]:
+                    # Bind a plain translation to its original from the same provider response.
+                    # The karaoke version may be slightly retimed or have different wording.
+                    originals = parse_lrc(reference[0], bilingual=False).lines
+                    by_start = {}
+                    for row in originals:
+                        by_start.setdefault(row.start_ms, []).append(row)
+                    translations = [replace(by_start[row.start_ms][0], translation=row.text)
+                                    if len(by_start.get(row.start_ms, ())) == 1 else row
+                                    for row in translations]
+                parsed = merge_translation_strict(parsed, translations, parsed.body_sha256, track.identity_key)
+            return parsed
+    except _ERRORS:
+        _log.debug("Skipping unavailable %s candidate", source)
     return None
+
+
+def _fetch(source: str, track: TrackInfo, prefer_wbw: bool, show: bool) -> ParsedLyric | None:
+    direct = _direct_candidate(source, track)
+    fallback = None
+    if direct is not None:
+        fallback = _fetch_candidate(source, direct, track, prefer_wbw, show)
+        if fallback and fallback.lines:
+            return fallback
+
+    # Search only after an unavailable or lyric-less ID, without retrying that same recording.
+    for candidate in _search(source, track)[:3]:
+        if direct and all(str(candidate.data.get(key)) == value for key, value in direct.data.items()):
+            continue
+        parsed = _fetch_candidate(source, candidate, track, prefer_wbw, show)
+        if parsed is not None:
+            return parsed
+    return fallback
 
 
 def fetch_fallback_cover_url(track: TrackInfo, order: Iterable[str] = ("netease", "qq")) -> str:

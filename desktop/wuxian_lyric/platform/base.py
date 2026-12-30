@@ -222,6 +222,9 @@ def session_matches_player_filter(
     """Strict cross-platform player binding & video/browser gate for GSMTC and MPRIS2 sessions."""
     sel = str(selected_player or "generic_music").strip().lower() or "generic_music"
 
+    if sel == "web_bridge":
+        return False
+
     # Never pop lyrics for video/image playback or video media URLs under ANY selection.
     if is_video_playback or is_video_media_url(media_url):
         return False

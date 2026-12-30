@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal, qVersion
-from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -740,6 +740,179 @@ class BeginnerTutorialDialog(QDialog):
             self.set_page(idx + 1)
         else:
             self.accept()
+
+
+class WebCompanionTutorialDialog(QDialog):
+    """Offline web player guide with theme-aware illustrations and direct exports."""
+
+    def __init__(
+        self,
+        *,
+        palette: ThemePalette | None = None,
+        on_export_extension: Callable[[], None] | None = None,
+        on_export_userscript: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._palette = _apply_dialog_chrome(self, palette, f"网页听歌伴侣 · {APP_NAME}")
+        self.resize(800, 650)
+        self.setMinimumSize(600, 460)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
+        header = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(build_octagram_pixmap(38, self._palette))
+        header.addWidget(logo)
+        heading = QLabel("网页听歌伴侣 · 三步看歌词")
+        heading.setProperty("heading", True)
+        header.addWidget(heading, 1)
+        badge = QLabel("离线图文教程")
+        badge.setProperty("badge", True)
+        header.addWidget(badge)
+        root.addLayout(header)
+
+        steps = (
+            (
+                "第 1 步 · 装伴侣，扩展和油猴脚本二选一",
+                "<b>推荐浏览器扩展。</b>用下方按钮导出，在 Chrome 打开 chrome://extensions，"
+                "或在 Edge 打开 edge://extensions。开启「开发者模式」，点击「加载已解压的扩展程序」，"
+                "选中 <b>WuxianLyric-WebExtension</b> 文件夹并保留它。<br>"
+                "<b>Firefox</b> 用户将导出目录里的 manifest.firefox.json 复制并覆盖为 manifest.json，"
+                "在 about:debugging →「此 Firefox」中临时加载，重启浏览器后需重新加载。<br>"
+                "<b>油猴脚本</b>可导入 Tampermonkey、Violentmonkey 或 ScriptCat，允许访问 127.0.0.1。"
+                "安装好其中一种后，刷新音乐页。",
+            ),
+            (
+                "第 2 步 · 打开音乐网页，播放一首歌",
+                "首页播放器选「<b>通用媒体会话</b>」或「<b>网页听歌伴侣</b>」。"
+                "如果已锁定 SPlayer-Next，请先切换。网易云音乐、QQ 音乐、酷狗、酷我、汽水、咪咕、千千、"
+                "Spotify Web、YouTube Music、Apple Music Web、SoundCloud 和 Bandcamp 等网站会自动同步播放进度，"
+                "能读取播放器时钟时精确到毫秒。<br>"
+                "其他网站或自建 NAS 音乐库（Navidrome、Jellyfin、SPlayer Web）可点浏览器扩展图标，"
+                "选择「<b>接管当前网页</b>」。",
+            ),
+            (
+                "第 3 步 · 只在想看歌词的视频上开启",
+                "B 站、YouTube 和抖音视频默认待机。点页面右下角的「<b>🎵 无限歌词</b>」开启，再点一次关闭。"
+                "手书或二创视频的标题不是原曲名时，在扩展弹窗的「当前页改搜歌名」里填写原曲歌名和可选歌手，"
+                "点击「应用」。油猴用户可右键点击胶囊指定歌名。切换视频后恢复自动识别。",
+            ),
+        )
+        body = QWidget()
+        cards = QVBoxLayout(body)
+        cards.setContentsMargins(0, 0, 8, 0)
+        cards.setSpacing(10)
+        for number, (title, text) in enumerate(steps, 1):
+            card = QFrame()
+            card.setObjectName("HighlightCard" if number == 1 else "Card")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(14, 13, 14, 13)
+            row.setSpacing(16)
+            picture = QLabel()
+            picture.setPixmap(self._illustration(number))
+            row.addWidget(picture, 0, Qt.AlignmentFlag.AlignVCenter)
+            column = QVBoxLayout()
+            column.setSpacing(6)
+            caption = QLabel(title)
+            caption.setProperty("subheading", True)
+            caption.setWordWrap(True)
+            details = QLabel(text)
+            details.setTextFormat(Qt.TextFormat.RichText)
+            details.setProperty("muted", True)
+            details.setWordWrap(True)
+            details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            column.addWidget(caption)
+            column.addWidget(details)
+            row.addLayout(column, 1)
+            cards.addWidget(card)
+        cards.addStretch(1)
+        root.addWidget(_wrap_scroll(body, self), 1)
+
+        exports = QHBoxLayout()
+        for name, callback, role in (
+            ("📦 导出浏览器扩展", on_export_extension, "primary"),
+            ("📜 导出油猴脚本", on_export_userscript, "tonal"),
+        ):
+            button = QPushButton(name)
+            button.setProperty(role, True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setEnabled(callback is not None)
+            if callback is not None:
+                button.clicked.connect(lambda _checked=False, export=callback: export())
+            exports.addWidget(button, 1)
+        root.addLayout(exports)
+        footer = QHBoxLayout()
+        for browser in ("Edge", "Chrome"):
+            button = QPushButton(f"复制 {browser} 扩展页")
+            address = f"{browser.lower()}://extensions"
+            button.setToolTip(address)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, url=address: self._copy_address(url))
+            footer.addWidget(button)
+        self._copy_hint = QLabel()
+        self._copy_hint.setProperty("muted", True)
+        footer.addWidget(self._copy_hint, 1)
+        close = QPushButton("关闭")
+        close.clicked.connect(self.accept)
+        close.setDefault(True)
+        footer.addWidget(close)
+        root.addLayout(footer)
+
+    def _copy_address(self, address: str) -> None:
+        QGuiApplication.clipboard().setText(address)
+        self._copy_hint.setText("已复制 " + address.split(":")[0].capitalize() + " 地址")
+
+    def _illustration(self, step: int) -> QPixmap:
+        """Draw miniature browser views in logical pixels without external assets."""
+        pal = self._palette
+        image = QPixmap(320, 196)
+        image.setDevicePixelRatio(2.0)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+            def box(x: int, y: int, w: int, h: int, color: str, radius: int = 5) -> None:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(color))
+                painter.drawRoundedRect(x, y, w, h, radius, radius)
+
+            def label(x: int, y: int, text: str, color: str) -> None:
+                font = painter.font()
+                font.setPixelSize(11)
+                font.setBold(True)
+                painter.setFont(font)
+                painter.setPen(QColor(color))
+                painter.drawText(x, y, text)
+
+            box(0, 0, 160, 98, pal.border, 12)
+            box(1, 1, 158, 96, pal.bg_primary, 11)
+            for i, color in enumerate((pal.accent, pal.text_secondary, pal.border)):
+                box(11 + i * 9, 10, 5, 5, color, 2)
+            box(44, 8, 104, 9, pal.bg_elevated)
+            if step == 1:
+                label(13, 40, "开发者模式", pal.text_primary)
+                box(115, 27, 31, 17, pal.accent, 8)
+                box(131, 29, 13, 13, pal.bg_primary, 6)
+                box(12, 55, 136, 29, pal.bg_elevated, 8)
+                label(19, 74, "＋ 加载已解压的扩展程序", pal.accent)
+            elif step == 2:
+                label(13, 38, "网页听歌伴侣", pal.text_primary)
+                label(111, 38, "已连接", pal.accent)
+                for i, height in enumerate((6, 10, 18, 12, 22, 14, 8, 16, 10, 6, 12, 20, 14, 8, 4, 10, 6)):
+                    box(14 + 8 * i, 59 - height // 2, 4, height, pal.accent if i < 10 else pal.border, 2)
+                box(13, 79, 134, 4, pal.border, 2)
+                box(13, 79, 78, 4, pal.accent, 2)
+            else:
+                box(10, 24, 140, 64, pal.bg_elevated, 7)
+                label(20, 43, "▶  视频播放中", pal.text_secondary)
+                box(60, 56, 84, 24, pal.accent, 12)
+                label(71, 72, "♫ 无限歌词", pal.bg_primary)
+        finally:
+            painter.end()
+        return image
 
 
 # ---------------------------------------------------------------------------
