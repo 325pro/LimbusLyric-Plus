@@ -8,6 +8,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -182,6 +183,8 @@ class SPlayerBridge:
         self._last_poll_lyric_empty = False
         self._retry = 0.0
         self._online = False
+        self._mcp_probe_at: float | None = None
+        self._mcp_probe_ok = False
         self.lyric_empty = False
         self.lyric_offset_ms = 0
         self.lyric_revision = 0
@@ -206,6 +209,23 @@ class SPlayerBridge:
     @ai_auto_save_lyric.setter
     def ai_auto_save_lyric(self, value) -> None:
         self._ai_auto_save_lyric = bool(value)
+
+    @property
+    def is_online(self) -> bool:
+        with self._lock:
+            return bool(self._online)
+
+    def is_mcp_reachable(self, *, ttl: float = 2.0) -> bool:
+        """Cached loopback check for SPlayer's local MCP port (works even if HTTP API 14558 is off)."""
+        now = time.monotonic()
+        with self._lock:
+            if ttl > 0 and self._mcp_probe_at is not None and (now - self._mcp_probe_at) < ttl:
+                return bool(self._mcp_probe_ok)
+        ok = is_mcp_reachable(mcp_port=self.mcp_port)
+        with self._lock:
+            self._mcp_probe_at = now
+            self._mcp_probe_ok = ok
+        return ok
 
     @property
     def snapshot(self) -> PlaybackSnapshot | None:
@@ -1129,11 +1149,23 @@ def _splayer_settings_candidates() -> list[Path]:
         # Last-resort compatibility for the original portable layout.
         out.append(Path(r"D:\S\SPlayer-Next\UserData\app-data\config\settings.json"))
     else:
-        xdg = (os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")).strip()
-        base = Path(xdg)
-        out.append(base / "SPlayer-Next" / "app-data" / "config" / "settings.json")
-        out.append(base / "splayer-next" / "app-data" / "config" / "settings.json")
-        out.append(Path.home() / ".config" / "SPlayer-Next" / "app-data" / "config" / "settings.json")
+        xdg_cfg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+        xdg_data = (os.environ.get("XDG_DATA_HOME") or "").strip()
+        home = Path.home()
+        roots = [
+            Path(xdg_cfg) if xdg_cfg else home / ".config",
+            home / ".config",
+            Path(xdg_data) if xdg_data else home / ".local" / "share",
+            home / ".local" / "share",
+        ]
+        for root in dict.fromkeys(roots):
+            for app_dir in ("SPlayer-Next", "splayer-next", "SPlayer", "splayer"):
+                for rel in (
+                    Path("app-data") / "config" / "settings.json",
+                    Path("config") / "settings.json",
+                    Path("settings.json"),
+                ):
+                    out.append(root / app_dir / rel)
     return list(dict.fromkeys(out))
 
 
@@ -1151,7 +1183,16 @@ def discover_splayer_mcp_config(
             continue
         if not isinstance(data, dict):
             continue
-        mcp = data.get("mcp")
+        mcp = None
+        for candidate in (
+            data.get("mcp"),
+            data["ai"].get("mcp") if isinstance(data.get("ai"), dict) else None,
+            data["server"].get("mcp") if isinstance(data.get("server"), dict) else None,
+            data.get("mcpServer"),
+        ):
+            if isinstance(candidate, dict):
+                mcp = candidate
+                break
         if isinstance(mcp, dict):
             try:
                 port = int(mcp.get("port", 14559))
@@ -1159,16 +1200,46 @@ def discover_splayer_mcp_config(
                 continue
             if not 1 <= port <= 65535:
                 continue
+            access_key = next(
+                (
+                    str(mcp.get(key) or "").strip()
+                    for key in ("accessKey", "access_key", "key", "token", "apiKey")
+                    if str(mcp.get(key) or "").strip()
+                ),
+                "",
+            )
             config = {
                 "enabled": bool(mcp.get("enabled", True)),
                 "port": port,
-                "access_key": str(mcp.get("accessKey") or "").strip(),
+                "access_key": access_key,
             }
             if mcp.get("enabled") is True:
                 return config
             if fallback is None:
                 fallback = config
     return fallback
+
+
+def is_mcp_reachable(mcp_port: int = 14559, *, timeout: float = 0.18) -> bool:
+    """Fast loopback TCP check for SPlayer-Next's local MCP listener."""
+    try:
+        eff_port = int(mcp_port or 14559)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if eff_port == 14559:
+        discovered = discover_splayer_mcp_config()
+        if discovered and discovered.get("enabled") is True:
+            try:
+                eff_port = int(discovered.get("port") or 14559)
+            except (TypeError, ValueError, OverflowError):
+                return False
+    if not 1 <= eff_port <= 65535:
+        return False
+    try:
+        with socket.create_connection((_HOST, eff_port), timeout=max(0.05, float(timeout))):
+            return True
+    except OSError:
+        return False
 
 
 def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "",
@@ -1186,6 +1257,7 @@ def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: s
     headers = {"Accept": "application/json, text/event-stream"}
     if eff_key:
         headers["x-mcp-key"] = eff_key
+        headers["Authorization"] = f"Bearer {eff_key}"
     request_id = 0
 
     def rpc(method, params=None):
@@ -1201,7 +1273,7 @@ def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: s
         if params is None:
             return {}
         text = response.content.decode("utf-8-sig").strip()
-        if text.startswith(("event:", "data:", ":")):
+        if text.startswith(("event:", "data:", "id:", "retry:", ":")):
             chunks = ("\n".join(line[5:].strip() for line in event.splitlines() if line.startswith("data:"))
                       for event in re.split(r"\r?\n\r?\n", text))
         else:

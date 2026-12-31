@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from ..config import get_plugins_dir
 from ..logging_util import get_logger
@@ -258,6 +258,35 @@ def _adapt_palette_for_plugin(raw_palette: Any) -> dict[str, str]:
     if dataclasses.is_dataclass(raw_palette):
         return _adapt_palette_for_plugin(dataclasses.asdict(raw_palette))
     return {}
+
+
+_PLATFORM_LISTEN_URLS = {
+    "网易云音乐": "https://music.163.com/#/search/m/?s=",
+    "netease": "https://music.163.com/#/search/m/?s=",
+    "cloudmusic": "https://music.163.com/#/search/m/?s=",
+    "QQ音乐": "https://y.qq.com/n/ryqq/search?w=",
+    "qq": "https://y.qq.com/n/ryqq/search?w=",
+    "qqmusic": "https://y.qq.com/n/ryqq/search?w=",
+    "酷狗音乐": "https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord=",
+    "kugou": "https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord=",
+    "kgmusic": "https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord=",
+    "Spotify": "https://open.spotify.com/search/",
+    "spotify": "https://open.spotify.com/search/",
+    "Apple Music": "https://music.apple.com/search?term=",
+    "apple music": "https://music.apple.com/search?term=",
+}
+
+
+def build_listen_url(title: str, artist: str = "", platform: str = "") -> str:
+    """Build a safe HTTPS search URL for a recommended track on the target music platform."""
+    query = " ".join(part for part in (str(title or "").strip(), str(artist or "").strip()) if part)
+    plat_raw = str(platform or "").strip()
+    prefix = (
+        _PLATFORM_LISTEN_URLS.get(plat_raw)
+        or _PLATFORM_LISTEN_URLS.get(plat_raw.lower())
+        or _PLATFORM_LISTEN_URLS["网易云音乐"]
+    )
+    return prefix + quote(query, safe="")
 
 
 def _default_open_external_url(url: str) -> bool:
@@ -771,6 +800,15 @@ class CommunityPluginManager:
             raw = _get_current_cover_bytes()
             return {"cover_bytes": raw} if raw else None
 
+        def _is_splayer_connected() -> bool:
+            fn = self._callbacks.get("is_splayer_connected")
+            if not callable(fn):
+                return False
+            try:
+                return bool(fn())
+            except Exception:
+                return False
+
         def _play_track_seamless(title: str, artist: str = "", platform: str = "") -> bool:
             fn = self._callbacks.get("play_track_seamless") or self._callbacks.get("play_in_splayer")
             if not callable(fn):
@@ -784,6 +822,16 @@ class CommunityPluginManager:
                     return False
             except Exception:
                 return False
+
+        def _play_track_or_open_browser(
+            title: str, artist: str = "", platform: str = ""
+        ) -> dict[str, Any]:
+            """Play via SPlayer when connected; otherwise (or on SPlayer failure) fall back to browser."""
+            if _is_splayer_connected() and _play_track_seamless(title, artist, platform):
+                return {"ok": True, "mode": "splayer", "url": ""}
+            url = build_listen_url(title, artist, platform)
+            opened = _open_external_url(url)
+            return {"ok": bool(opened), "mode": "browser", "url": url}
 
         def _get_active_player() -> str:
             fn = self._callbacks.get("get_active_player")
@@ -854,6 +902,9 @@ class CommunityPluginManager:
             "fetch_current_cover": _fetch_current_cover,
             "play_track_seamless": _play_track_seamless,
             "play_in_splayer": _play_track_seamless,
+            "play_track_or_open_browser": _play_track_or_open_browser,
+            "is_splayer_connected": _is_splayer_connected,
+            "build_listen_url": build_listen_url,
             "get_active_player": _get_active_player,
             "get_theme_palette": _get_theme_palette,
             "open_external_url": _open_external_url,
