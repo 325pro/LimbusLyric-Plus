@@ -2805,7 +2805,7 @@ class TestCommunitySPlayerPlaybackFallback:
 
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
+        srv.listen(8)
         port = srv.getsockname()[1]
         try:
             bridge = splayer_bridge.SPlayerBridge(mcp_port=port)
