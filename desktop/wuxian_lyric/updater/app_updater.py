@@ -17,7 +17,7 @@ import time
 import uuid
 import webbrowser
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
@@ -30,6 +30,8 @@ from ..version import (
     MICROSOFT_STORE_PRODUCT_ID,
     OFFICIAL_SITE_URL,
     is_newer_version,
+    is_prerelease_version,
+    preview_manifest_urls as default_preview_urls,
     parse_version_key,
     update_manifest_urls,
 )
@@ -101,6 +103,7 @@ class UpdateCandidate:
     size: int
     html_url: str
     filename: str = ""
+    prerelease: bool = False
 
     @property
     def has_verified_download(self) -> bool:
@@ -446,6 +449,7 @@ class AppUpdater:
         *,
         manifest_url: str | None = None,
         manifest_urls: tuple[str, ...] | None = None,
+        preview_manifest_urls: tuple[str, ...] | None = None,
         updates_dir: Path | None = None,
         current_version: str = APP_VERSION,
         allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_UPDATE_HOSTS,
@@ -453,6 +457,9 @@ class AppUpdater:
         self.manifest_urls = (manifest_url,) if manifest_url is not None else (
             update_manifest_urls() if manifest_urls is None else tuple(manifest_urls)
         )
+        if preview_manifest_urls is None:
+            preview_manifest_urls = () if manifest_url is not None else default_preview_urls()
+        self.preview_manifest_urls = tuple(preview_manifest_urls)
         if not self.manifest_urls:
             raise UpdateError("未配置更新通道")
         self.manifest_url = self.manifest_urls[0]
@@ -598,6 +605,7 @@ class AppUpdater:
             size=size,
             html_url=html_url,
             filename=filename,
+            prerelease=bool(payload.get("prerelease")) or is_prerelease_version(raw_version),
         )
 
     def check_for_updates(self) -> UpdateCandidate | None:
@@ -611,6 +619,8 @@ class AppUpdater:
                 if parse_version_key(version)[:3] == (0, 0, 0):
                     raise UpdateError("更新清单缺少有效版本号")
                 found = self.parse_candidate(payload)
+                if found and found.prerelease and not is_prerelease_version(self.current_version):
+                    continue
                 if found is not None and (candidate is None or
                                           parse_version_key(found.version) > parse_version_key(candidate.version)):
                     candidate = found
@@ -622,6 +632,21 @@ class AppUpdater:
         if candidate is not None:
             self._log.info("Update available: v%s (current v%s)", candidate.version, self.current_version)
         return candidate
+
+    def check_for_preview_updates(self, *, raise_on_error: bool = False) -> UpdateCandidate | None:
+        best = None
+        errors = []
+        for url in self.preview_manifest_urls:
+            try:
+                found = self.parse_candidate(self.fetch_manifest_json(url))
+                if found and (best is None or parse_version_key(found.version) > parse_version_key(best.version)):
+                    best = replace(found, prerelease=True)
+            except Exception as exc:
+                errors.append(str(exc))
+                self._log.warning("Preview channel unavailable: %s (%s)", url, exc)
+        if raise_on_error and errors and len(errors) == len(self.preview_manifest_urls):
+            raise UpdateError("；".join(errors))
+        return best
 
     # ------------------------------------------------------------------
     # Verified artifact download
@@ -643,9 +668,11 @@ class AppUpdater:
         if candidate.size > MAX_UPDATE_ARTIFACT_BYTES:
             raise UpdateError("更新包大小超出安全上限")
 
-        self.updates_dir.mkdir(parents=True, exist_ok=True)
+        # Identically named preview packages must never replace a staged stable installer.
+        download_dir = self.updates_dir / "preview" if candidate.prerelease else self.updates_dir
+        download_dir.mkdir(parents=True, exist_ok=True)
         filename = _sanitize_download_filename(candidate.filename, url, candidate.version)
-        final_path = self.updates_dir / filename
+        final_path = download_dir / filename
 
         # Fast-path reuse if an already downloaded file matches exact SHA-256.
         if final_path.is_file() and not final_path.is_symlink():
@@ -682,7 +709,7 @@ class AppUpdater:
                 mode="wb",
                 prefix=f".{filename}.",
                 suffix=".part",
-                dir=str(self.updates_dir),
+                dir=str(download_dir),
                 delete=False,
             ) as out_fh:
                 part_path = Path(out_fh.name)

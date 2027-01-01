@@ -81,7 +81,7 @@ from .ui import (
 )
 from .updater import AppUpdater, UpdateCandidate, UpdateError
 from .updater.app_updater import is_windows_store_msix, open_store_update
-from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION, is_newer_version
+from .version import APP_EN_NAME, APP_ID, APP_NAME, APP_VERSION, is_newer_version, parse_version_key
 
 _COVER_CACHE_CAPACITY = 24
 _MAX_LOCAL_COVER_BYTES = 4 * 1024 * 1024
@@ -558,6 +558,7 @@ class WuxianApplication(QObject):
         # App updater
         self.app_updater = AppUpdater(current_version=APP_VERSION)
         self._latest_update_candidate: UpdateCandidate | None = None
+        self._latest_preview_candidate: UpdateCandidate | None = None
         self._staged_app_update: tuple[Path, UpdateCandidate] | None = None
         self._auto_staging_version: str = ""
         self._applied_update_on_exit: bool = False
@@ -808,6 +809,8 @@ class WuxianApplication(QObject):
             if not self._silent_updates_enabled() or not self.app_updater.can_silent_install():
                 return
             artifact, candidate = self._staged_app_update
+            if candidate.prerelease:
+                return
             self._applied_update_on_exit = True
 
             def _apply() -> None:
@@ -908,6 +911,7 @@ class WuxianApplication(QObject):
 
         mw.app_update_check_requested.connect(lambda: self.check_app_updates(silent_if_latest=False))
         mw.app_update_download_install_requested.connect(self.download_and_apply_app_update)
+        mw.app_preview_update_download_install_requested.connect(self.download_and_apply_preview_update)
         mw.quit_requested.connect(self._quit_app)
 
         self._sync_splayer_ai_auto_save()
@@ -2145,6 +2149,8 @@ class WuxianApplication(QObject):
         elif event_type == "app_update_checked":
             self._update_check_busy = False
             candidate = payload.get("candidate")
+            self._latest_preview_candidate = payload.get("preview_candidate")
+            self.main_window.set_app_preview_update_result(self._latest_preview_candidate)
             error = str(payload.get("error") or "")
             if error:
                 self.main_window.set_app_update_result(self._latest_update_candidate, error=error)
@@ -2167,6 +2173,8 @@ class WuxianApplication(QObject):
             artifact = payload.get("artifact")
             if artifact is not None:
                 self._staged_app_update = (Path(artifact), candidate)
+            if self._update_install_busy:
+                return
             if install_now and artifact is not None:
                 self.download_and_apply_app_update()
             else:
@@ -2177,14 +2185,22 @@ class WuxianApplication(QObject):
             msg = str(payload.get("message") or "")
             should_exit = bool(payload.get("should_exit"))
             self._update_install_busy = False
-            self._staged_app_update = None
+            preview = bool(payload.get("preview"))
+            if preview:
+                if ok:
+                    self._latest_preview_candidate = None
+                self.main_window.set_app_preview_update_result(self._latest_preview_candidate)
+            else:
+                self._staged_app_update = None
+                if ok:
+                    self._latest_update_candidate = None
             if ok:
-                self._latest_update_candidate = None
                 self._applied_update_on_exit = should_exit
             self.main_window.set_app_update_result(
                 self._latest_update_candidate, info_message=msg if ok else "", error="" if ok else msg
             )
-            self.main_window.set_app_update_banner_state(self._latest_update_candidate)
+            if not preview:
+                self._refresh_update_banner()
             if ok and should_exit:
                 # Never block relaunch shutdown with a modal QMessageBox (P1-R1):
                 # display a non-blocking status notification and exit promptly.
@@ -3386,6 +3402,8 @@ class WuxianApplication(QObject):
 
     def _refresh_update_banner(self) -> None:
         candidate = self._latest_update_candidate
+        if candidate and candidate.prerelease:
+            candidate = None
         staged = False
         progress = ""
         if candidate is not None:
@@ -3400,7 +3418,8 @@ class WuxianApplication(QObject):
     def _stage_app_update_if_enabled(self) -> None:
         candidate = self._latest_update_candidate
         if (self._closed or self._update_install_busy or self._update_check_busy or self._auto_staging_version
-                or not candidate or not candidate.has_verified_download or not self._silent_updates_enabled()
+                or not candidate or candidate.prerelease or not candidate.has_verified_download
+                or not self._silent_updates_enabled()
                 or is_windows_store_msix() or self._staged_artifact(candidate) is not None):
             return
         self._auto_staging_version = candidate.version
@@ -3427,21 +3446,27 @@ class WuxianApplication(QObject):
             self.main_window.set_app_update_checking()
 
         def _worker() -> None:
+            candidate = preview_candidate = None
+            error = ""
             try:
                 candidate = self.app_updater.check_for_updates()
-                self._ui_queue.put(
-                    (
-                        "app_update_checked",
-                        {"candidate": candidate, "error": "", "silent_if_latest": silent_if_latest},
-                    )
-                )
-            except (UpdateError, Exception) as exc:
-                self._ui_queue.put(
-                    (
-                        "app_update_checked",
-                        {"candidate": None, "error": str(exc), "silent_if_latest": silent_if_latest},
-                    )
-                )
+            except Exception as exc:
+                error = str(exc)
+            try:
+                check_preview = getattr(self.app_updater, "check_for_preview_updates", None)
+                if callable(check_preview):
+                    preview_candidate = check_preview()
+                if candidate and preview_candidate and (
+                    parse_version_key(preview_candidate.version) <= parse_version_key(candidate.version)
+                ):
+                    preview_candidate = None
+            except Exception as exc:
+                self.logger.warning("Preview check unavailable: %s", exc)
+                preview_candidate = None
+            self._ui_queue.put(("app_update_checked", {
+                "candidate": candidate, "preview_candidate": preview_candidate,
+                "error": error, "silent_if_latest": silent_if_latest,
+            }))
 
         threading.Thread(target=_worker, name="Wuxian-App-UpdateCheck", daemon=True).start()
 
@@ -3463,10 +3488,39 @@ class WuxianApplication(QObject):
             self.main_window.set_app_update_progress(0, 0)
             self.main_window.set_app_update_banner_state(candidate, progress_text="下载校验完成后将立即升级…")
             return
-        staged = self._staged_artifact(candidate)
+        self._start_update_install(candidate, preview=False)
+
+    def download_and_apply_preview_update(self) -> None:
+        if self._closed or self._update_install_busy or self._applied_update_on_exit or self._update_check_busy:
+            return
+        if is_windows_store_msix():
+            _, message = open_store_update()
+            self.main_window.statusBar().showMessage(message, 8000)
+            return
+        candidate = self._latest_preview_candidate
+        if candidate is None or not candidate.has_verified_download:
+            return
+        answer = QMessageBox.question(
+            self.main_window, "手动升级至测试版本",
+            f"下载测试版 v{candidate.version} 并在 SHA-256 校验通过后原位升级吗？\n\n"
+            "本地配置与歌词将保留。测试版不会自动静默下载安装。"
+            "后续发布更高版本的正式版时，您可以正常升级回正式版。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if (answer == QMessageBox.StandardButton.Yes and not self._closed
+                and not self._update_install_busy and not self._update_check_busy
+                and not self._applied_update_on_exit and candidate == self._latest_preview_candidate):
+            self._start_update_install(candidate, preview=True)
+
+    def _start_update_install(self, candidate: UpdateCandidate, *, preview: bool) -> None:
+        staged = None if preview else self._staged_artifact(candidate)
         self._update_install_busy = True
         self.main_window.set_app_update_progress(0, candidate.size)
-        self.main_window.set_app_update_banner_state(candidate, progress_text="正在校验并安装…" if staged else "正在下载更新…")
+        if not preview:
+            self.main_window.set_app_update_banner_state(
+                candidate, progress_text="正在校验并安装…" if staged else "正在下载更新…"
+            )
 
         def _worker() -> None:
             try:
@@ -3487,15 +3541,16 @@ class WuxianApplication(QObject):
                     and Path(os.environ.get("APPIMAGE", "")).is_file()
                 ))
                 self._ui_queue.put(
-                    ("app_update_applied", {"ok": ok, "message": msg, "should_exit": relaunching})
+                    ("app_update_applied", {"preview": preview, "ok": ok, "message": msg, "should_exit": relaunching})
                 )
             except (UpdateError, Exception) as exc:
                 self.logger.warning("App update download/apply failed: %s", exc)
                 self._ui_queue.put(
-                    ("app_update_applied", {"ok": False, "message": str(exc), "should_exit": False})
+                    ("app_update_applied", {"preview": preview, "ok": False, "message": str(exc), "should_exit": False})
                 )
 
-        threading.Thread(target=_worker, name="Wuxian-App-UpdateDownload", daemon=True).start()
+        name = "Wuxian-Preview-Download" if preview else "Wuxian-App-UpdateDownload"
+        threading.Thread(target=_worker, name=name, daemon=True).start()
 
     def quit(self) -> None:
         """Public exit helper shutting down cleanly and exiting the Qt event loop."""

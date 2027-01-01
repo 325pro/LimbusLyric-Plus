@@ -835,6 +835,7 @@ class MainWindow(QMainWindow):
     # App updater signals
     app_update_check_requested = Signal()
     app_update_download_install_requested = Signal()
+    app_preview_update_download_install_requested = Signal()
 
     # Lifecycle signal
     quit_requested = Signal()
@@ -3539,6 +3540,24 @@ class MainWindow(QMainWindow):
         u_btns.addStretch(1)
         u_lay.addLayout(u_btns)
 
+        preview_head = QHBoxLayout()
+        preview_head.addWidget(_make_section_label("🧪 测试版本通道"), 1)
+        preview_badge = QLabel("仅手动升级 · 不自动静默更新")
+        preview_badge.setProperty("badge", True)
+        preview_head.addWidget(preview_badge)
+        u_lay.addLayout(preview_head)
+        self._preview_update_lbl = QLabel()
+        self._preview_update_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self._preview_update_lbl.setWordWrap(True)
+        self._preview_update_lbl.setProperty("muted", True)
+        u_lay.addWidget(self._preview_update_lbl)
+        self._install_preview_btn = QPushButton()
+        self._install_preview_btn.setProperty("tonal", True)
+        self._install_preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._install_preview_btn.clicked.connect(self.app_preview_update_download_install_requested.emit)
+        u_lay.addWidget(self._install_preview_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.set_app_preview_update_result(None)
+
         u_checks = QGridLayout()
         u_checks.setHorizontalSpacing(18)
         u_checks.setVerticalSpacing(8)
@@ -4669,11 +4688,29 @@ QPushButton#WarmFeedbackButton:pressed {
         else:
             self._update_banner.setVisible(self._update_banner_visible)
 
+    def set_app_preview_update_result(self, candidate: UpdateCandidate | None) -> None:
+        available = candidate is not None and candidate.has_verified_download
+        self._install_preview_btn.setVisible(available)
+        self._install_preview_btn.setEnabled(available and not self._update_busy)
+        if candidate is None:
+            self._preview_update_lbl.setText(
+                f"当前暂无高于 v{APP_VERSION} 的测试版本。有新测试版时会在此直接显示，仅在您手动点击后才会下载安装。"
+            )
+            return
+        size_txt = _format_bytes(candidate.size) if candidate.size > 0 else "官方发行包"
+        first_line = (candidate.body.strip() or candidate.name or "测试版").splitlines()[0][:100]
+        note = "不会自动静默下载，需手动点击升级" if available else "暂无可校验的安装包"
+        self._preview_update_lbl.setText(
+            f"发现测试版本 v{candidate.version}（{size_txt}）· {first_line}（{note}）"
+        )
+        self._install_preview_btn.setText(f"↓ 手动下载并升级至测试版 v{candidate.version}")
+
     def set_app_update_checking(self) -> None:
         self._update_banner_btn.setEnabled(False)
         self._update_busy = True
         self._check_update_btn.setEnabled(False)
         self._install_update_btn.setEnabled(False)
+        self._install_preview_btn.setEnabled(False)
         self._update_progress.setVisible(True)
         self._update_progress.setRange(0, 0)
         self._update_status_lbl.setText("正在连接官方更新通道检查新版本…")
@@ -4683,6 +4720,7 @@ QPushButton#WarmFeedbackButton:pressed {
         self._update_busy = True
         self._check_update_btn.setEnabled(False)
         self._install_update_btn.setEnabled(False)
+        self._install_preview_btn.setEnabled(False)
         self._update_progress.setVisible(True)
         if total > 0:
             pct = max(0, min(100, round(received * 100 / total)))
@@ -4703,6 +4741,7 @@ QPushButton#WarmFeedbackButton:pressed {
         info_message: str = "",
     ) -> None:
         self._update_busy = False
+        self._install_preview_btn.setEnabled(not self._install_preview_btn.isHidden())
         self._update_candidate = candidate
         self._update_banner_btn.setEnabled(candidate is not None and candidate.has_verified_download)
         self._check_update_btn.setEnabled(True)

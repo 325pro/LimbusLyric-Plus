@@ -5,11 +5,11 @@ export const feedbackRoute = '#/feedback'
 export const official = 'https://aiwuxian.cc/app/'
 export const edgeAddonUrl = 'https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk'
 export const groupNumber = '1092800713'
-export const pcVersion = '3.1.2'
+export const pcVersion = '3.1.3'
 export const pcLegacyArchiveVersion = '2.1.1'
 export const pcBetaVersion = '3.1.3-beta1'
 export const communityPluginPcVersion = '1.5.2'
-export const linuxVersion = '3.1.2'
+export const linuxVersion = '3.1.3'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
 export const linuxInstallWgetCmd = `f=$(mktemp) && wget --no-config --max-redirect=0 --https-only -qO "$f" https://aiwuxian.cc/app/install_lazy.sh && bash "$f" --bundle; rm -f "$f"`
@@ -43,8 +43,8 @@ export interface Stats {
 }
 
 export const pcPackages = {
-  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v3.1.2.zip', size: '197.0 MB' },
-  setup: { url: '/app/WuxianLyric_PC_v3.1.2_Setup.exe', size: '32.9 MB' },
+  bundle: { url: '/app/WuxianLyric_PC_SPlayer_AI_v3.1.3.zip', size: '197.1 MB' },
+  setup: { url: '/app/WuxianLyric_PC_v3.1.3_Setup.exe', size: '32.9 MB' },
 }
 
 export const pcLegacyPackages = {
@@ -53,11 +53,11 @@ export const pcLegacyPackages = {
 }
 
 export const linuxPackages = {
-  deb: { url: '/app/WuxianLyric_v3.1.2_amd64.deb', size: '39.0 MB' },
-  rpm: { url: '/app/WuxianLyric-3.1.2-1.x86_64.rpm', size: '155.8 MB' },
-  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.2.tar.gz', size: '332.1 MB' },
-  universal: { url: '/app/WuxianLyric-v3.1.2-x86_64.AppImage', size: '46.7 MB' },
-  wayland: { url: '/app/WuxianLyric-v3.1.2-wayland-x86_64.AppImage', size: '182.2 MB' },
+  deb: { url: '/app/WuxianLyric_v3.1.3_amd64.deb', size: '38.6 MB' },
+  rpm: { url: '/app/WuxianLyric-3.1.3-1.x86_64.rpm', size: '155.8 MB' },
+  bundle: { url: '/app/WuxianLyric_Linux_SPlayer_AI_v3.1.3.tar.gz', size: '331.3 MB' },
+  universal: { url: '/app/WuxianLyric-v3.1.3-x86_64.AppImage', size: '45.9 MB' },
+  wayland: { url: '/app/WuxianLyric-v3.1.3-wayland-x86_64.AppImage', size: '182.2 MB' },
 }
 
 export const pcUpgradeHighlights = [
@@ -69,8 +69,20 @@ export const pcUpgradeHighlights = [
   '🔄 开启自动更新后，主程序在后台下载校验，退出时静默升级。已安装的社区插件可在空闲时自动更新。全局单实例可避免重复启动。',
 ]
 
-const pcHotfix312: Release = {
+const pcHotfix313: Release = {
   version: pcVersion,
+  date: '2027-01-01',
+  title: '静默稳定性更新 · 修复部分歌曲歌词异常变小 · 乐友广场 v1.5.2 · 软件内手动测试版通道',
+  notes: [
+    '本次为静默小版本更新（软件内不再自动弹出更新公告弹窗，公告留存于官网与 GitHub Releases），开启自动静默更新的用户将在退出时自动原位升级。',
+    '彻底修复部分歌曲歌词突然异常变小或看不见的三类根因：随机艺术字体池与自选字体选择器跳过 Fixedsys / System / Terminal / Small Fonts 等不可缩放点阵字体（旧配置命中自动回退默认字体）；统一清洗歌词中的制表符、换行与软连字符（1:1 保持逐字时间轴对齐）并过滤 Qt 6.12 异常紧边界尺寸；较矮显示区域自适应收敛随机倾角（严格保留手动锁定角度）并按可用空间调整经典巴士 3D 透视强度。',
+    '合入外部贡献者 PR #6（感谢 @MRWind999）并同步热更巴士乐友广场 PC 插件至 v1.5.2（已装用户自动无感更新）：按 SPlayer-Next 连接状态与本地 MCP 可达性智能分流，未连接时单曲一键收听与歌单连播均零等待自动回退已装播放器或浏览器，同时增强 MCP 双鉴权头、SSE 帧解析与配置发现。',
+    '在「设置 → 版本更新与更新公告」新增独立「🧪 测试版本通道」：正式版用户可直接看到最新测试版本并一键手动确认、SHA-256 校验原位升级（绝不后台自动下载或退出静默安装），大幅降低尝鲜测试门槛；后续发布更高正式版时可平滑升级回正式版。',
+  ],
+}
+
+const pcHotfix312: Release = {
+  version: '3.1.2',
   date: '2026-12-30',
   title: '诚挚致歉与紧急热修 · 修复广场一键收听跳转网易云 & Wayland 悬浮窗拉伸',
   notes: [
@@ -106,7 +118,16 @@ export const pcBetaRelease: Release = {
 
 export const linuxLog: Release[] = [
   {
-    version: linuxVersion, date: '2026-12-30', title: '诚挚致歉与紧急热修 · 修复 Wayland 平铺悬浮窗拉伸 & 广场 SPlayer 直连播放',
+    version: linuxVersion, date: '2027-01-01', title: '静默稳定性更新 · 修复歌词异常变小 · 乐友广场 v1.5.2 · 软件内手动测试版通道',
+    notes: [
+      '本次为静默更新（软件内不自动弹出更新公告），全部 5 种 Linux 安装包（通用 AppImage / 原生 Wayland AppImage / .deb / .rpm / SPlayer AI 整合包）与一行懒人脚本同步升级至 v3.1.3。',
+      '彻底修复部分歌曲歌词异常变小或看不见的问题：过滤不可缩放点阵字体、清洗制表符/换行/软连字符并校验异常紧边界尺寸；较矮显示区域自适应收敛随机倾角（保留手动锁定角度）与经典巴士 3D 透视强度。',
+      '合入外部贡献者 PR #6（感谢 @MRWind999）并同步热更社区插件 v1.5.2：按 SPlayer-Next 连接态与本地 MCP 可达性分流，未连接秒回退浏览器/已装播放器；扩展 Linux 多路径（SPlayer / splayer / ~/.local/share）、嵌套 mcp 节点与 access_key 别名发现。',
+      '在「设置 → 版本更新与更新公告」新增独立「🧪 测试版本通道」：正式版用户可在软件内直见测试版并手动点击一键校验升级（AppImage 原位原子替换，永不自动静默安装测试版）。',
+    ],
+  },
+  {
+    version: '3.1.2', date: '2026-12-30', title: '诚挚致歉与紧急热修 · 修复 Wayland 平铺悬浮窗拉伸 & 广场 SPlayer 直连播放',
     notes: [
       '向这两天受连续 Bug 与频繁更新困扰的每一位乐友诚挚道歉！非常感谢 Linux 用户发来实拍图和日志帮助我们第一时间定位根因。',
       '彻底修复 Hyprland / Niri / Sway 等 Wayland 平铺 WM 下 AI 乐评桌面悬浮胶囊被拉伸成巨型红圆、顶部灵动岛和桌面条被拉伸成半屏黑方块的问题：AI 胶囊接入 Wayland layer-shell 与 X11 防平铺标记，三类悬浮窗统一锁定 setFixedSize 并约束绘制边界，同时修复子控件提前建句柄导致的 layer-shell 绑定遗漏。',
@@ -247,6 +268,7 @@ export const linuxLog: Release[] = [
 ]
 
 export const pcLog: Release[] = [
+  pcHotfix313,
   pcHotfix312,
   pcHotfix311,
   {

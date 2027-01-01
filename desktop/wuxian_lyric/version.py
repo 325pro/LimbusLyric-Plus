@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.1.3-beta1"
-CORE_ENGINE_VERSION = "3.1.3-beta1"
+APP_VERSION = "3.1.3"
+CORE_ENGINE_VERSION = "3.1.3"
 EDGE_ADDON_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk"
 MICROSOFT_STORE_PRODUCT_ID = "9NK65FKTB0SJ"
 AI_PLUGIN_VERSION = "1.5.1"
@@ -25,6 +25,16 @@ GITHUB_RELEASES_API_URL = "https://api.github.com/repos/325pro/WuxianLyric/relea
 PC_BETA_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/beta/pc_beta_version.json"
 PC_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/pc_version.json"
 LINUX_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/linux_version.json"
+
+
+PC_PREVIEW_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/beta/pc_preview_version.json"
+LINUX_PREVIEW_UPDATE_MANIFEST_URL = "https://aiwuxian.cc/app/beta/linux_preview_version.json"
+
+
+def preview_manifest_urls() -> tuple[str, ...]:
+    if sys.platform.startswith("linux"):
+        return (LINUX_PREVIEW_UPDATE_MANIFEST_URL,)
+    return (PC_PREVIEW_UPDATE_MANIFEST_URL,)
 
 
 def update_manifest_urls() -> tuple[str, ...]:
@@ -59,6 +69,11 @@ def parse_version_key(raw: str | None) -> tuple[int, int, int, int, int]:
     return (major, minor, patch, stage_rank, stage_num)
 
 
+def is_prerelease_version(raw: str | None) -> bool:
+    key = parse_version_key(raw)
+    return key[:3] != (0, 0, 0) and key[3] < 3
+
+
 def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
     """Return True iff candidate represents a strictly newer version than current."""
     cand_key = parse_version_key(candidate)
@@ -71,25 +86,13 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 RELEASE_ANNOUNCEMENT = {
     "popup_enabled": False,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} · 测试版",
-    "title": "修复部分歌曲歌词突然变小或看不见的问题",
-    "subtitle": "感谢反馈。我们修复了随机字体、特殊字符和长句排版导致的字号异常。",
+    "badge": f"v{APP_VERSION} · 体验与稳定性更新",
+    "title": "歌词显示更稳定，播放与升级更灵活",
+    "subtitle": "修复部分歌曲歌词异常变小的问题，优化乐友广场播放与版本更新。",
     "highlights": [
-        (
-            "随机字体按设定字号显示",
-            "跳过 Fixedsys、System 等无法缩放的点阵字体。旧配置或单曲设置命中这些字体时自动使用默认字体。",
-        ),
-        (
-            "特殊字符不再撑大歌词边框",
-            "处理制表符、换行和软连字符，过滤异常字形尺寸，避免整句歌词和译文被缩成小点。",
-        ),
-        (
-            "长句和双语歌词更易读",
-            "显示区域较矮时自动减小随机倾角，保留手动锁定的角度。经典巴士 3D 会按可用空间调整透视强度。",
-        ),
-        (
-            "巴士乐友广场插件 v1.5.2",
-            "按 SPlayer-Next 连接状态选择播放方式。未连接时跳过等待，优先使用已安装的播放器，没有可用客户端时立即回退到浏览器。",
-        ),
+        ("歌词字号恢复正常", "跳过不可缩放的点阵字体，避免特殊字符导致整句歌词缩小或消失。"),
+        ("长句与双语歌词更易读", "根据显示区域调整随机倾角与 3D 透视，保留手动锁定的角度。"),
+        ("巴士乐友广场 v1.5.2", "按 SPlayer 连接状态选择播放器，未连接时立即回退到其他客户端或浏览器。"),
+        ("设置页可查看测试版本", "仅在您手动确认后下载、校验并升级。测试版不会在后台自动下载或退出时安装。"),
     ],
 }

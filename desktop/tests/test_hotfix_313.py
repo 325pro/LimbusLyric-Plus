@@ -16,7 +16,13 @@ from wuxian_lyric.lyric_text import compact_lyric_text
 from wuxian_lyric.models import LyricWord
 from wuxian_lyric.overlays import teleprompter_window as tp
 from wuxian_lyric.overlays.display_area import PixelBounds
-from wuxian_lyric.version import APP_VERSION, CORE_ENGINE_VERSION, RELEASE_ANNOUNCEMENT, parse_version_key
+from wuxian_lyric.config import ConfigManager
+from wuxian_lyric.ui.main_window import MainWindow
+from wuxian_lyric.updater.app_updater import AppUpdater, UpdateCandidate, UpdateError
+from wuxian_lyric.version import (
+    APP_VERSION, CORE_ENGINE_VERSION, RELEASE_ANNOUNCEMENT, is_prerelease_version,
+    parse_version_key, preview_manifest_urls,
+)
 
 
 @pytest.fixture
@@ -186,6 +192,92 @@ def test_playlist_skips_disconnected_splayer(community, pref):
 
 
 def test_beta_version_order_and_announcement():
-    assert APP_VERSION == CORE_ENGINE_VERSION == "3.1.3-beta1"
-    assert parse_version_key("3.1.3") > parse_version_key(APP_VERSION) > parse_version_key("3.1.2")
+    assert APP_VERSION == CORE_ENGINE_VERSION == "3.1.3"
+    assert parse_version_key("3.1.3") > parse_version_key("3.1.3-beta1") > parse_version_key("3.1.2")
     assert RELEASE_ANNOUNCEMENT["popup_enabled"] is False
+
+
+@pytest.mark.parametrize("platform, filename", [
+    ("win32", "pc_preview_version.json"), ("linux", "linux_preview_version.json"),
+])
+def test_preview_manifest_urls(monkeypatch, platform, filename):
+    monkeypatch.setattr("wuxian_lyric.version.sys.platform", platform)
+    assert preview_manifest_urls() == ("https://aiwuxian.cc/app/beta/" + filename,)
+
+
+def test_preview_detection():
+    for raw in ("3.1.4-alpha1", "3.1.4-beta1", "3.1.4-rc1"):
+        assert is_prerelease_version(raw)
+    for raw in ("3.1.3", "0.0.0-beta1", None):
+        assert not is_prerelease_version(raw)
+
+
+def test_preview_isolation_and_offline_fallback(tmp_path, monkeypatch):
+    updater = AppUpdater(current_version="3.1.3", updates_dir=tmp_path,
+                         manifest_urls=("stable", "legacy"), preview_manifest_urls=("preview",))
+    manifests = {
+        "stable": {"version": "3.1.5", "prerelease": True},
+        "legacy": {"version": "3.1.4-beta2"},
+        "preview": {"version": "3.1.4-beta1"},
+    }
+    monkeypatch.setattr(updater, "fetch_manifest_json", manifests.__getitem__)
+    assert updater.check_for_updates() is None
+    found = updater.check_for_preview_updates()
+    assert found.prerelease and found.version == "3.1.4-beta1"
+    manifests["preview"] = {"version": "3.1.4"}
+    assert updater.check_for_preview_updates().prerelease
+    for exc in (UpdateError("HTTP 404"), OSError("offline")):
+        monkeypatch.setattr(updater, "fetch_manifest_json", Mock(side_effect=exc))
+        assert updater.check_for_preview_updates() is None
+        with pytest.raises(UpdateError):
+            updater.check_for_preview_updates(raise_on_error=True)
+    assert AppUpdater(manifest_url="stable", updates_dir=tmp_path).preview_manifest_urls == ()
+
+
+@pytest.fixture
+def preview_candidate():
+    return UpdateCandidate("3.1.4-beta1", "测试版", "更新说明", "https://aiwuxian.cc/app/test.exe",
+                           "a" * 64, 1024, "", prerelease=True)
+
+
+def test_preview_button_is_manual_only(qapp, isolated_env, preview_candidate):
+    mw = MainWindow(ConfigManager(path=isolated_env["config"] / "preview.json"))
+    try:
+        mw.set_app_preview_update_result(None)
+        assert mw._install_preview_btn.isHidden()
+        mw.set_app_preview_update_result(preview_candidate)
+        assert not mw._install_preview_btn.isHidden()
+        assert "3.1.4-beta1" in mw._install_preview_btn.text()
+        assert not mw._update_banner_visible and mw._update_banner.isHidden()
+        mw.set_app_update_checking()
+        assert not mw._install_preview_btn.isEnabled()
+        mw.set_app_update_result(None)
+        assert mw._install_preview_btn.isEnabled()
+        mw.set_app_update_progress(1, 2)
+        assert not mw._install_preview_btn.isEnabled()
+        mw.set_app_update_result(None, error="offline")
+        assert mw._install_preview_btn.isEnabled()
+    finally:
+        mw.deleteLater()
+
+
+def test_preview_never_stages_or_installs_on_exit(monkeypatch, preview_candidate, tmp_path):
+    controller = SimpleNamespace(
+        _latest_update_candidate=None, _latest_preview_candidate=preview_candidate,
+        _closed=False, _update_install_busy=False, _update_check_busy=False,
+        _auto_staging_version="", _applied_update_on_exit=False, _silent_updates_enabled=lambda: True,
+        _staged_app_update=None, app_updater=Mock(), main_window=Mock(),
+    )
+    thread = Mock()
+    monkeypatch.setattr("wuxian_lyric.app.threading.Thread", thread)
+    WuxianApplication._stage_app_update_if_enabled(controller)
+    # A mislabeled channel or stale staged entry must not bypass the manual-only rule.
+    controller._latest_update_candidate = preview_candidate
+    WuxianApplication._stage_app_update_if_enabled(controller)
+    WuxianApplication._refresh_update_banner(controller)
+    assert controller.main_window.set_app_update_banner_state.call_args.args[0] is None
+    controller._staged_app_update = (tmp_path / "preview.exe", preview_candidate)
+    WuxianApplication._apply_staged_on_exit(controller)
+    thread.assert_not_called()
+    controller.app_updater.download_update.assert_not_called()
+    controller.app_updater.apply_update.assert_not_called()
