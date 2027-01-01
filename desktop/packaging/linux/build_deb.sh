@@ -25,6 +25,7 @@ m = re.search(r'^APP_VERSION\s*=\s*[\"\x27]([^\"\x27]+)[\"\x27]', text, re.M)
 print(m.group(1) if m else '3.0.1')
 ")}"
 
+DEB_VERSION="${VERSION//-/\~}"
 APPDIR_SRC="${APPDIR_SRC:-${DESKTOP_DIR}/build/linux_appimage/AppDir}"
 BUILD_ROOT="${BUILD_ROOT:-${DESKTOP_DIR}/build/linux_deb}"
 DIST_DIR="${DIST_DIR:-${DESKTOP_DIR}/dist}"
@@ -128,7 +129,7 @@ INSTALLED_KB="$(du -sk "${PKG_ROOT}/opt" "${PKG_ROOT}/usr" | awk '{sum += $1} EN
 
 cat > "${PKG_ROOT}/DEBIAN/control" <<EOF
 Package: wuxian-lyric
-Version: ${VERSION}
+Version: ${DEB_VERSION}
 Section: sound
 Priority: optional
 Architecture: amd64

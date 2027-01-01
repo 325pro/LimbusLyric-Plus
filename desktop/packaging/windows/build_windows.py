@@ -300,10 +300,15 @@ def build_inno_installer(
     iss_bom = build_root / "WuxianLyric_Setup_utf8bom.iss"
     iss_bom.write_text(SETUP_ISS_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8-sig")
 
+    match = re.match(r"^([0-9]+\.[0-9]+\.[0-9]+)", version)
+    if not match:
+        raise ValueError(f"Expected a major.minor.patch version, got {version!r}")
+    numeric_version = f"{match.group(1)}.0"
     base_name = f"WuxianLyric-v{version}-win64-Setup"
     cmd = [
         str(iscc),
         f"/DMyAppVersion={version}",
+        f"/DMyAppNumericVersion={numeric_version}",
         f"/DPayloadDir={payload_dir.resolve()}",
         f"/DOutDir={output_dir.resolve()}",
         f"/DOutputBaseFilename={base_name}",

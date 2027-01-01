@@ -9,8 +9,8 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.1.2"
-CORE_ENGINE_VERSION = "3.1.2"
+APP_VERSION = "3.1.3-beta1"
+CORE_ENGINE_VERSION = "3.1.3-beta1"
 EDGE_ADDON_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk"
 MICROSOFT_STORE_PRODUCT_ID = "9NK65FKTB0SJ"
 AI_PLUGIN_VERSION = "1.5.1"
@@ -69,31 +69,27 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 
 
 RELEASE_ANNOUNCEMENT = {
-    "popup_enabled": True,
+    "popup_enabled": False,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} · 诚挚致歉与紧急热修",
-    "title": f"v{APP_VERSION} · 非常抱歉，这几天的 Bug 和频繁更新给大家添麻烦了",
-    "subtitle": "这两天大版本升级连续出现老配置漏迁、网易云识别异常、广场一键收听误拉起网易云，以及 Linux Wayland 下悬浮窗被平铺拉伸的问题，真的很对不起大家，也非常感谢第一时间发反馈和截屏帮我们定位的每一位乐友。",
+    "badge": f"v{APP_VERSION} · 测试版",
+    "title": "修复部分歌曲歌词突然变小或看不见的问题",
+    "subtitle": "感谢反馈。我们修复了随机字体、特殊字符和长句排版导致的字号异常。",
     "highlights": [
         (
-            "向所有受影响的乐友诚挚道歉",
-            "把不够稳妥的改动推给大家、还害大家连续升级几次，是我们的测试和把关没做到位。"
-            "接下来我们会放慢发版节奏、先把每个平台的实机体验打磨扎实，不再让大家折腾。",
+            "随机字体按设定字号显示",
+            "跳过 Fixedsys、System 等无法缩放的点阵字体。旧配置或单曲设置命中这些字体时自动使用默认字体。",
         ),
         (
-            "修复乐友广场一键收听误拉起网易云音乐（同步热更插件 v1.5.1）",
-            "恢复了第一优先级的 14568 SPlayer 直连插件播歌通道（连着超级模式无需开启 MCP 即可直接播放），"
-            "补齐便携整合包与运行中 SPlayer-Next 的 MCP 路径自动探测，并同步修复社区插件 v1.5.1 歌单整单连播漏传平台参数的问题。",
+            "特殊字符不再撑大歌词边框",
+            "处理制表符、换行和软连字符，过滤异常字形尺寸，避免整句歌词和译文被缩成小点。",
         ),
         (
-            "修复 Linux Wayland 平铺 WM 下 AI 胶囊变巨型红圆、灵动岛变巨型方块",
-            "为 AI 乐评桌面悬浮胶囊完整接入 Wayland layer-shell 与 X11 防平铺标记，并在 AI 胶囊、顶部灵动岛和桌面条上统一锁定固定尺寸与紧凑绘制边界，"
-            "同时修复句柄提前创建导致 layer-shell 绑定失效的问题，彻底兼容 Hyprland / Niri / Sway。",
+            "长句和双语歌词更易读",
+            "显示区域较矮时自动减小随机倾角，保留手动锁定的角度。经典巴士 3D 会按可用空间调整透视强度。",
         ),
         (
-            "完整保留 v3.1.1 老配置无损找回与 Windows 播放器检测修复",
-            "直接从 v2.x 或 v3.1.0 升级到本版本的用户同样会自动逐文件补迁壁纸、配色、坐标与偏移（原文件从未删除），"
-            "并完整包含网易云 / QQ 音乐 / 酷狗等 Windows 媒体会话修复与零时间轴暂停防归零。",
+            "巴士乐友广场插件 v1.5.2",
+            "按 SPlayer-Next 连接状态选择播放方式。未连接时跳过等待，优先使用已安装的播放器，没有可用客户端时立即回退到浏览器。",
         ),
     ],
 }

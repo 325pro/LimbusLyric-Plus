@@ -39,6 +39,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QWidget
 
 from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
+from ..lyric_text import compact_lyric_text
 from ..models import ActiveLyricFrame, BilingualDisplayMode, ThemePalette
 from ..platform.base import OverlayWindowHelper
 from .desktop_bar_window import (
@@ -689,35 +690,35 @@ class DynamicIslandWindow(GpuOverlayWindow):
         line = frame.current_line
 
         if line is not None:
-            orig = (line.text or "").strip()
-            trans = (line.translation or "").strip()
+            orig = compact_lyric_text(line.text or "")
+            trans = compact_lyric_text(line.translation or "")
             if mode == "bilingual":
-                main = orig or (frame.primary_text or "").strip()
+                main = orig or compact_lyric_text(frame.primary_text or "")
                 sub = (
                     trans
-                    or ((frame.secondary_text or "").strip() if frame.bilingual_mode == "bilingual" else "")
+                    or (compact_lyric_text(frame.secondary_text or "") if frame.bilingual_mode == "bilingual" else "")
                 )
                 if main:
                     return main, (sub if allow_sub else "")
             elif mode == "original":
-                main = orig or (frame.primary_text or "").strip()
+                main = orig or compact_lyric_text(frame.primary_text or "")
                 if main:
                     return main, ""
             else:
                 # mode == "translation"
                 main = (
                     trans
-                    or ((frame.primary_text or "").strip() if frame.bilingual_mode == "translation" else "")
+                    or (compact_lyric_text(frame.primary_text or "") if frame.bilingual_mode == "translation" else "")
                     or orig
                 )
                 if main:
                     return main, ""
 
-        main = (frame.primary_text or "").strip()
-        sub = (frame.secondary_text or "").strip() if (mode == "bilingual" and allow_sub) else ""
+        main = compact_lyric_text(frame.primary_text or "")
+        sub = compact_lyric_text(frame.secondary_text or "") if (mode == "bilingual" and allow_sub) else ""
         if not main and frame.track.is_valid:
-            main = frame.track.title.strip()
-            sub = frame.track.artist.strip() if (mode == "bilingual" and allow_sub) else ""
+            main = compact_lyric_text(frame.track.title)
+            sub = compact_lyric_text(frame.track.artist) if (mode == "bilingual" and allow_sub) else ""
         return main, sub
 
     def _apply_frame_content(self, frame: ActiveLyricFrame, *, force_reproject: bool) -> None:

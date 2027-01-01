@@ -18,7 +18,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 _HISTORY = _HOST = _window = None
 _DarkDialog = None
-USER_AGENT = 'LimbusLyric-Community-PC/1.5.1'
+USER_AGENT = 'LimbusLyric-Community-PC/1.5.2'
 BROWSER_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
 PLATFORMS = ('网易云音乐', 'QQ音乐', '酷狗音乐')
@@ -1239,14 +1239,38 @@ def _running_players():
 
 
 
-def _detect_active_player(host=None):
-    """Detect the user's currently active music player without performing any network I/O."""
+def _host_splayer_connected(host):
+    check = host.get('is_splayer_connected') if isinstance(host, dict) else None
+    if not callable(check):
+        return None
+    try:
+        return bool(check())
+    except Exception:
+        return False
+
+
+def _panel_player(host):
+    # Snapshot the legacy Qt combo before handing playback to a worker.
+    try:
+        combo = getattr(_host_panel(host), 'player_combo', None)
+        return _normalize_player_name(combo.currentText()) if combo is not None else ''
+    except Exception:
+        return ''
+
+
+def _detect_active_player(host=None, host_splayer=None, panel_player='', running=None):
+    if host_splayer is None:
+        host_splayer = _host_splayer_connected(host)
+
+    def allowed(player):
+        return player and (player != 'SPlayer-Next' or host_splayer is not False)
+
     if isinstance(host, dict):
         try:
             getter = host.get('get_active_player')
             if callable(getter):
                 player = _normalize_player_name(getter())
-                if player:
+                if allowed(player):
                     return player
         except Exception:
             pass
@@ -1258,70 +1282,80 @@ def _detect_active_player(host=None):
                     plat = str(track.get('platform') or '').strip()
                     if plat and plat != '其他':
                         player = _normalize_player_name(plat)
-                        if player:
+                        if allowed(player):
                             return player
         except Exception:
             pass
-    try:
-        ext_mod = _ext_manager_module()
-        if ext_mod is not None:
+    if host_splayer is None:
+        try:
+            ext_mod = _ext_manager_module()
             splayer = getattr(ext_mod, '_SPLAYER', None)
             bridge = splayer.get('bridge') if isinstance(splayer, dict) else None
-            if bridge is not None:
-                status = bridge.status() if callable(getattr(bridge, 'status', None)) else {}
+            for check in (getattr(bridge, 'status', None), getattr(ext_mod, 'splayer_direct_status', None)):
+                status = check() if callable(check) else None
                 if isinstance(status, dict) and status.get('online'):
                     return 'SPlayer-Next'
-            status_fn = getattr(ext_mod, 'splayer_direct_status', None)
-            if callable(status_fn):
-                st = status_fn()
-                if isinstance(st, dict) and st.get('online'):
-                    return 'SPlayer-Next'
-        panel = _host_panel(host)
-        if panel is not None:
-            combo = getattr(panel, 'player_combo', None)
-            if combo is not None and callable(getattr(combo, 'currentText', None)):
-                player = _normalize_player_name(combo.currentText())
-                if player:
-                    return player
-    except Exception:
-        pass
-    running = _running_players()
+        except Exception:
+            pass
+    if allowed(panel_player):
+        return panel_player
+    if running is None:
+        running = _running_players()
     for player in ('SPlayer-Next', '网易云音乐', 'QQ音乐', '酷狗音乐', 'Spotify'):
-        if player in running:
+        if player in running and allowed(player):
             return player
     return ''
 
 
 def _splayer_mcp_config():
     candidates = list(_portable_splayer_settings())
-    if os.name != 'nt':
-        root = (Path.home() / 'Library/Application Support' if sys.platform == 'darwin'
-                else Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config'))
-        for name in ('SPlayer-Next', 'splayer-next'):
-            candidates.append(root / name / 'app-data/config/settings.json')
-    appdata = os.environ.get('APPDATA', '')
-    if appdata:
-        candidates.append(Path(appdata) / 'SPlayer-Next' / 'app-data' / 'config' / 'settings.json')
-    local = os.environ.get('LOCALAPPDATA', '')
-    if local:
-        candidates.append(Path(local) / 'SPlayer-Next' / 'app-data' / 'config' / 'settings.json')
+    if sys.platform != 'win32':
+        home = Path.home()
+        roots = [home / 'Library/Application Support'] if sys.platform == 'darwin' else []
+        roots.extend((os.getenv('XDG_CONFIG_HOME'), home / '.config',
+                      os.getenv('XDG_DATA_HOME'), home / '.local/share'))
+        for root in filter(None, roots):
+            for name in ('SPlayer-Next', 'splayer-next', 'SPlayer', 'splayer'):
+                for rel in ('app-data/config/settings.json', 'config/settings.json', 'settings.json'):
+                    candidates.append(Path(root) / name / rel)
+    for key in ('APPDATA', 'LOCALAPPDATA'):
+        if os.getenv(key):
+            candidates.append(Path(os.environ[key]) / 'SPlayer-Next/app-data/config/settings.json')
+
     if sys.platform == 'win32':
         candidates.append(Path(r'D:\S\SPlayer-Next\UserData\app-data\config\settings.json'))
+    fallback = None
     for path in dict.fromkeys(candidates):
         try:
-            if not path.is_file():
-                continue
             data = json.loads(path.read_text(encoding='utf-8-sig'))
-            mcp = data.get('mcp') if isinstance(data, dict) else None
-            if not isinstance(mcp, dict) or not mcp.get('enabled'):
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        nodes = [data.get('mcp')]
+        for section in ('ai', 'server'):
+            parent = data.get(section)
+            if isinstance(parent, dict):
+                nodes.append(parent.get('mcp'))
+        nodes.append(data.get('mcpServer'))
+        for mcp in nodes:
+            if not isinstance(mcp, dict) or mcp.get('enabled', True) is not True:
                 continue
-            port = int(mcp.get('port') or 14559)
+            try:
+                port = int(mcp.get('port', 14559))
+            except (ValueError, TypeError, OverflowError):
+                continue
             if not 1 <= port <= 65535:
                 continue
-            return {'port': port, 'access_key': str(mcp.get('accessKey') or '')}
-        except Exception:
-            continue
-    return None
+            aliases = ('accessKey', 'access_key', 'key', 'token', 'apiKey')
+            keys = (str(mcp.get(k) or '').strip() for k in aliases)
+            key = next((value for value in keys if value), '')
+            config = {'port': port, 'access_key': key}
+            if mcp.get('enabled') is True:
+                return config
+            if mcp and fallback is None:
+                fallback = config
+    return fallback
 
 
 def _mcp_parse_body(response):
@@ -1477,7 +1511,7 @@ def _splayer_mcp_play_playlist(tracks, cancel=None):
         init = rpc(1, 'initialize', {
             'protocolVersion': '2024-11-05',
             'capabilities': {},
-            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.5.1'},
+            'clientInfo': {'name': 'LimbusLyric-Community', 'version': '1.5.2'},
         })
         if not init or init.get('error'):
             return False, 0, total
@@ -1710,7 +1744,7 @@ def _qq_mid(value):
 
 
 def _resolve_listen_target(title, artist, post_platform, pref_player, host=None, active_player='',
-                           netease_song_id='', qq_songmid=''):
+                           netease_song_id='', qq_songmid='', panel_player=''):
     """Resolve seamless in-app playback or whitelisted deep-link/web URL (worker-thread safe)."""
     title = str(title or '').strip()
     artist = str(artist or '').strip()
@@ -1719,10 +1753,6 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
         pref = '跟随当前播放器'
     else:
         pref = pref_player if pref_player in PLAYER_PREFS else '跟随当前播放器'
-    installed = {scheme: _protocol_installed(scheme)
-                 for scheme in ('orpheus', 'qqmusic', 'kugou', 'spotify')}
-    running = _running_players()
-    splayer_ready = ('SPlayer-Next' in running) or bool(_splayer_mcp_config())
     web_map = {
         '网易云音乐': 'netease', 'QQ音乐': 'qq', '酷狗音乐': 'kugou',
         'Spotify': 'spotify', 'Apple Music': 'apple',
@@ -1749,8 +1779,16 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
             'explicit_web': True,
         }
 
+    installed = {scheme: _protocol_installed(scheme)
+                 for scheme in ('orpheus', 'qqmusic', 'kugou', 'spotify')}
+    running = _running_players()
+    host_splayer = _host_splayer_connected(host) if pref in ('跟随当前播放器', 'SPlayer-Next') else None
+
     def is_installed_player(name):
         if name == 'SPlayer-Next':
+            if host_splayer is not None:
+                return host_splayer
+            splayer_ready = 'SPlayer-Next' in running or bool(_splayer_mcp_config())
             return splayer_ready or (isinstance(host, dict) and callable(host.get('play_in_splayer')))
         if name == '网易云音乐':
             return installed['orpheus'] or ('网易云音乐' in running)
@@ -1763,7 +1801,10 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
         return False
 
     if pref == '跟随当前播放器':
-        target = _normalize_player_name(active_player)
+        target = _normalize_player_name(active_player) or _detect_active_player(
+            host, host_splayer, panel_player, running)
+        if target == 'SPlayer-Next' and host_splayer is False:
+            target = ''
         if not target and post_canonical and is_installed_player(post_canonical):
             target = post_canonical
         if not target:
@@ -1772,6 +1813,8 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
                     target = candidate
                     break
         if not target:
+            if host_splayer is False:
+                return {'played': False, 'url': web_url(web_key), 'player': web_labels[web_key]}
             target = post_canonical or '网易云音乐'
     else:
         target = pref
@@ -1779,9 +1822,14 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
     if target == 'SPlayer-Next':
         played = False
         msg = ''
-        if isinstance(host, dict) and callable(host.get('play_in_splayer')):
+        callback = None
+        if host_splayer is not False and isinstance(host, dict):
+            callback = host.get('play_in_splayer')
+            if not callable(callback):
+                callback = host.get('play_track_seamless')
+        if callable(callback):
             try:
-                res = host['play_in_splayer'](title, artist, post_platform)
+                res = callback(title, artist, post_platform)
                 if res is True:
                     played = True
                 elif isinstance(res, dict) and (res.get('played') or res.get('ok')):
@@ -1789,7 +1837,8 @@ def _resolve_listen_target(title, artist, post_platform, pref_player, host=None,
                     msg = str(res.get('msg') or res.get('message') or '')
             except Exception:
                 played = False
-        if not played:
+        # New hosts already tried direct playback and MCP in the same callback.
+        if not played and (host_splayer is None or (host_splayer and not callable(callback))):
             played = _splayer_mcp_play(title, artist, post_platform)
         if played:
             return {
@@ -1919,7 +1968,7 @@ def _qq_playlist_mids(tracks, cancel):
     return [mid for mid in mids if mid]
 
 
-def _playlist_target(playlist, tracks, pref, active_player, cancel):
+def _playlist_target(playlist, tracks, pref, active_player, cancel, splayer_connected=None):
     """Return a launch plan. Protocol URLs and the clipboard belong to the UI thread."""
     running = _running_players()
     netease = _protocol_installed('orpheus') or '网易云音乐' in running
@@ -1932,9 +1981,10 @@ def _playlist_target(playlist, tracks, pref, active_player, cancel):
         candidates = [pref, '网页直达']
     else:
         candidates = []
-        if pref != 'SPlayer-Next' and active_player in ('SPlayer-Next', '网易云音乐', 'QQ音乐'):
+        if pref != 'SPlayer-Next' and active_player in ('网易云音乐', 'QQ音乐'):
             candidates.append(active_player)
-        candidates.append('SPlayer-Next')
+        if splayer_connected is not False:
+            candidates.append('SPlayer-Next')
         if netease:
             candidates.append('网易云音乐')
         if qq:
@@ -1973,9 +2023,12 @@ def _playlist_target(playlist, tracks, pref, active_player, cancel):
     return {}
 
 
-def _playlist_worker(results, cancel, playlist, tracks, pref, active_player):
+def _playlist_worker(results, cancel, playlist, tracks, pref, host, panel_player):
     try:
-        plan = _playlist_target(playlist, tracks, pref, active_player, cancel)
+        follow = pref in ('跟随当前播放器', '自动匹配')
+        connected = _host_splayer_connected(host) if follow or pref == 'SPlayer-Next' else None
+        active = _detect_active_player(host, connected, panel_player) if follow else ''
+        plan = _playlist_target(playlist, tracks, pref, active, cancel, splayer_connected=connected)
     except Exception:
         plan = {}
     if not cancel.is_set():
@@ -2042,10 +2095,10 @@ class _PlaylistLauncher:
         self.results = queue.SimpleQueue()
         self.cancel = threading.Event()
         pref = self.plaza.prefs_combo.currentText()
-        active = _detect_active_player(self.plaza.host) if pref in ('跟随当前播放器', '自动匹配') else ''
+        panel_player = _panel_player(self.plaza.host) if pref in ('跟随当前播放器', '自动匹配') else ''
         self.plaza.notice.setText('正在准备 %d 首歌曲的连播队列…' % len(tracks))
         threading.Thread(target=_playlist_worker, daemon=True, name='CommunityPlaylist',
-                         args=(self.results, self.cancel, playlist, self.tracks, pref, active)).start()
+                         args=(self.results, self.cancel, playlist, self.tracks, pref, self.plaza.host, panel_player)).start()
         self.timer.start(75)
 
     def poll(self):
@@ -2591,7 +2644,7 @@ class Plaza:
                 button.setText('查找中…')
             except RuntimeError:
                 button = None
-        active_player = _detect_active_player(self.host) if pref_player in ('跟随当前播放器', '自动匹配') else ''
+        panel_player = _panel_player(self.host) if pref_player in ('跟随当前播放器', '自动匹配') else ''
         host_ref = self.host
         self.listen_inflight += 1
         self.listen_serial += 1
@@ -2601,7 +2654,7 @@ class Plaza:
             try:
                 res = _resolve_listen_target(
                     title, artist, post_platform, pref_player,
-                    host=host_ref, active_player=active_player,
+                    host=host_ref, panel_player=panel_player,
                     netease_song_id=netease_song_id, qq_songmid=qq_songmid)
             except Exception:
                 res = {}
@@ -2614,6 +2667,7 @@ class Plaza:
     def listen_button(self, post):
         btn = W.QPushButton('▶ 一键收听')
         btn.setObjectName('listen')
+        btn.setToolTip('优先通过已连接的 SPlayer-Next / 当前播放器播歌，未连接时自动回退浏览器')
         btn.setMinimumWidth(110)
         btn.setFixedHeight(34)
         btn.setCursor(C.Qt.PointingHandCursor)

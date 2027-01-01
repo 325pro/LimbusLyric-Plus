@@ -39,6 +39,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
+from ..lyric_text import compact_lyric_text
 from ..models import ActiveLyricFrame, BilingualDisplayMode, LyricWord, ThemePalette
 from ..platform.base import OverlayWindowHelper
 
@@ -1234,14 +1235,14 @@ class DesktopBarWindow(GpuOverlayWindow):
         nxt = frame.next_line
 
         if line is not None:
-            orig = (line.text or "").strip()
-            trans = (line.translation or "").strip()
-            next_orig = (nxt.text or "").strip() if nxt is not None else ""
-            next_trans = (nxt.translation or "").strip() if nxt is not None else ""
+            orig = compact_lyric_text(line.text or "")
+            trans = compact_lyric_text(line.translation or "")
+            next_orig = compact_lyric_text(nxt.text or "") if nxt is not None else ""
+            next_trans = compact_lyric_text(nxt.translation or "") if nxt is not None else ""
             if mode == "bilingual":
-                main = orig or (frame.primary_text or "").strip()
+                main = orig or compact_lyric_text(frame.primary_text or "")
                 sub_trans = trans or (
-                    (frame.secondary_text or "").strip() if frame.bilingual_mode == "bilingual" else ""
+                    compact_lyric_text(frame.secondary_text or "") if frame.bilingual_mode == "bilingual" else ""
                 )
                 if not dual:
                     return main, "", False
@@ -1249,13 +1250,13 @@ class DesktopBarWindow(GpuOverlayWindow):
                     return main, sub_trans, True
                 return main, next_orig, False
             if mode == "original":
-                main = orig or (frame.primary_text or "").strip()
+                main = orig or compact_lyric_text(frame.primary_text or "")
                 if not dual:
                     return main, "", False
                 return main, next_orig, False
             # mode == "translation"
             main = trans or (
-                (frame.primary_text or "").strip() if frame.bilingual_mode == "translation" else ""
+                compact_lyric_text(frame.primary_text or "") if frame.bilingual_mode == "translation" else ""
             ) or orig
             if not dual:
                 return main, "", False
@@ -1263,11 +1264,11 @@ class DesktopBarWindow(GpuOverlayWindow):
             return main, next_sub, False
 
         # No active lyric line: fall back to frame texts or track metadata cleanly
-        main = (frame.primary_text or "").strip()
-        sub = (frame.secondary_text or "").strip() if (dual and mode == "bilingual") else ""
+        main = compact_lyric_text(frame.primary_text or "")
+        sub = compact_lyric_text(frame.secondary_text or "") if (dual and mode == "bilingual") else ""
         if not main and frame.track.is_valid:
-            main = frame.track.title.strip()
-            sub = frame.track.artist.strip() if dual else ""
+            main = compact_lyric_text(frame.track.title)
+            sub = compact_lyric_text(frame.track.artist) if dual else ""
         return main, sub, bool(sub and mode == "bilingual" and frame.current_line is not None)
 
     def _apply_frame_content(self, frame: ActiveLyricFrame, *, force_reproject: bool) -> None:

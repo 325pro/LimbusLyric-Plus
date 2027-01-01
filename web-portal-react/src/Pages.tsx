@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight, ArrowUpRight, BatteryCharging, Bell, BookOpen, Box, Check, CircleAlert, FileType2,
-  Github, LoaderCircle, Megaphone, MessageSquare, Send,
+  FlaskConical, Github, LoaderCircle, Megaphone, MessageSquare, Send,
   Globe2, Layers3, LockKeyhole, Monitor, PackageCheck,
   Pickaxe, ShieldCheck, Smartphone, Sparkles, Terminal, type LucideIcon,
 } from 'lucide-react'
 import { CopyButton, External, Feedback, Logo, PackageButton, PageTitle } from './components'
 import {
-  allIssues, androidFallback, edgeAddonUrl, groupNumber, issues,
+  allIssues, androidFallback, communityPluginPcVersion, edgeAddonUrl, groupNumber, issues,
   linuxInstallBundleCmd, linuxInstallCmd, linuxInstallWgetCmd, linuxLog, linuxUninstallCmd, linuxVersion,
-  pcBetaPackages, pcLegacyArchiveVersion, pcLegacyPackages, pcUpgradeHighlights, pcLog, pcVersion, repo, submitFeedback,
+  pcBetaPackages, pcBetaRelease, pcBetaVersion, pcLegacyArchiveVersion, pcLegacyPackages, pcUpgradeHighlights, pcLog, pcVersion, repo, submitFeedback,
   type AndroidInfo, type Platform, type Release,
 } from './data'
 
@@ -17,15 +17,55 @@ export function Beta() {
   return (
     <>
       <section className="glass beta-cover">
-        <Logo />
+        <Logo beta />
         <div>
-          <span className="eyebrow"><Monitor />Windows · Archive</span>
-          <h1>特殊版本与历史归档</h1>
-          <p><strong>Windows v{pcVersion} 已正式转正为主线稳定版。</strong>日常使用和从 v2.x 升级，请优先选择正式版。旧系统或需要回退的用户可在下方选择适合的版本。</p>
+          <span className="eyebrow"><FlaskConical />WuxianLyric v{pcBetaVersion} · Preview</span>
+          <h1>测试版本与历史归档</h1>
+          <p><strong>日常使用优先选择主线正式版 v{pcVersion}。</strong>想提前体验最新热修与社区插件 v{communityPluginPcVersion} 的乐友，可在下方下载测试版本（不向正式版自动推送）。</p>
           <div className="actions">
-            <a className="btn solid" href="#/#pc">下载 Windows 正式版<ArrowRight /></a>
-            <a className="btn secondary" href="#/notice#latest-release"><BookOpen />老用户升级指南</a>
+            <a className="btn solid" href="#/beta#preview-release"><FlaskConical />查看 v{pcBetaVersion} 测试版</a>
+            <a className="btn secondary" href="#/#pc">返回 v{pcVersion} 正式版<ArrowRight /></a>
           </div>
+        </div>
+      </section>
+
+      <section className="glass card pc beta-hero-card" id="preview-release">
+        <div className="beta-hero-head">
+          <h2><FlaskConical />🧪 无限歌词 v{pcBetaVersion} 测试版（附社区插件 v{communityPluginPcVersion}）</h2>
+          <span className="pill">尝鲜测试 · 不打扰 v{pcVersion} 正式通道</span>
+        </div>
+        <span className="release-tag">发布日期 {pcBetaRelease.date} · Windows + Linux 全平台测试包 · 配套巴士乐友广场插件 v{communityPluginPcVersion}</span>
+        <ul className="feature-list">
+          {pcBetaRelease.notes.map((note, i) => (
+            <li key={i}><Check /><span>{note}</span></li>
+          ))}
+        </ul>
+        <div className="beta-downloads">
+          <PackageButton primary file={pcBetaPackages.setup}>
+            Windows v{pcBetaVersion} 独立安装包 · EXE
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.linuxUniversal}>
+            Linux 通用 AppImage
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.linuxWayland}>
+            Linux Wayland AppImage
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.linuxDeb}>
+            Ubuntu / Debian · DEB
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.linuxRpm}>
+            Fedora / openSUSE · RPM
+          </PackageButton>
+          <PackageButton file={pcBetaPackages.linuxBundle}>
+            Linux SPlayer AI 整合包 · TAR.GZ
+          </PackageButton>
+        </div>
+        <div className="actions beta-actions">
+          <Feedback className="btn solid">提交测试反馈</Feedback>
+          <External href={repo + '/releases/tag/v' + pcBetaVersion} className="btn secondary">
+            GitHub Pre-release 与校验值<ArrowUpRight />
+          </External>
+          <a className="btn secondary" href="#/community"><Sparkles />逛逛乐友广场</a>
         </div>
       </section>
 

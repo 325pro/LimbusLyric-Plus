@@ -37,6 +37,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..config import DEFAULT_FOCUS_AREA, normalize_focus_rect as _sanitize_focus_rect
 from ..gpu_accel import GpuOverlayWindow, resolve_render_interval_ms
+from ..lyric_text import _is_non_scalable_font_family, single_line_text
 from ..models import (
     ALL_BILINGUAL_MODES,
     ActiveLyricFrame,
@@ -554,6 +555,11 @@ def _placement_visible_boxes(
     return boxes
 
 
+def _invisible_cluster(text: str) -> bool:
+    # Preserve joined emoji and other visible clusters containing format controls.
+    return all(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in text)
+
+
 def split_graphemes(text: str) -> list[tuple[str, int, int]]:
     """Split text into user-perceived grapheme clusters with ``(cluster, start, end)`` spans."""
     if not text:
@@ -687,7 +693,7 @@ def _map_word_timings(
     matched_chars = 0
 
     for w in words:
-        token = w.text or ""
+        token = single_line_text(w.text or "")
         if not token:
             continue
         start_ms = float(w.start_ms)
@@ -2994,6 +3000,8 @@ class TeleprompterWindow(GpuOverlayWindow):
         cached = self._font_cache.get(key)
         if cached is not None:
             return cached
+        if fam and _is_non_scalable_font_family(fam):
+            fam = ""
         font = QFont(fam) if fam else QFont()
         font.setPixelSize(px)
         font.setWeight(weight)
@@ -3247,8 +3255,13 @@ class TeleprompterWindow(GpuOverlayWindow):
             rot_y = _clamp(yaw_sign * yaw_peak * (0.85 + 0.33 * rng.random()), -52.0, 52.0)
             rot_x = _clamp(pitch_peak * (0.55 * rel_y + rng.uniform(-0.55, 0.55)), -26.0, 26.0)
 
+        return self._classic_bus_3d_transform(w, h, rot_x, rot_y)
+
+    def _classic_bus_3d_transform(
+        self, w: float, h: float, rot_x: float, rot_y: float,
+    ) -> tuple[QTransform, float, float]:
         cx, cy = w * 0.5, h * 0.5
-        normal = _clamp(1180.0 / max(w, h, 1.0), 0.70, 2.75)
+        normal = _clamp(1180.0 / max(w, h, 1.0), 0.18, 2.75)
         corners = (QPointF(), QPointF(w, 0.0), QPointF(w, h), QPointF(0.0, h))
         for _ in range(16):
             cos_y = max(0.72, math.cos(math.radians(rot_y)))
@@ -3676,6 +3689,8 @@ class TeleprompterWindow(GpuOverlayWindow):
         line_interval_ms: float = 0.0,
         override_line_index: int | None = None,
     ) -> _LyricBlock:
+        primary_text = single_line_text(primary_text)
+        secondary_text = single_line_text(secondary_text)
         ov_line_idx = line_index if override_line_index is None else max(0, int(override_line_index))
         song_seed = (
             _stable_seed(self._track_key or primary_text)
@@ -3712,7 +3727,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         attack_ms = LyricMotionEngine.attack_duration_ms(enter_style)
         exit_ms = 0 if self._retro_mode else LyricMotionEngine.exit_duration_ms(exit_style, eff_fade_ms)
 
-        primary_clusters = split_graphemes(primary_text.strip())
+        primary_clusters = split_graphemes(primary_text)
         primary_sizes = self._compute_primary_glyph_sizes(primary_clusters, line_seed, line_index=ov_line_idx)
         if self._retro_mode and (self.width() < 800 or self.height() < 600):
             # Scale after all per-line and per-glyph overrides, before measuring or wrapping.
@@ -3738,7 +3753,7 @@ class TeleprompterWindow(GpuOverlayWindow):
         if enhanced_3d:
             pad = max(26.0, pad)
         rot_x = rot_y = 0.0
-        char_timings = None if self._retro_mode else _map_word_timings(primary_text.strip(), words)
+        char_timings = None if self._retro_mode else _map_word_timings(primary_text, words)
         has_word_timings = char_timings is not None
 
         peers = self._entries if existing_entries is None else existing_entries
@@ -3756,16 +3771,32 @@ class TeleprompterWindow(GpuOverlayWindow):
                 items: list[tuple[_MeasuredGrapheme, str]] = []
                 max_h = 0.0
                 for idx, (cluster_text, c_start, c_end) in enumerate(clusters):
+                    # A standalone control consumes no advance or letter spacing. Keep
+                    # original cluster offsets so the following glyph still matches its word.
+                    if _invisible_cluster(cluster_text):
+                        continue
                     sz = sizes[idx]
                     font, fam_ov = self._resolve_script_font(cluster_text, sz, is_sub=is_sub)
                     fm = QFontMetricsF(font)
-                    tight = fm.tightBoundingRect(cluster_text)
-                    left_b = min(0.0, float(tight.left()))
-                    adv = max(float(fm.horizontalAdvance(cluster_text)), float(tight.right())) - left_b
-                    if adv <= 0.0:
+                    left_b = 0.0
+                    adv = float(fm.horizontalAdvance(cluster_text))
+                    asc, desc = float(fm.ascent()), float(fm.descent())
+                    if cluster_text.isspace():
+                        adv = _clamp(adv, sz * 0.25, sz * 1.5)
+                    else:
+                        # Qt 6.12 may return an empty ink rectangle at (100000, 100000).
+                        tight = fm.tightBoundingRect(cluster_text)
+                        coord_limit = max(sz * 6.0, 256.0)
+                        size_limit = max(sz * 8.0, 512.0)
+                        if (not tight.isEmpty()
+                                and all(math.isfinite(v) and abs(v) <= coord_limit for v in tight.getCoords())
+                                and tight.width() <= size_limit and tight.height() <= size_limit):
+                            left_b = min(0.0, tight.left())
+                            adv = max(adv, tight.right()) - left_b
+                            asc = max(asc, -tight.top())
+                            desc = max(desc, tight.bottom())
+                    if not math.isfinite(adv) or adv <= 0.0:
                         adv = max(sz * 0.35, 1.0)
-                    asc = max(float(fm.ascent()), float(-tight.top()))
-                    desc = max(float(fm.descent()), float(tight.bottom()))
                     max_h = max(max_h, asc + desc)
                     if items:
                         prev = items[-1][0]
@@ -3789,12 +3820,14 @@ class TeleprompterWindow(GpuOverlayWindow):
                             fam_ov,
                         )
                     )
+                if not items:
+                    return [], 0.0, 0.0
                 last_m = items[-1][0]
                 total_len = last_m.start_x + last_m.advance
                 return items, total_len, max(max_h, 1.0)
 
             prim_measured, prim_len, prim_h = measure_track(primary_clusters, primary_sizes, is_sub=False)
-            sub_clusters = split_graphemes(secondary_text.strip()) if secondary_text.strip() else []
+            sub_clusters = split_graphemes(secondary_text) if secondary_text.strip() else []
             sub_measured, sub_len, sub_h = measure_track(
                 sub_clusters, [secondary_px] * len(sub_clusters), is_sub=True
             )
@@ -3812,6 +3845,38 @@ class TeleprompterWindow(GpuOverlayWindow):
                 line_index=line_index,
                 record_recent=(existing_entries is None),
             )
+            lo_a, hi_a = sorted((self._angle_min, self._angle_max))
+            if self._tilt_enabled and hi_a - lo_a > 1e-4 and abs(angle_deg) > 1.0:
+                # Reserve space for both tracks and wrapped lanes before budgeting
+                # the vertical rise of the diagonal. Narrow Latin glyphs also need
+                # extra separation as the slope increases.
+                avail_h = max(1.0, area.height - 2.0 * pad)
+                vis_w = max(80.0, area.width - min(pad, 32.0))
+                line_h = prim_h + (sub_h + self._translation_gap_px if sub_measured else 0.0)
+                lane_h = max(prim_h * 1.18, prim_h + 10.0, line_h * 1.15)
+                wrap_span = max(80.0, vis_w - min(vis_w * 0.16, max(prim_h * 1.1, 48.0)))
+
+                def projected_height(degrees: float) -> float:
+                    rad = math.radians(abs(degrees))
+                    sine, cosine = math.sin(rad), math.cos(rad)
+                    span = max(prim_len, sub_len, prim_len * cosine + len(prim_measured) * prim_h * sine * 0.78,
+                               sub_len * cosine + len(sub_measured) * sub_h * sine * 0.78)
+                    if self._horizontal_wrap and span * cosine > vis_w:
+                        wraps = math.ceil((span * cosine - vis_w) / wrap_span)
+                        return line_h + (vis_w * sine + wraps * lane_h) / max(cosine, 0.15)
+                    return line_h + span * sine
+
+                est_total_h = projected_height(angle_deg)
+                if est_total_h > avail_h * 1.05:
+                    low, high = 0.0, abs(angle_deg)
+                    for _ in range(10):
+                        mid = (low + high) * 0.5
+                        if projected_height(mid) <= avail_h:
+                            low = mid
+                        else:
+                            high = mid
+                    angle_deg = _clamp(math.copysign(max(0.01, low), angle_deg), lo_a, hi_a)
+
             angle_rad = math.radians(angle_deg)
             cos_a = math.cos(angle_rad)
             sin_a = math.sin(angle_rad)
@@ -3841,7 +3906,7 @@ class TeleprompterWindow(GpuOverlayWindow):
             sub_span = (sub_cursors[-1] + sub_measured[-1][0].advance) if sub_measured else 0.0
             max_diag_span = max(prim_span, sub_span)
 
-            non_space_primary_count = max(1, sum(1 for txt, _, _ in primary_clusters if not txt.isspace()))
+            non_space_primary_count = max(1, sum(not m.text.isspace() for m, _ in prim_measured))
             eff_attack_ms = int(attack_ms)
             if self._stagger_ms <= 0 or enter_style == EntranceStyle.TOKEN:
                 classic_step_ms = 0.0
@@ -3887,8 +3952,9 @@ class TeleprompterWindow(GpuOverlayWindow):
                 first_w_start: float | None = None
                 onsets: list[float] = []
                 last_w_end: float = 0.0
-                for txt, c_start, c_end in primary_clusters:
-                    if not txt.isspace() and c_start < len(char_timings):
+                for m, _ in prim_measured:
+                    c_start, c_end = m.char_start, m.char_end
+                    if not m.text.isspace() and c_start < len(char_timings):
                         ws = char_timings[c_start][0]
                         end_ci = min(len(char_timings) - 1, max(c_start, c_end - 1))
                         we = char_timings[end_ci][1]
@@ -4148,6 +4214,17 @@ class TeleprompterWindow(GpuOverlayWindow):
                 raw_transform, rot_x, rot_y = self._compute_classic_bus_3d_perspective(
                     w, h, block_cx, block_cy, float(self.width()), float(self.height()), line_seed, line_index,
                 )
+                if self._retro_mode or self._edge_guard or did_wrap:
+                    base_fit = min(1.0, area.width / max(1.0, w), area.height / max(1.0, h))
+                    for _ in range(8):
+                        projected = raw_transform.mapRect(QRectF(0.0, 0.0, w, h))
+                        proj_fit = min(1.0, area.width / max(1.0, projected.width()),
+                                       area.height / max(1.0, projected.height()))
+                        if proj_fit >= base_fit * 0.88 or max(abs(rot_x), abs(rot_y)) <= 3.0:
+                            break
+                        raw_transform, rot_x, rot_y = self._classic_bus_3d_transform(
+                            w, h, rot_x * 0.80, rot_y * 0.80,
+                        )
             elif not self._retro_mode and self._perspective_enabled and (self._persp_x_strength > 0 or self._persp_y_strength > 0):
                 raw_transform = self._compute_screen_perspective(
                     w,
@@ -4218,8 +4295,8 @@ class TeleprompterWindow(GpuOverlayWindow):
                 attack_ms=eff_attack_ms,
                 exit_ms=exit_ms,
                 entry_ms=entry_ms,
-                primary_text=primary_text.strip(),
-                secondary_text=secondary_text.strip(),
+                primary_text=primary_text,
+                secondary_text=secondary_text,
                 has_word_timings=has_word_timings,
                 angle_deg=angle_deg,
                 exit_flavor=eff_exit_flavor,
@@ -4357,7 +4434,8 @@ class TeleprompterWindow(GpuOverlayWindow):
                 block.entry_ms = max((g.delay_ms for g in block.glyphs), default=0) + eff_attack
             return
         clusters = split_graphemes(block.primary_text)
-        non_space_spans = [(cs, ce) for txt, cs, ce in clusters if not txt.isspace()]
+        non_space_spans = [(cs, ce) for txt, cs, ce in clusters
+                           if not txt.isspace() and not _invisible_cluster(txt)]
         for g in block.glyphs:
             if g.is_sub or g.primary_index < 0 or g.primary_index >= len(non_space_spans):
                 continue
@@ -5754,10 +5832,10 @@ class TeleprompterWindow(GpuOverlayWindow):
         bmode: BilingualDisplayMode,
     ) -> tuple[str, str]:
         """Resolve ``(primary_text, secondary_text)`` strictly for single-pass rendering."""
-        line_orig = frame.current_line.text.strip() if frame.current_line is not None else ""
-        line_trans = frame.current_line.translation.strip() if frame.current_line is not None else ""
-        f_prim = str(frame.primary_text or "").strip()
-        f_sec = str(frame.secondary_text or "").strip()
+        line_orig = single_line_text(frame.current_line.text).strip() if frame.current_line is not None else ""
+        line_trans = single_line_text(frame.current_line.translation).strip() if frame.current_line is not None else ""
+        f_prim = single_line_text(str(frame.primary_text or "")).strip()
+        f_sec = single_line_text(str(frame.secondary_text or "")).strip()
 
         if bmode == "original":
             primary = f_prim or line_orig

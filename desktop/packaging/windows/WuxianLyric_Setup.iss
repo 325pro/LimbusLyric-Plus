@@ -8,6 +8,9 @@
 #ifndef MyAppVersion
   #define MyAppVersion "3.0.0"
 #endif
+#ifndef MyAppNumericVersion
+  #define MyAppNumericVersion "3.0.0.0"
+#endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "WuxianLyric"
 #endif
@@ -53,7 +56,7 @@ RestartApplications=no
 SetupLogging=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppNumericVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=无限歌词 WuxianLyric v{#MyAppVersion} Windows 安装程序

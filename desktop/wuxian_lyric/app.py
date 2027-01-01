@@ -44,6 +44,7 @@ from .core import (
     writeback_splayer_lyrics,
 )
 from .core.playback_clock import filter_lyric_document_for_intro_mode
+from .lyric_text import _NON_SCALABLE_FONT_FAMILIES, _is_non_scalable_font_family
 from .logging_util import DailyLogManager, get_logger
 from .models import (
     ALL_OVERLAY_MODES,
@@ -403,6 +404,10 @@ def _is_symbol_font_family(family: str) -> bool:
     if low.startswith("@"):
         return True
     return any(low.startswith(pref) or pref in low for pref in _SYMBOL_FONT_PREFIXES)
+
+
+def _skip_random_font(family: str) -> bool:
+    return _is_symbol_font_family(family) or _is_non_scalable_font_family(family)
 
 
 def _palette_from_accent_hex(base: ThemePalette, accent_hex: str, *, pid: str, name: str) -> ThemePalette:
@@ -2263,8 +2268,16 @@ class WuxianApplication(QObject):
         raw_families = font_lib.get("random_font_families") or []
         picked_pool = [str(f).strip() for f in raw_families if isinstance(f, str) and str(f).strip()]
 
+        # Query each family at most once per pool, including aliases and CJK duplicates.
+        excluded: dict[str, bool] = {}
+
+        def skip(family: str) -> bool:
+            if family not in excluded:
+                excluded[family] = _skip_random_font(family)
+            return excluded[family]
+
         try:
-            installed_list = [f for f in QFontDatabase.families() if not _is_symbol_font_family(f)]
+            installed_list = [f for f in QFontDatabase.families() if not skip(f)]
             installed_families = set(installed_list)
         except Exception:
             installed_list = []
@@ -2274,7 +2287,7 @@ class WuxianApplication(QObject):
             cjk_list = [
                 f
                 for f in QFontDatabase.families(QFontDatabase.WritingSystem.SimplifiedChinese)
-                if not _is_symbol_font_family(f)
+                if not skip(f)
             ]
         except Exception:
             cjk_list = []
@@ -2282,7 +2295,7 @@ class WuxianApplication(QObject):
         custom_fams = [
             f
             for f in getattr(self, "_registered_custom_font_families", ())
-            if isinstance(f, str) and f.strip() and not _is_symbol_font_family(f)
+            if isinstance(f, str) and f.strip() and not skip(f)
         ]
         custom_fams_set = set(custom_fams)
         available_families = installed_families | custom_fams_set | set(cjk_list)
@@ -2303,7 +2316,7 @@ class WuxianApplication(QObject):
                     if isinstance(matched, dict)
                     else fam
                 )
-                if not resolved_family or _is_symbol_font_family(resolved_family):
+                if not resolved_family or skip(resolved_family):
                     continue
                 if available_families and resolved_family not in available_families:
                     continue
@@ -2327,7 +2340,7 @@ class WuxianApplication(QObject):
                 if isinstance(matched, dict)
                 else f_clean
             )
-            if not resolved_family or _is_symbol_font_family(resolved_family):
+            if not resolved_family or skip(resolved_family):
                 continue
             if resolved_family not in available_families:
                 continue
@@ -2337,7 +2350,7 @@ class WuxianApplication(QObject):
 
     def _is_font_override_in_current_pool(self, override: dict[str, Any]) -> bool:
         fam = str(override.get("font_family") or "").strip()
-        if not fam or _is_symbol_font_family(fam):
+        if not fam or _skip_random_font(fam):
             return False
         candidates, presets, preset_by_family = self._resolve_random_font_candidates()
         if not candidates:
@@ -2350,9 +2363,9 @@ class WuxianApplication(QObject):
                 if isinstance(matched, dict)
                 else cand
             )
-            if resolved and not _is_symbol_font_family(resolved):
+            if resolved and not _skip_random_font(resolved):
                 valid_families.add(resolved)
-                if not _is_symbol_font_family(cand):
+                if not _skip_random_font(cand):
                     valid_families.add(cand)
         return fam in valid_families
 
@@ -2369,7 +2382,7 @@ class WuxianApplication(QObject):
                 if isinstance(matched, dict)
                 else cand
             )
-            if not resolved or _is_symbol_font_family(resolved):
+            if not resolved or _skip_random_font(resolved):
                 continue
             valid_entries.append((cand, matched if isinstance(matched, dict) else None, resolved))
         if not valid_entries:

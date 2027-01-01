@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import ConfigManager
+from ..lyric_text import _is_non_scalable_font_family
 from ..models import EntranceStyle, ThemePalette, TrackInfo
 from .theme import (
     DEFAULT_THEME_ID,
@@ -1219,6 +1220,8 @@ class RandomScopeDialog(QDialog):
         self._font_list.setMinimumHeight(140)
         all_fams = sorted(set(QFontDatabase.families()) | self._custom_font_families, key=str.casefold)
         for fam in all_fams:
+            if fam.startswith("@") or (fam not in self._custom_font_families and _is_non_scalable_font_family(fam)):
+                continue
             item = QListWidgetItem(fam + ("  [已导入]" if fam in self._custom_font_families else ""))
             item.setData(Qt.ItemDataRole.UserRole, fam)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
