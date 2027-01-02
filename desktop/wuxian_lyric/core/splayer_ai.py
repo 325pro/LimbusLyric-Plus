@@ -998,9 +998,10 @@ class SPlayerAiRelay:
 class AiCommandCoordinator:
     """One-slot command queue with plugin long-poll, claim tokens and expiry."""
 
-    ACTIONS = ("generate_review", "translate_lyric", "play_song")
+    ACTIONS = ("generate_review", "translate_lyric", "play_song", "play_playlist")
 
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, actions=None):
+        self._actions = self.ACTIONS if actions is None else tuple(actions)
         self._clock = clock if clock is not None else (lambda: time.monotonic())
         self._condition = threading.Condition(threading.RLock())
         self._command = None
@@ -1073,7 +1074,7 @@ class AiCommandCoordinator:
             }
 
     def request_command(self, action, force_refresh=False, payload=None):
-        if action not in self.ACTIONS:
+        if action not in self._actions:
             return {"ok": False, "message": "不支持的 AI 请求。"}
         with self._condition:
             now = self._clock()
@@ -1082,7 +1083,7 @@ class AiCommandCoordinator:
                 return {"ok": False, "message": "AI 插件离线。请确认 SPlayer-Next 与提词器直连已开启。"}
             if self._command and self._command["status"] in ("pending", "claimed", "running"):
                 return {"ok": False, "message": "已有 AI 请求正在处理。"}
-            ttl = 20 if action == "play_song" else 60
+            ttl = {"play_song": 20, "play_playlist": 45}.get(action, 60)
             self._command = {
                 "id": uuid.uuid4().hex,
                 "action": action,
@@ -1166,10 +1167,13 @@ class AiCommandCoordinator:
         title = payload.get("trackTitle", "")
         error_text = payload.get("error", "")
         raw_track = payload.get("track")
+        counts = {k: payload[k] for k in ("queuedCount", "totalCount") if k in payload}
+        if any(type(value) is not int or not 0 <= value <= 50 for value in counts.values()):
+            raise SPlayerAiError(400, "invalid-playback-count")
         if (
             not isinstance(payload.get("id"), str)
             or not re.fullmatch(r"[a-f0-9]{32}", payload["id"])
-            or payload.get("action") not in self.ACTIONS
+            or payload.get("action") not in self._actions
             or phase not in ("running", "done", "error")
             or payload.get("ok") is not (phase != "error")
             or not isinstance(message, str)
@@ -1203,7 +1207,9 @@ class AiCommandCoordinator:
             command = self._command
             previous = command["status"]
             if previous == "claimed" and phase == "running":
-                if command["action"] == "play_song":
+                if command["action"] == "play_playlist":
+                    duration = 45.0
+                elif command["action"] == "play_song":
                     duration = 20.0
                 else:
                     seconds = payload.get("timeoutSec")
@@ -1225,6 +1231,7 @@ class AiCommandCoordinator:
                     message=message or command["message"],
                     trackTitle=title or command["trackTitle"],
                 )
+                command.update(counts)
                 if clean_track is not None:
                     command["track"] = clean_track
                 if error_text:

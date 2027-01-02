@@ -9,11 +9,11 @@ APP_NAME = "无限歌词"
 APP_EN_NAME = "WuxianLyric"
 APP_LEGACY_NAME = "LimbusLyric"
 APP_ID = "cc.aiwuxian.WuxianLyric"
-APP_VERSION = "3.1.3"
-CORE_ENGINE_VERSION = "3.1.3"
+APP_VERSION = "3.1.4-beta1"
+CORE_ENGINE_VERSION = "3.1.4-beta1"
 EDGE_ADDON_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/ohmjjfhccodhijipojpehdgdeieaelkk"
 MICROSOFT_STORE_PRODUCT_ID = "9NK65FKTB0SJ"
-AI_PLUGIN_VERSION = "1.5.1"
+AI_PLUGIN_VERSION = "1.5.3"
 
 OFFICIAL_SITE_URL = "https://aiwuxian.cc/app/"
 FEEDBACK_PAGE_URL = "https://aiwuxian.cc/app/#/feedback"
@@ -86,13 +86,12 @@ def is_newer_version(candidate: str | None, current: str = APP_VERSION) -> bool:
 RELEASE_ANNOUNCEMENT = {
     "popup_enabled": False,
     "version": APP_VERSION,
-    "badge": f"v{APP_VERSION} · 体验与稳定性更新",
-    "title": "歌词显示更稳定，播放与升级更灵活",
-    "subtitle": "修复部分歌曲歌词异常变小的问题，优化乐友广场播放与版本更新。",
+    "badge": f"v{APP_VERSION} · 测试版",
+    "title": "乐友广场单曲与歌单优先通过超级模式播放",
+    "subtitle": "在设置页点击「同步安装到 SPlayer 插件目录」更新插件，无需开启 MCP。",
     "highlights": [
-        ("歌词字号恢复正常", "跳过不可缩放的点阵字体，避免特殊字符导致整句歌词缩小或消失。"),
-        ("长句与双语歌词更易读", "根据显示区域调整随机倾角与 3D 透视，保留手动锁定的角度。"),
-        ("巴士乐友广场 v1.5.2", "按 SPlayer 连接状态选择播放器，未连接时立即回退到其他客户端或浏览器。"),
-        ("设置页可查看测试版本", "仅在您手动确认后下载、校验并升级。测试版不会在后台自动下载或退出时安装。"),
+        ("提词直连 v1.2.2", "单曲和整张歌单可直接播放，生成 AI 乐评或翻译时也能切歌。"),
+        ("AI 助手 v1.5.3", "未更新直连插件时，AI 助手也支持单曲与整单连播。"),
+        ("MCP 作为备选", "直连未能起播时再尝试 MCP。使用 SPlayer 时失败会回退到浏览器。"),
     ],
 }

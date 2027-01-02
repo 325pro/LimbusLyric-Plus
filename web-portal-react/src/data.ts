@@ -7,8 +7,8 @@ export const edgeAddonUrl = 'https://microsoftedge.microsoft.com/addons/detail/o
 export const groupNumber = '1092800713'
 export const pcVersion = '3.1.3'
 export const pcLegacyArchiveVersion = '2.1.1'
-export const pcBetaVersion = '3.1.3-beta1'
-export const communityPluginPcVersion = '1.5.2'
+export const pcBetaVersion = '3.1.4-beta1'
+export const communityPluginPcVersion = '1.5.3'
 export const linuxVersion = '3.1.3'
 export const linuxInstallBundleCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f" --bundle; rm -f "$f"`
 export const linuxInstallCmd = `f=$(mktemp) && code=$(curl -q -fsS --proto '=https' -w '%{http_code}' -o "$f" https://aiwuxian.cc/app/install_lazy.sh) && [ "$code" = 200 ] && bash "$f"; rm -f "$f"`
@@ -107,12 +107,13 @@ const pcHotfix311: Release = {
 
 export const pcBetaRelease: Release = {
   version: pcBetaVersion,
-  date: '2027-01-01',
-  title: '测试版本 · 修复部分歌曲歌词异常变小 & 乐友广场插件 v1.5.2 连接态分流',
+  date: '2027-01-02',
+  title: '测试版本 · 乐友广场单曲/歌单优先超级模式直连播放（免开 MCP）& 杜绝误拉网易云',
   notes: [
-    '修复部分歌曲歌词突然缩成极小字号甚至看不见的三类根因：随机字体与字体选择器排除 Fixedsys / System / Terminal / Small Fonts 等 Windows 不可缩放点阵字体（旧配置命中时自动回退默认字体）；清洗制表符、换行与软连字符并校验 Qt 6.12 异常紧边界尺寸（tightBoundingRect）；显示区域较矮时自适应收敛随机倾角（保留手动锁定角度）并按空间调整经典巴士 3D 透视强度。',
-    '合入外部贡献者 PR #6 并同步升级巴士乐友广场 PC 插件至 v1.5.2（已装用户自动无感热更，向下兼容 v2.x/v3.x）：按 SPlayer-Next 连接与本地 MCP 可达状态分流，未连接时零等待秒回退浏览器/已装客户端，不再重复发起无效 MCP 重试；同步补齐 Linux 多路径、嵌套 mcp 节点与 access_key 别名发现。',
-    '说明：本版本为尝鲜测试版，不会主动向 v3.1.2 正式版用户推送自动更新；安装体验后未来发布 v3.1.3 正式版时可平滑自动升级。',
+    '超级模式直连免开 MCP 即可一键播单曲与连播整张歌单：升级 SPlayer 提词直连插件至 v1.2.2、AI 音乐助手至 v1.5.3，并新增独立播控队列（与 AI 乐评/翻译互不阻塞）；在设置页点击「同步安装到 SPlayer 插件目录」并在 SPlayer 重载/重启后即可免开 MCP 直接起播与入队连播，MCP 降为备选。',
+    '同步热更巴士乐友广场 PC 插件至 v1.5.3（已装用户自动无感更新）：只要当前正在使用或已连接 SPlayer-Next，无论直连还是 MCP 暂未能起播，都仅回退到浏览器并给出清晰指引，彻底消除误通过 orpheus:// / qqmusic:// 拉起本机网易云或 QQ 音乐客户端的问题。',
+    '全面提升匹配与容错能力：支持帖子自带的网易云/QQ 音乐曲目 ID 优先精确匹配、带括号译名/备注标题去括号补搜与多歌手斜杠容错；修正 SPlayer MCP add_to_queue 数组传参格式，增加单平台超时自动切源容错及会话释放，并补齐脱敏播控诊断日志。',
+    '说明：本版本为测试预览版，不会打扰 v3.1.3 正式版用户的自动更新通道；v3.1.3 正式版用户可直接在「设置 → 版本更新与更新公告 → 🧪 测试版本通道」手动一键校验升级体验。',
   ],
 }
 
@@ -528,13 +529,13 @@ export const androidFallback: AndroidInfo = {
 }
 
 export const pcBetaPackages = {
-  setup: { url: '/app/beta/WuxianLyric_PC_v3.1.3-beta1_Setup.exe', size: '32.9 MB' },
-  linuxUniversal: { url: '/app/beta/WuxianLyric-v3.1.3-beta1-x86_64.AppImage', size: '45.9 MB' },
-  linuxWayland: { url: '/app/beta/WuxianLyric-v3.1.3-beta1-wayland-x86_64.AppImage', size: '182.2 MB' },
-  linuxDeb: { url: '/app/beta/WuxianLyric_v3.1.3-beta1_amd64.deb', size: '38.6 MB' },
-  linuxRpm: { url: '/app/beta/WuxianLyric-3.1.3-beta1-1.x86_64.rpm', size: '155.8 MB' },
-  linuxBundle: { url: '/app/beta/WuxianLyric_Linux_SPlayer_AI_v3.1.3-beta1.tar.gz', size: '331.3 MB' },
-  communityPlugin: { url: '/app/plugins/LimbusLyric_Community_PC_v1.5.2.zip', size: '39.3 KB' },
+  setup: { url: '/app/beta/WuxianLyric_PC_v3.1.4-beta1_Setup.exe', size: '32.9 MB' },
+  linuxUniversal: { url: '/app/beta/WuxianLyric-v3.1.4-beta1-x86_64.AppImage', size: '46.7 MB' },
+  linuxWayland: { url: '/app/beta/WuxianLyric-v3.1.4-beta1-wayland-x86_64.AppImage', size: '180.1 MB' },
+  linuxDeb: { url: '/app/beta/WuxianLyric_v3.1.4-beta1_amd64.deb', size: '39.0 MB' },
+  linuxRpm: { url: '/app/beta/WuxianLyric-3.1.4-beta1-1.x86_64.rpm', size: '153.8 MB' },
+  linuxBundle: { url: '/app/beta/WuxianLyric_Linux_SPlayer_AI_v3.1.4-beta1.tar.gz', size: '330.0 MB' },
+  communityPlugin: { url: '/app/plugins/LimbusLyric_Community_PC_v1.5.3.zip', size: '41.0 KB' },
   legacyWin32: { url: '/app/beta/WuxianLyric_Legacy_Win32_x86.exe', size: '209 KB' },
 }
 

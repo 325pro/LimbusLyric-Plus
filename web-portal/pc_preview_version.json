@@ -1,13 +1,13 @@
 {
-  "tag_name": "v3.1.3-beta1",
-  "version": "3.1.3-beta1",
+  "tag_name": "v3.1.4-beta1",
+  "version": "3.1.4-beta1",
   "prerelease": true,
-  "name": "无限歌词 WuxianLyric Windows v3.1.3-beta1 测试版",
+  "name": "无限歌词 WuxianLyric Windows v3.1.4-beta1 测试版",
   "html_url": "https://aiwuxian.cc/app/#/beta",
-  "github_url": "https://github.com/325pro/WuxianLyric/releases/tag/v3.1.3-beta1",
-  "installer_url": "https://aiwuxian.cc/app/beta/WuxianLyric_PC_v3.1.3-beta1_Setup.exe",
-  "installer_name": "WuxianLyric_PC_v3.1.3-beta1_Setup.exe",
-  "installer_sha256": "bb0912a3c5ec6b187772b7340301093cbc5fd0fc8c1e8ad1d7b385c4508ec37f",
-  "installer_size": 34523806,
-  "body": "v3.1.3-beta1 预览测试版（所有改动已合入 v3.1.3 正式版；后续发布新测试版时会在此通道推送供手动尝鲜）。"
+  "github_url": "https://github.com/325pro/WuxianLyric/releases/tag/v3.1.4-beta1",
+  "installer_url": "https://aiwuxian.cc/app/beta/WuxianLyric_PC_v3.1.4-beta1_Setup.exe",
+  "installer_name": "WuxianLyric_PC_v3.1.4-beta1_Setup.exe",
+  "installer_sha256": "58f0b750c84dec510684b95ce530487d35547d16f7e966d7df9a9d55a0bc907a",
+  "installer_size": 34540209,
+  "body": "v3.1.4-beta1 测试版（附社区插件 v1.5.3 · SPlayer 直连插件 v1.2.2 · AI 助手 v1.5.3）：\n1. 超级模式直连免开 MCP 即可直接播单曲与连播整张歌单，新增独立播控队列（与 AI 乐评/翻译互不阻塞）；升级后在设置页点击「同步安装到 SPlayer 插件目录」并重载/重启 SPlayer 即可生效，MCP 降为备选。\n2. 乐友广场 v1.5.3：使用 SPlayer-Next 时失败仅回退浏览器，彻底杜绝误拉起本机网易云/QQ 音乐客户端。\n3. 支持曲目 ID 优先精确匹配、带括号译名补搜、多歌手斜杠容错，修正 MCP add_to_queue 数组格式并补齐单平台超时切源与会话释放。"
 }

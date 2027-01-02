@@ -118,8 +118,8 @@ def community(monkeypatch):
 def test_community_beta_metadata(community):
     manifest = Path(community.__file__).with_name("plugin.json")
     info = json.loads(manifest.read_text(encoding="utf-8"))
-    assert info["version"] == "1.5.2" and info["min_host"] == "2.0.0"
-    assert community.USER_AGENT == "LimbusLyric-Community-PC/1.5.2"
+    assert info["version"] == "1.5.3" and info["min_host"] == "2.0.0"
+    assert community.USER_AGENT == "LimbusLyric-Community-PC/1.5.3"
 
 
 @pytest.mark.parametrize("pref", ["SPlayer-Next", "跟随当前播放器"])
@@ -146,7 +146,7 @@ def test_connected_host_owns_mcp_retry(community, played, callback):
     host = {"is_splayer_connected": lambda: True, callback: play}
     result = community._resolve_listen_target(
         "Song", "Artist", "网易云音乐", "SPlayer-Next", host, netease_song_id="123")
-    play.assert_called_once_with("Song", "Artist", "网易云音乐")
+    play.assert_called_once_with("Song", "Artist", "网易云音乐", netease_song_id="123", qq_songmid="")
     community._splayer_mcp_play.assert_not_called()
     assert result["played"] is played
     if not played:
@@ -192,7 +192,7 @@ def test_playlist_skips_disconnected_splayer(community, pref):
 
 
 def test_beta_version_order_and_announcement():
-    assert APP_VERSION == CORE_ENGINE_VERSION == "3.1.3"
+    assert APP_VERSION == CORE_ENGINE_VERSION
     assert parse_version_key("3.1.3") > parse_version_key("3.1.3-beta1") > parse_version_key("3.1.2")
     assert RELEASE_ANNOUNCEMENT["popup_enabled"] is False
 

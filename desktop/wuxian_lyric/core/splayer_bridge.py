@@ -166,6 +166,7 @@ class SPlayerBridge:
         )
         self._ai_relay = SPlayerAiRelay()
         self._ai_commands = AiCommandCoordinator()
+        self._playback_commands = AiCommandCoordinator(actions=("play_song", "play_playlist"))
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -558,6 +559,7 @@ class SPlayerBridge:
         if server_ready:
             self._ai_relay.open()
             self._ai_commands.open()
+            self._playback_commands.open()
 
     def shutdown(self, *, blocking: bool = True, join_timeout: float = 3.5) -> threading.Thread | None:
         """Stop bridge server and poller. Set blocking=False to tear down cleanly off the GUI thread."""
@@ -580,6 +582,7 @@ class SPlayerBridge:
         # Wake long-poll waiters and interrupt in-flight relay sockets off the GUI path.
         try:
             self._ai_commands.close()
+            self._playback_commands.close()
         except Exception:
             pass
         try:
@@ -625,26 +628,89 @@ class SPlayerBridge:
         except _ERRORS:
             return False
 
-    def play_track(self, track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "") -> bool:
-        if (isinstance(track, (str, TrackInfo)) and self._server is not None
-                and self._ai_commands.status().get("online")):
+    def playback_command_status(self) -> dict:
+        return self._playback_commands.status()
+
+    def request_playback_command(self, action: str, force_refresh: bool = False, payload=None) -> dict:
+        if self._server is None:
+            return {"ok": False, "message": "提词器直连未开启。"}
+        return self._playback_commands.request_command(action, force_refresh, payload=payload)
+
+    def wait_playback_command(self, command_id: str, timeout: float = 12.0):
+        return self._playback_commands.wait_ai_command(command_id, timeout=timeout)
+
+    def cancel_pending_playback_command(self, command_id: str):
+        return self._playback_commands.cancel_pending_ai_command(command_id)
+
+    def _try_playback(self, action: str, payload: dict, timeout: float) -> tuple[str, dict]:
+        if self._server is None:
+            return "", {}
+        for via, status, request, wait, cancel in (
+            ("bridge", self.playback_command_status, self.request_playback_command,
+             self.wait_playback_command, self.cancel_pending_playback_command),
+            ("ai", self.ai_command_status, self.request_ai_command,
+             self.wait_ai_command, self.cancel_pending_ai_command),
+        ):
+            if not status().get("online"):
+                continue
+            cmd_id = request(action, force_refresh=False, payload=payload).get("id")
+            if not cmd_id:
+                continue
+            result = wait(cmd_id, timeout=timeout) or {}
+            if result.get("status") == "pending":
+                cancel(cmd_id)
+            # A running playlist can already be audible. Never restart it through another route.
+            started = action == "play_playlist" and result.get("queuedCount", 0) > 0
+            if started or (result.get("status") == "done" and result.get("ok")):
+                self._wake.set()
+                _log.info("SPlayer %s succeeded via %s", action, via)
+                return via, result
+            _log.warning("SPlayer %s via %s failed or timed out", action, via)
+        return "", {}
+
+    def play_playlist(self, tracks: list[dict], *, timeout: float = 35.0) -> dict:
+        songs = []
+        for item in tracks:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("song_title") or item.get("title") or "").strip()
+            if not title:
+                continue
+            songs.append({
+                "title": title[:200], "artist": str(item.get("artist") or "").strip()[:200],
+                "platform": _map_splayer_platform(item.get("platform") or ""),
+                "neteaseSongId": str(item.get("netease_song_id") or item.get("neteaseSongId") or "")[:20],
+                "qqSongmid": str(item.get("qq_songmid") or item.get("qqSongmid") or "")[:64],
+            })
+            if len(songs) == 20:
+                break
+        total = len(songs)
+        via, result = self._try_playback("play_playlist", {"tracks": songs}, timeout) if songs else ("", {})
+        queued = min(total, result.get("queuedCount", 1)) if via else 0
+        return {"played": queued > 0, "queued": queued, "total": total, "via": via,
+                "message": result.get("message") or (f"已在 SPlayer-Next 播放并入队 {queued}/{total} 首"
+                                                   if queued else "直连插件未能播放歌单")}
+
+    def play_track(self, track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "",
+                   *, netease_song_id: str = "", qq_songmid: str = "") -> bool:
+        if isinstance(track, (str, TrackInfo)) and self._server is not None:
             song = track if isinstance(track, TrackInfo) else TrackInfo(title=track, artist=artist)
             if song.is_valid:
                 platform = _map_splayer_platform(platform_hint) or _map_splayer_platform(song.source_platform)
-                command = self.request_ai_command("play_song", force_refresh=False, payload={
+                payload = {
                     "title": song.title.strip()[:200], "artist": (song.artist or artist or "").strip()[:200],
                     "platform": platform,
-                })
-                cmd_id = command.get("id")
-                if cmd_id:
-                    done = self.wait_ai_command(cmd_id, timeout=6.0)
-                    if done and done.get("status") == "done" and done.get("ok"):
-                        self._wake.set()
-                        return True
-                    if done and done.get("status") == "pending":
-                        self.cancel_pending_ai_command(cmd_id)
+                }
+                if netease_song_id:
+                    payload["neteaseSongId"] = str(netease_song_id)
+                if qq_songmid:
+                    payload["qqSongmid"] = str(qq_songmid)
+                via, _ = self._try_playback("play_song", payload, 12.0)
+                if via:
+                    return True
 
-        success = play_track(track, artist, platform_hint, mcp_port=self.mcp_port, access_key=self.access_key)
+        success = play_track(track, artist, platform_hint, mcp_port=self.mcp_port, access_key=self.access_key,
+                             netease_song_id=netease_song_id, qq_songmid=qq_songmid)
         if success:
             self._wake.set()
         return success
@@ -780,6 +846,7 @@ _BRIDGE_POST_LIMITS = {
     "/push-ai-review": 262144,
     "/save-ai-lyric": _LIMIT,
     "/ai-command/result": 16384,
+    "/playback-command/result": 16384,
     "/ai-relay/start": 524288,
     "/ai-relay/cancel": 4096,
 }
@@ -794,6 +861,8 @@ _OPTIONS_METHODS = {
     "/save-ai-lyric": "POST",
     "/ai-command/poll": "GET",
     "/ai-command/result": "POST",
+    "/playback-command/poll": "GET",
+    "/playback-command/result": "POST",
     "/ai-relay/start": "POST",
     "/ai-relay/poll": "GET",
     "/ai-relay/cancel": "POST",
@@ -954,7 +1023,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise SPlayerAiError(400, "invalid-relay-query") from None
                 job_token = self.headers.get("X-Limbus-Relay-Token", "")
                 return 200, bridge._ai_relay.poll(ids[0], client, job_token, int(waits[0]))
-            if path == "/ai-command/poll":
+            if path in ("/ai-command/poll", "/playback-command/poll"):
                 try:
                     values = parse_qs(query, keep_blank_values=True, max_num_fields=4)
                     waits = values.get("wait", ["0"])
@@ -970,7 +1039,8 @@ class _Handler(BaseHTTPRequestHandler):
                         sess = bridge._sessions.get(client)
                         return bool(sess and secrets.compare_digest(token, sess[0]))
 
-                return 200, bridge._ai_commands.poll(
+                queue = bridge._playback_commands if path == "/playback-command/poll" else bridge._ai_commands
+                return 200, queue.poll(
                     client, int(waits[0]), authorized=authorized,
                     origin=self.headers.get("Origin", ""),
                 )
@@ -990,6 +1060,8 @@ class _Handler(BaseHTTPRequestHandler):
             return 200, bridge._apply_ai_lyric_save(client, origin, body)
         if path == "/push-ai-lyrics":
             return 200, bridge._apply_ai_lyric_push(client, origin, body)
+        if path == "/playback-command/result":
+            return 200, bridge._playback_commands.report_result(body)
         if path == "/ai-command/result":
             return 200, bridge._ai_commands.report_result(body)
         if path == "/ai-relay/start":
@@ -1108,7 +1180,7 @@ def _running_splayer_dirs() -> list[Path]:
             ok = api.Process32FirstW(snapshot, c.byref(entry))
             while ok:
                 name = entry.exe.casefold()
-                if name == "splayer-next.exe":
+                if name in ("splayer-next.exe", "splayer.exe"):
                     handle = api.OpenProcess(0x1000, False, entry.pid)
                     if handle:
                         try:
@@ -1142,10 +1214,12 @@ def _splayer_settings_candidates() -> list[Path]:
         appdata = (os.environ.get("APPDATA") or "").strip()
         if appdata:
             out.append(Path(appdata) / "SPlayer-Next" / "app-data" / "config" / "settings.json")
+            out.append(Path(appdata) / "SPlayer" / "app-data" / "config" / "settings.json")
             out.append(Path(appdata) / "splayer-next" / "app-data" / "config" / "settings.json")
         localappdata = (os.environ.get("LOCALAPPDATA") or "").strip()
         if localappdata:
             out.append(Path(localappdata) / "SPlayer-Next" / "app-data" / "config" / "settings.json")
+            out.append(Path(localappdata) / "SPlayer" / "app-data" / "config" / "settings.json")
         # Last-resort compatibility for the original portable layout.
         out.append(Path(r"D:\S\SPlayer-Next\UserData\app-data\config\settings.json"))
     else:
@@ -1243,7 +1317,8 @@ def is_mcp_reachable(mcp_port: int = 14559, *, timeout: float = 0.18) -> bool:
 
 
 def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: str = "",
-               *, mcp_port: int = 14559, access_key: str = "") -> bool:
+               *, mcp_port: int = 14559, access_key: str = "",
+               netease_song_id: str = "", qq_songmid: str = "") -> bool:
     """Pass a native SPlayer track object directly, or resolve a name through local MCP."""
     eff_port = int(mcp_port or 14559)
     eff_key = str(access_key or "").strip()
@@ -1287,9 +1362,12 @@ def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: s
                         return result
         raise ValueError("MCP call failed")
 
+    phase = "initialize"
     try:
         rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                            "clientInfo": {"name": APP_EN_NAME, "version": APP_VERSION}})
+        _log.info("SPlayer play_track mcp_reachable=True")
+        phase = "search"
         rpc("notifications/initialized")
         if isinstance(track, dict):
             selected = track
@@ -1301,28 +1379,64 @@ def play_track(track: TrackInfo | dict | str, artist: str = "", platform_hint: s
             sources = ["netease", "qqmusic", "kugou"]
             if mapped_hint in sources:
                 sources.sort(key=lambda x: x != mapped_hint)
+            ids = {"netease": str(netease_song_id or ""), "qqmusic": str(qq_songmid or "")}
+            sources.sort(key=lambda source: not ids.get(source))
+            title = wanted.title.strip()
+            base = re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", title).strip()
+            queries = dict.fromkeys((f"{title} {wanted.artist}".strip(), title, base or title))
             selected, best = None, -1
-            for source in sources:
-                args = {"query": f"{wanted.title} {wanted.artist}".strip(), "platform": source, "limit": 6}
-                try:
-                    result = rpc("tools/call", {"name": "search_online_songs", "arguments": args})
-                except ValueError:
-                    continue
-                for item in _tracks(result):
-                    if not isinstance(item, dict):
+            for index, source in enumerate(sources):
+                expected = ids.get(source)
+                for query in queries:
+                    args = {"query": query, "platform": source, "limit": 6}
+                    try:
+                        result = rpc("tools/call", {"name": "search_online_songs", "arguments": args})
+                    except (ValueError, requests.RequestException):
                         continue
-                    score = score_candidate(wanted, item.get("title") or item.get("name") or "",
-                                            _artist(item), round(_num(item.get("duration"))))
-                    if score > best:
-                        best, selected = score, item
-                if best >= (95 if wanted.artist else 70):
+                    query_best = -1
+                    for item in _tracks(result):
+                        if not isinstance(item, dict):
+                            continue
+                        if expected and any(str(item.get(k)) == expected for k in ("id", "songId", "mid", "songmid")):
+                            selected, best = item, 1000
+                            break
+                        score = score_candidate(wanted, item.get("title") or item.get("name") or item.get("songName") or "",
+                                                _artist(item), round(_num(item.get("duration"))))
+                        query_best = max(query_best, score)
+                        if score > best:
+                            best, selected = score, item
+                    if best == 1000 or query_best >= 60:
+                        break
+                if best == 1000 or (best >= (95 if wanted.artist else 70)
+                                    and not any(ids.get(src) for src in sources[index + 1:])):
                     break
         if not selected:
+            _log.warning("SPlayer MCP playback failed: no matching track")
             return False
+        phase = "play_track"
         result = rpc("tools/call", {"name": "play_track", "arguments": {"track": selected}})
-        return result.get("success", True) is not False
-    except _ERRORS:
+        details = [result, result.get("structuredContent")]
+        for block in result.get("content") or []:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                try:
+                    details.append(json.loads(block["text"]))
+                except ValueError:
+                    continue
+        if any(isinstance(d, dict) and (d.get("success") is False or d.get("ok") is False) for d in details):
+            _log.warning("SPlayer MCP play_track rejected by player")
+            return False
+        _log.info("SPlayer MCP play_track succeeded")
+        return True
+    except _ERRORS as exc:
+        _log.warning("SPlayer MCP %s failed (%s); mcp_reachable=%s",
+                     phase, type(exc).__name__, phase != "initialize")
         return False
+    finally:
+        if headers.get("mcp-session-id"):
+            try:
+                _local("DELETE", eff_port, "/mcp", timeout=1.5, headers=headers)
+            except Exception:
+                _log.debug("SPlayer MCP session cleanup unavailable")
 
 
 _PLUGINS = {"limbus-lyric-bridge.js": "limbus.lyric.bridge",

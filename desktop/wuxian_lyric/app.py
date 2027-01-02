@@ -943,6 +943,7 @@ class WuxianApplication(QObject):
             get_current_cover_bytes=self.current_cover_bytes,
             fetch_current_cover=self._community_fetch_cover,
             play_track_seamless=self._play_track_seamless,
+            play_playlist_seamless=self._play_playlist_seamless,
             is_splayer_connected=self.is_splayer_connected,
             get_active_player=self.active_player_name,
             get_theme_palette=lambda: self._effective_palette(),
@@ -1101,20 +1102,32 @@ class WuxianApplication(QObject):
             return False
         if bridge.is_online:
             return True
-        ai_status_fn = getattr(bridge, "ai_command_status", None)
-        if (
-            getattr(bridge, "_server", None) is not None
-            and callable(ai_status_fn)
-            and bool((ai_status_fn() or {}).get("online"))
-        ):
-            return True
+        if getattr(bridge, "_server", None) is not None:
+            for name in ("playback_command_status", "ai_command_status"):
+                status = getattr(bridge, name, None)
+                if callable(status) and (status() or {}).get("online"):
+                    return True
         probe = getattr(bridge, "is_mcp_reachable", None)
         return bool(callable(probe) and probe())
 
-    def _play_track_seamless(self, title: str, artist: str = "", platform: str = "") -> bool:
+    def _play_playlist_seamless(self, tracks: list[dict]) -> dict[str, Any]:
+        bridge = self._current_splayer_bridge()
+        if bridge is None or not self.config.get("splayer", "enabled", default=True):
+            return {"played": False}
+        result = bridge.play_playlist(tracks)
+        self.logger.info("Community playlist via=%s queued=%s total=%s",
+                         result["via"] or "unavailable", result["queued"], result["total"])
+        return result
+
+    def _play_track_seamless(self, title: str, artist: str = "", platform: str = "", *,
+                             netease_song_id: str = "", qq_songmid: str = "") -> bool:
         if not self.is_splayer_connected():
+            self.logger.info("Community playback skipped: SPlayer disconnected")
             return False
-        return bool(self.splayer_bridge.play_track(title, artist, platform))
+        ok = bool(self.splayer_bridge.play_track(title, artist, platform,
+                                                netease_song_id=netease_song_id, qq_songmid=qq_songmid))
+        self.logger.info("Community SPlayer playback ok=%s has_track_id=%s", ok, bool(netease_song_id or qq_songmid))
+        return ok
 
     # ------------------------------------------------------------------
     # Background Media Polling & SPlayer Arbitration (~250ms)

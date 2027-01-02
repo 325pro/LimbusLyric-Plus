@@ -1,12 +1,12 @@
 /**
  * @name 无限歌词 WuxianLyric 提词直连
  * @id limbus.lyric.bridge
- * @version 1.2.1
+ * @version 1.2.2
  * @description 与开源跨平台悬浮歌词「无限歌词 WuxianLyric（原巴士提词器）」联动：实时显示连接状态，切歌/换词零延迟推送逐字与双语歌词，导入歌曲选词自动上屏。
  * @author 325pro (WuxianLyric)
  * @homepage https://github.com/325pro/WuxianLyric
  * @apiLevel 2
- * @grant network control ui
+ * @grant network control ui library
  */
 
 "use strict";
@@ -234,6 +234,188 @@ function handleDisconnected(reason) {
   }
 }
 
+// Both plugins are standalone scripts. Report the first start before resolving the remaining queue.
+async function playDesktopList(items, lookup, valid, progress, budgetMs) {
+  const songs = items.slice(0, 20);
+  const deadline = Date.now() + budgetMs;
+  let queuedCount = 0;
+  let trackTitle = "";
+  async function resolve(song) {
+    const remaining = deadline - Date.now();
+    if (!valid() || remaining <= 0) return null;
+    let timer;
+    try {
+      return await Promise.race([
+        lookup(song),
+        new Promise((resolveTimeout) => { timer = setTimeout(() => resolveTimeout(null), remaining); }),
+      ]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  let next = 0;
+  while (next < songs.length && valid() && Date.now() < deadline) {
+    const song = songs[next++];
+    const track = await resolve(song);
+    if (!track || !valid() || Date.now() >= deadline) continue;
+    const started = await splayer.player.playTrack(track);
+    if (started === false || started?.ok === false || started?.success === false) continue;
+    queuedCount = 1;
+    trackTitle = Array.from(String(track.title || track.name || song.title)).slice(0, 200).join("");
+    break;
+  }
+  if (!queuedCount) return null;
+  const rest = [];
+  if (next < songs.length && typeof splayer.player.addToQueue === "function") {
+    await progress({ queuedCount, totalCount: songs.length, trackTitle });
+    // Limit concurrent searches while preserving the original playlist order.
+    const results = [];
+    async function searchNext() {
+      while (next < songs.length && valid() && Date.now() < deadline) {
+        const index = next++;
+        results[index] = await resolve(songs[index]);
+      }
+    }
+    await Promise.all([searchNext(), searchNext(), searchNext()]);
+    rest.push(...results.filter(Boolean));
+  }
+  if (rest.length && valid()) {
+    try {
+      const added = await splayer.player.addToQueue(rest, "end");
+      if (added !== false && added?.ok !== false && added?.success !== false) {
+        queuedCount += Number.isInteger(added?.count) ? Math.max(0, Math.min(rest.length, added.count)) : rest.length;
+      }
+    } catch {
+      // The first track is already playing. Do not trigger fallback playback.
+    }
+  }
+  return { queuedCount, totalCount: songs.length, trackTitle,
+    message: songs.length === 1 ? "已在 SPlayer-Next 播放《" + trackTitle + "》"
+      : "已在 SPlayer-Next 播放并入队 " + queuedCount + "/" + songs.length + " 首" };
+}
+
+function playbackText(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function playbackArtists(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .split(/\s*(?:[/、;,，]|\s+&\s+)\s*/)
+    .map(playbackText)
+    .filter(Boolean);
+}
+
+async function lookupPlaybackTrack(song) {
+  const title = String(song?.title || "").trim();
+  if (!title) return null;
+  const artist = String(song.artist || "").trim();
+  const wantedArtists = playbackArtists(artist);
+  const base = title.replace(/\s*[(（][^()（）]*[)）]\s*$/, "").trim() || title;
+  const ids = { netease: String(song.neteaseSongId || ""), qqmusic: String(song.qqSongmid || "") };
+  const sources = ["netease", "qqmusic", "kugou"];
+  const rank = (source) => (ids[source] ? 2 : 0) + (source === song.platform ? 1 : 0);
+  sources.sort((a, b) => rank(b) - rank(a));
+  sources.push("library");
+  let best = null, score = 0;
+  for (const [index, source] of sources.entries()) {
+    const full = (title + " " + artist).trim().slice(0, 200);
+    for (const query of new Set([source === "library" ? title : full, title, base])) {
+      let result;
+      try {
+        result = source === "library" ? await splayer.music.searchLibrary(query, 8)
+          : await splayer.music.searchOnline({ platform: source, query, page: 1, limit: 8 });
+      } catch {
+        continue;
+      }
+      let matched = false;
+      for (const track of Array.isArray(result?.tracks) ? result.tracks : []) {
+        if (!track) continue;
+        if (ids[source] && [track.id, track.songId, track.mid, track.songmid]
+          .some((id) => String(id ?? "") === ids[source])) return track;
+        const rawTitle = String(track.title || track.name || track.songName || "").trim();
+        const name = playbackText(rawTitle);
+        const nameBase = playbackText(rawTitle.replace(/\s*[(（][^()（）]*[)）]\s*$/, "").trim() || rawTitle);
+        const wantedNorm = playbackText(title);
+        const wantedBase = playbackText(base);
+        const exact = Boolean(name && name === wantedNorm);
+        const baseMatch = Boolean(name && (name === wantedBase || nameBase === wantedNorm || nameBase === wantedBase));
+        if (!exact && !baseMatch) continue;
+        const raw = track.artists || track.artist || track.singer || [];
+        const candList = [].concat(raw).flatMap((a) => playbackArtists(typeof a === "object" ? a?.name : a));
+        const artists = candList.join("");
+        const wantedJoined = playbackText(artist);
+        const artistOk = !wantedArtists.length || !candList.length ||
+          wantedArtists.some((wa) => candList.some((ca) => ca === wa || ca.includes(wa) || wa.includes(ca))) ||
+          (artists && wantedJoined && (artists.includes(wantedJoined) || wantedJoined.includes(artists)));
+        if (!artistOk) continue;
+        const quality = (exact ? 2 : 1) + (candList.length || !wantedArtists.length ? 2 : 0);
+        if (quality > score) { best = track; score = quality; }
+        if (quality >= 3) matched = true;
+      }
+      if (matched) break;
+    }
+    if (score >= 3 && !sources.slice(index + 1).some((name) => ids[name])) break;
+  }
+  return best;
+}
+
+let playbackPairing = null;
+
+async function pollPlayback(pairing) {
+  if (playbackPairing === pairing || typeof splayer.player?.playTrack !== "function" ||
+      typeof splayer.music?.searchOnline !== "function") return;
+  playbackPairing = pairing;
+  const current = () => pairingIsCurrent(pairing) && playbackPairing === pairing;
+  async function request(path, payload) {
+    if (!current()) return null;
+    const response = await bridgeRequest(pairing, "/playback-command/" + path, {
+      token: pairing.token, payload, timeout: payload ? 2000 : 16000,
+    });
+    if (response.status === 401 && current()) {
+      state.pairing = null;
+      void checkStatus();
+    }
+    return response.status === 200 && current() ? response.body : null;
+  }
+  try {
+    while (current()) {
+      const body = await request("poll?wait=12");
+      if (!body?.ok) break;
+      const cmd = body.command;
+      if (!cmd) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
+      const { id, action, claimToken, payload } = cmd;
+      if (!/^[a-f0-9]{32}$/.test(id) || !/^[A-Za-z0-9_-]{43}$/.test(claimToken) ||
+          !["play_song", "play_playlist"].includes(action)) break;
+      const report = (status, fields = {}) => request("result", {
+        id, action, claimToken, status, ok: status !== "error", ...fields,
+      });
+      const ack = await report("running");
+      if (!ack?.accepted || !current()) continue;
+      const items = action === "play_song" ? [payload] : payload?.tracks;
+      let result;
+      try {
+        result = await playDesktopList(items, lookupPlaybackTrack, current,
+          (progress) => report("running", progress).catch(() => null),
+          action === "play_song" ? 10000 : 30000);
+      } catch {
+        result = null;
+      }
+      if (result) await report("done", result);
+      else await report("error", { message: "未找到可播放曲目或播放器未能起播" });
+    }
+  } catch {
+    // A status poll restarts the loop after disconnects or on older hosts.
+  } finally {
+    if (playbackPairing === pairing) playbackPairing = null;
+  }
+}
+
 async function checkStatus() {
   if (state.checking) {
     // A port/interval change may arrive while a request is in flight; coalesce
@@ -254,6 +436,7 @@ async function checkStatus() {
     if (result) {
       state.pairing = result.pairing;
       handleConnected(result.info);
+      void pollPlayback(result.pairing);
       void flushPending();
     } else {
       state.pairing = null;

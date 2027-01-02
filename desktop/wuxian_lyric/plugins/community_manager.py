@@ -809,11 +809,27 @@ class CommunityPluginManager:
             except Exception:
                 return False
 
-        def _play_track_seamless(title: str, artist: str = "", platform: str = "") -> bool:
+        def _play_playlist_seamless(tracks: list[dict]) -> dict[str, Any]:
+            fn = self._callbacks.get("play_playlist_seamless") or self._callbacks.get("play_playlist_in_splayer")
+            if callable(fn):
+                try:
+                    result = fn(tracks[:20])
+                    return result if isinstance(result, dict) else {"played": result is True}
+                except Exception:
+                    pass
+            return {"played": False}
+
+        def _play_track_seamless(title: str, artist: str = "", platform: str = "", *,
+                                 netease_song_id: str = "", qq_songmid: str = "") -> bool:
             fn = self._callbacks.get("play_track_seamless") or self._callbacks.get("play_in_splayer")
             if not callable(fn):
                 return False
             try:
+                if netease_song_id or qq_songmid:
+                    try:
+                        return bool(fn(title, artist, platform, netease_song_id=netease_song_id, qq_songmid=qq_songmid))
+                    except TypeError:
+                        pass  # Older hosts only accept positional arguments.
                 return bool(fn(title, artist, platform))
             except TypeError:
                 try:
@@ -901,6 +917,8 @@ class CommunityPluginManager:
             "get_current_cover_bytes": _get_current_cover_bytes,
             "fetch_current_cover": _fetch_current_cover,
             "play_track_seamless": _play_track_seamless,
+            "play_playlist_in_splayer": _play_playlist_seamless,
+            "play_playlist_seamless": _play_playlist_seamless,
             "play_in_splayer": _play_track_seamless,
             "play_track_or_open_browser": _play_track_or_open_browser,
             "is_splayer_connected": _is_splayer_connected,

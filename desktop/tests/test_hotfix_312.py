@@ -35,7 +35,7 @@ def test_direct_play_before_mcp(monkeypatch, pending):
         mcp.assert_not_called()
     commands.request_command.assert_called_once_with(
         "play_song", False, payload={"title": "Song", "artist": "Singer", "platform": "qqmusic"})
-    commands.wait_ai_command.assert_called_once_with("cmd", timeout=6.0)
+    commands.wait_ai_command.assert_called_once_with("cmd", timeout=12.0)
     assert bridge._wake.is_set()
 
 

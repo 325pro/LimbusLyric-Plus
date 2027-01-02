@@ -1,7 +1,7 @@
 /**
  * @name 无限歌词 AI 音乐助手
  * @id limbus.ai.assistant
- * @version 1.5.2
+ * @version 1.5.3
  * @description 无限歌词 WuxianLyric 配套 SPlayer-Next 插件：接入自定义 AI 模型（OpenAI 兼容 / Anthropic / 本地 Ollama），支持长篇乐评与桌面历史、相似歌曲推荐、自动电台、双语歌词翻译与提词器同步、氛围过滤。
  * @author 325pro (WuxianLyric)
  * @homepage https://github.com/325pro/WuxianLyric
@@ -1388,6 +1388,7 @@ const commandExecutionLimits = {
   generate_review: (timeoutSec) => Math.max(120000, (timeoutSec + 30) * 1000),
   translate_lyric: (timeoutSec) => Math.max(240000, Math.min(1800000, (timeoutSec * 3 + 60) * 1000)),
   play_song: () => 20000,
+  play_playlist: () => 45000,
 };
 
 function resolvePlayPlatform(value) {
@@ -1412,37 +1413,109 @@ function playSongMatchScore(wanted, found) {
   return 0;
 }
 
-async function findSongToPlay(song, preferredPlatform) {
+async function findSongToPlay(song, preferredPlatform, payload = {}) {
   const primary = ONLINE_PLATFORMS.includes(preferredPlatform) ? preferredPlatform : "netease";
-  const strict = await findSong(song, primary, []);
-  if (strict) return strict;
+  const ids = { netease: String(payload.neteaseSongId ?? "").trim(), qqmusic: text(payload.qqSongmid) };
   const platforms = [primary, ...ONLINE_PLATFORMS.filter((name) => name !== primary), "library"];
+  platforms.sort((a, b) => Number(Boolean(ids[b])) - Number(Boolean(ids[a])));
   const wanted = songIdentity(song);
+  const title = song.title.trim().slice(0, 200);
+  const base = title.replace(/\s*[(（][^()（）]*[)）]\s*$/, "").trim();
+  const full = (title + " " + song.artist).trim().slice(0, 200);
   let best = null;
   let bestScore = 0;
-  for (const source of platforms) {
-    const query = (source === "library" ? song.title : song.title + " " + song.artist).trim().slice(0, 200);
-    let result;
-    try {
-      result = source === "library"
-        ? await splayer.music.searchLibrary(query, 8)
-        : await splayer.music.searchOnline({ platform: source, query, page: 1, limit: 8 });
-    } catch {
-      continue;
-    }
-    const tracks = Array.isArray(result?.tracks) ? result.tracks : [];
-    for (const track of tracks) {
-      const candidate = queueIdentity(track);
-      if (!candidate.key) continue;
-      const score = playSongMatchScore(wanted, candidate.song);
-      if (score > bestScore) {
-        best = track;
-        bestScore = score;
+  for (const [index, source] of platforms.entries()) {
+    const queries = new Set([source === "library" ? title : full, title, base || title]);
+    for (const query of queries) {
+      let result;
+      try {
+        result = source === "library"
+          ? await splayer.music.searchLibrary(query, 8)
+          : await splayer.music.searchOnline({ platform: source, query, page: 1, limit: 8 });
+      } catch {
+        continue;
       }
+      let matched = false;
+      for (const track of Array.isArray(result?.tracks) ? result.tracks : []) {
+        if (!track) continue;
+        if (ids[source] && [track.id, track.songId, track.mid, track.songmid]
+          .some((id) => String(id ?? "") === ids[source])) return track;
+        const candidate = queueIdentity(track);
+        if (!candidate.key) continue;
+        const score = playSongMatchScore(wanted, candidate.song);
+        if (score >= 18) matched = true;
+        if (score > bestScore) {
+          best = track;
+          bestScore = score;
+        }
+      }
+      if (matched) break;
     }
-    if (bestScore >= 18) return best;
+    if (bestScore >= 18 && !platforms.slice(index + 1).some((name) => ids[name])) return best;
   }
   return best;
+}
+
+// Both plugins are standalone scripts. Report the first start before resolving the remaining queue.
+async function playDesktopList(items, lookup, valid, progress, budgetMs) {
+  const songs = items.slice(0, 20);
+  const deadline = Date.now() + budgetMs;
+  let queuedCount = 0;
+  let trackTitle = "";
+  async function resolve(song) {
+    const remaining = deadline - Date.now();
+    if (!valid() || remaining <= 0) return null;
+    let timer;
+    try {
+      return await Promise.race([
+        lookup(song),
+        new Promise((resolveTimeout) => { timer = setTimeout(() => resolveTimeout(null), remaining); }),
+      ]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  let next = 0;
+  while (next < songs.length && valid() && Date.now() < deadline) {
+    const song = songs[next++];
+    const track = await resolve(song);
+    if (!track || !valid() || Date.now() >= deadline) continue;
+    const started = await splayer.player.playTrack(track);
+    if (started === false || started?.ok === false || started?.success === false) continue;
+    queuedCount = 1;
+    trackTitle = Array.from(String(track.title || track.name || song.title)).slice(0, 200).join("");
+    break;
+  }
+  if (!queuedCount) return null;
+  const rest = [];
+  if (next < songs.length && typeof splayer.player.addToQueue === "function") {
+    await progress({ queuedCount, totalCount: songs.length, trackTitle });
+    // Limit concurrent searches while preserving the original playlist order.
+    const results = [];
+    async function searchNext() {
+      while (next < songs.length && valid() && Date.now() < deadline) {
+        const index = next++;
+        results[index] = await resolve(songs[index]);
+      }
+    }
+    await Promise.all([searchNext(), searchNext(), searchNext()]);
+    rest.push(...results.filter(Boolean));
+  }
+  if (rest.length && valid()) {
+    try {
+      const added = await splayer.player.addToQueue(rest, "end");
+      if (added !== false && added?.ok !== false && added?.success !== false) {
+        queuedCount += Number.isInteger(added?.count) ? Math.max(0, Math.min(rest.length, added.count)) : rest.length;
+      }
+    } catch {
+      // The first track is already playing. Do not trigger fallback playback.
+    }
+  }
+  return { queuedCount, totalCount: songs.length, trackTitle,
+    message: songs.length === 1 ? "已在 SPlayer-Next 播放《" + trackTitle + "》"
+      : "已在 SPlayer-Next 播放并入队 " + queuedCount + "/" + songs.length + " 首" };
 }
 
 async function executePlaySong(command, isStillValid) {
@@ -1450,7 +1523,7 @@ async function executePlaySong(command, isStillValid) {
   const song = { title: text(payload?.title), artist: text(payload?.artist) };
   if (!song.title) throw new AssistantError("缺少歌曲名称");
   const preferred = resolvePlayPlatform(payload?.platform);
-  const track = await findSongToPlay(song, preferred || "netease");
+  const track = await findSongToPlay(song, preferred || "netease", payload);
   if (!isStillValid()) return null;
   if (!track) throw new AssistantError("未在曲库或在线平台找到《" + Array.from(song.title).slice(0, 80).join("") + "》");
   await splayer.player.playTrack(track);
@@ -1494,14 +1567,16 @@ async function runDesktopCommand(session, generation, command) {
   const run = { id: command.id, claimToken: command.claimToken, deadline: Infinity };
   activeDesktopCommand = run;
   const isStillValid = () => connected() && activeDesktopCommand === run && Date.now() < run.deadline;
-  const isPlaySong = command.action === "play_song";
+  const isPlaylist = command.action === "play_playlist";
+  const isPlayback = isPlaylist || command.action === "play_song";
+  let counts;
   let trackTitle = "", message = "", errorText = "", playedTrack, ok = false;
   try {
-    const configured = isPlaySong ? null : modelConfig();
+    const configured = isPlayback ? null : modelConfig();
     const timeoutSec = configured?.endpoint ? configured.timeoutSec : undefined;
     const ack = await reportDesktopCommand(session, command, {
       ok: true, status: "running",
-      message: isPlaySong ? "正在 SPlayer-Next 搜索并播放…" : "正在读取当前歌曲…",
+      message: isPlayback ? "正在 SPlayer-Next 搜索并播放…" : "正在读取当前歌曲…",
       ...(timeoutSec !== undefined ? { timeoutSec } : {}),
     }, isStillValid);
     if (!ack || !isStillValid() || !Number.isFinite(ack.remainingMs) || ack.remainingMs <= 0) return;
@@ -1509,8 +1584,15 @@ async function runDesktopCommand(session, generation, command) {
     run.deadline = Date.now() + duration;
     run.timer = setTimeout(() => releaseDesktopCommand(run), duration);
     run.timer?.unref?.();
-    if (isPlaySong) {
-      const result = await executePlaySong(command, isStillValid);
+    if (isPlayback) {
+      const result = isPlaylist
+        ? await playDesktopList(command.payload?.tracks,
+          (item) => findSongToPlay({ title: text(item.title), artist: text(item.artist) },
+            resolvePlayPlatform(item.platform) || "netease", item),
+          isStillValid, (progress) => reportDesktopCommand(session, command,
+            { ok: true, status: "running", ...progress }, isStillValid), 30000)
+        : await executePlaySong(command, isStillValid);
+      if (isPlaylist && result) counts = { queuedCount: result.queuedCount, totalCount: result.totalCount };
       if (!result || !isStillValid()) return;
       playedTrack = result.track;
       trackTitle = result.trackTitle;
@@ -1528,7 +1610,7 @@ async function runDesktopCommand(session, generation, command) {
       ok = Boolean(message);
     }
   } catch (error) {
-    if (isPlaySong) {
+    if (isPlayback) {
       errorText = error instanceof AssistantError ? error.message : "SPlayer-Next 播放失败";
       message = errorText;
     } else {
@@ -1537,11 +1619,12 @@ async function runDesktopCommand(session, generation, command) {
   } finally {
     const finalPayload = {
       ok, status: ok ? "done" : "error",
-      message: message || (isPlaySong ? "播放未完成，请重试。" : "AI 任务未完成，请重试。"),
+      message: message || (isPlayback ? "播放未完成，请重试。" : "AI 任务未完成，请重试。"),
       trackTitle,
     };
+    if (ok && counts) Object.assign(finalPayload, counts);
     if (ok && playedTrack) finalPayload.track = playedTrack;
-    if (!ok && isPlaySong) finalPayload.error = errorText || finalPayload.message;
+    if (!ok && isPlayback) finalPayload.error = errorText || finalPayload.message;
     await reportDesktopCommand(session, command, finalPayload, isStillValid);
     releaseDesktopCommand(run);
   }
@@ -1649,5 +1732,5 @@ splayer.onSettingChange("testConnectionTrigger", () => { void startConnectionTes
 splayer.onSettingChange("insightNowTrigger", () => { void reportResult("AI 歌曲评价", insightForNowPlaying); });
 splayer.onSettingChange("limbusBridgePort", restartDesktopPoll);
 scheduleDesktopPoll(1000, commandPollGeneration);
-splayer.log.info("LimbusLyric AI 音乐助手 v1.5.1 已初始化 · 模型配置" +
+splayer.log.info("LimbusLyric AI 音乐助手 v1.5.3 已初始化 · 模型配置" +
   (modelConfig()?.endpoint ? "已就绪" : "未就绪"));
